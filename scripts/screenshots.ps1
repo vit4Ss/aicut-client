@@ -45,7 +45,18 @@ $samples = @((Resolve-Path 'samples\营地实拍 A.mp4').Path, (Resolve-Path 'sa
 Shot 'real-assets-dark' (@('--theme', 'dark', '--import') + $samples) 30
 Shot 'real-home-dark' @('--theme', 'dark', '--screen', 'home') 8
 Shot 'real-projects-light' @('--theme', 'light', '--screen', 'projects') 8
-Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object { Write-Host "project file: $($_.FullName)"; Get-Content $_.FullName -TotalCount 40 }
+Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
+  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+  Write-Host "project: $($p.name)"
+  foreach ($a in $p.assets) { Write-Host "  asset $($a.name): $($a.status | ConvertTo-Json -Compress) segments=$($a.segments.Count)" }
+}
 
+Shot 'real-editor-dark' @('--theme', 'dark', '--open-latest', '--generate') 12
+Shot 'real-editor-light' @('--theme', 'light', '--open-latest') 10
 Shot 'settings-ai-dark' @('--theme', 'dark', '--screen', 'settings-ai') 8
-Shot 'real-assets-light' @('--theme', 'light', '--screen', 'projects') 6
+
+Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
+  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+  Write-Host "timeline: $($p.timeline.clips.Count) clips"
+  foreach ($c in $p.timeline.clips) { Write-Host ("  clip {0:N2} -> {1:N2}" -f $c.src_in, $c.src_out) }
+}

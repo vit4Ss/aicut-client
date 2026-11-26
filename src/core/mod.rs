@@ -3,3 +3,4 @@ pub mod autocut;
 pub mod media;
 pub mod model;
 pub mod store;
+pub mod timeline;

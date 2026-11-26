@@ -5,6 +5,7 @@ mod ai;
 mod app;
 mod assets;
 mod core;
+mod editor_ops;
 mod project_ops;
 mod screens;
 mod theme;
@@ -53,6 +54,7 @@ fn main() {
     };
     Application::new().with_assets(assets::Assets).run(move |cx: &mut App| {
         widgets::text_input::bind_keys(cx);
+        screens::editor_real::bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         cx.open_window(
             WindowOptions {
@@ -65,7 +67,7 @@ fn main() {
             },
             move |_, cx| {
                 cx.new(|cx| {
-                    let mut app = AicutApp::new(mode, page, overlay);
+                    let mut app = AicutApp::new(mode, page, overlay, cx.focus_handle());
                     app.init(cx);
                     app.gap_adopted = adopted;
                     match screen.as_str() {
@@ -92,6 +94,18 @@ fn main() {
                     }
                     if let Some(paths) = import.clone() {
                         app.import_paths(paths, cx);
+                    }
+                    // `--open-latest [--generate]`: reopen the most recent project (and plan a first cut) — used by CI.
+                    let flags: Vec<String> = std::env::args().collect();
+                    if flags.iter().any(|f| f == "--open-latest") {
+                        if let Some(id) = app.projects.first().map(|p| p.id.clone()) {
+                            app.open_project(&id, cx);
+                            if flags.iter().any(|f| f == "--generate") {
+                                app.generate_cut(cx);
+                            } else if app.project.as_ref().is_some_and(|p| !p.timeline.clips.is_empty()) {
+                                app.go(Page::Workflow(Step::Editor), cx);
+                            }
+                        }
                     }
                     app
                 })

@@ -115,10 +115,13 @@ pub struct AicutApp {
     pub api_status: Option<Result<String, String>>,
     pub notice: Option<Notice>,
     pub subs: Vec<Subscription>,
+    /// Real editor state (editor_ops.rs).
+    pub ed: crate::editor_ops::EditState,
+    pub editor_focus: gpui::FocusHandle,
 }
 
 impl AicutApp {
-    pub fn new(mode: Option<ThemeMode>, page: Page, overlay: Overlay) -> Self {
+    pub fn new(mode: Option<ThemeMode>, page: Page, overlay: Overlay, editor_focus: gpui::FocusHandle) -> Self {
         let store = match std::env::var_os("AICUT_HOME") {
             Some(home) => {
                 let h = std::path::PathBuf::from(home);
@@ -133,6 +136,8 @@ impl AicutApp {
             log::info!("ffmpeg: {} ({})", t.ffmpeg.display(), t.version().unwrap_or_default());
         }
         Self {
+            ed: Default::default(),
+            editor_focus,
             mode,
             page,
             overlay,

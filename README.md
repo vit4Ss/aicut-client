@@ -34,10 +34,11 @@ cargo build --release
 target\release\aicut.exe --theme light --screen home
 ```
 
-`--screen` 可选：`home` `projects` `assets` `reference` `reference-adopted` `editor` `editor-music` `editor-original` `export` `export-progress` `export-done` `export-failed` `settings` `avatar`。
+`--open-latest` 打开最近的项目，加 `--generate` 直接生成初剪；`--import <文件…>` 新建项目并导入。`--screen` 可选：`home` `projects` `assets` `reference` `reference-adopted` `editor` `editor-music` `editor-original` `export` `export-progress` `export-done` `export-failed` `settings` `avatar`。
 
 ## 当前进度
 
+- v0.7：编辑台接入真实数据。初剪结果生成时间线（字幕 / 画面 / 旁白 / 配乐四轨）；点镜头选中、拖标尺移动播放头、拖选中镜头的两边裁剪；分割、删除、前移后移、锁定、入出点微调、从片段加到时间线或替换当前镜头；撤销 / 重做；播放器显示播放头所在的真实画面；每个镜头可写一句旁白并按语速估算是否超出镜头；快捷键 Delete、Ctrl+B、Ctrl+Z / Ctrl+Y、←→ 逐帧、↑↓ 切镜头
 - v0.6.1：预留后端接口。src/ai/ 定义 AI 服务层和 8 个后端接口的数据结构（docs/后端接口.md），设置「AI 与云端」可填写后端地址和访问令牌并测试连接；生成初剪改走这一层：配置了后端调 /v1/cut/plan，否则用本地规则
 - v0.6：开始接入真实功能。项目新建 / 打开 / 重命名 / 删除并保存到磁盘；导入本地视频、图片、音频（文件对话框或拖进窗口），FFmpeg 读取信息、生成封面 / 胶片条 / 波形、按镜头切换自动切片段；素材页改用真实数据，可搜索、设必用镜头、用系统播放器打开原片；宣传任务可输入并随项目保存；本地快速初剪（AI 接入前）。Windows 包内附 FFmpeg（LGPL）。主题设置会记住。
 - v0.5：「成片导出」弹窗（盖在编辑台上）：设置（首次导出选择是否备份到云端并记住）→ 导出中（进度、步骤、历史样片）→ 完成（打开本次成片、云备份单独显示进度）；云备份失败可重试。导出流程是模拟的，约 6 秒完成。

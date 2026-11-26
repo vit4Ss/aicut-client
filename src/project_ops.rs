@@ -23,6 +23,8 @@ pub struct Inputs {
     pub rename: gpui::Entity<TextInput>,
     pub api_base: gpui::Entity<TextInput>,
     pub api_token: gpui::Entity<TextInput>,
+    /// Narration line of the selected clip (editor).
+    pub line: gpui::Entity<TextInput>,
 }
 
 #[derive(Clone, Debug)]
@@ -44,7 +46,13 @@ impl AicutApp {
             rename: mk(cx, "项目名称"),
             api_base: cx.new(|cx| TextInput::new(cx, self.settings.api.base_url.clone(), "https://api.你的域名.com", &t)),
             api_token: cx.new(|cx| TextInput::new(cx, self.settings.api.token.clone(), "后端发给这台电脑的访问令牌", &t).masked()),
+            line: mk(cx, "输入这句旁白"),
         };
+        self.subs.push(cx.subscribe(&inputs.line, |this, _, e: &InputEvent, cx| {
+            if let InputEvent::Changed(s) = e {
+                this.set_line_text(s.clone(), cx);
+            }
+        }));
         self.subs.push(cx.subscribe(&inputs.api_base, |this, _, e: &InputEvent, cx| {
             if let InputEvent::Changed(s) = e {
                 this.settings.api.base_url = s.trim().to_string();
@@ -135,7 +143,7 @@ impl AicutApp {
     pub fn retheme_inputs(&mut self, cx: &mut Context<Self>) {
         let t = Theme::of(self.mode);
         if let Some(i) = &self.inputs {
-            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token] {
+            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line] {
                 e.update(cx, |input, cx| {
                     input.set_theme(&t);
                     cx.notify();
@@ -187,6 +195,7 @@ impl AicutApp {
         self.sel_segment = p.assets.iter().flat_map(|a| a.segments.first()).next().map(|s| s.id.clone());
         self.query.clear();
         self.project = Some(p);
+        self.reset_editor(cx);
         let i = self.inputs();
         let (pr, au, se, po) = (i.product.clone(), i.audience.clone(), i.search.clone(), i.point.clone());
         pr.update(cx, |x, cx| x.set_text(product, cx));
@@ -468,10 +477,15 @@ impl AicutApp {
                         let n = clips.len();
                         let secs: f64 = clips.iter().map(|c| c.duration()).sum();
                         let lines = voice.len();
+                        let before = app.project.as_ref().map(|p| p.timeline.clone()).unwrap_or_default();
                         app.edit_project(cx, |p| {
                             p.timeline.clips = clips;
                             p.timeline.voice = voice;
                         });
+                        app.reset_editor(cx);
+                        if !before.clips.is_empty() {
+                            app.ed.history.record(&before); // 重新生成 can be undone
+                        }
                         app.refresh_projects();
                         let how = if remote { format!("，旁白 {lines} 句") } else { "（本地规则，未写旁白）".into() };
                         app.notify_user(format!("初剪已生成：{n} 个镜头，共 {secs:.1} 秒{how}"), false, cx);

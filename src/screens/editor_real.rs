@@ -1,0 +1,670 @@
+//! 03 初剪编辑台 for a real project: material panel / player (frame under the playhead) / clip & narration
+//! properties on top, timeline below. Ripple edits with undo; drag the ruler to scrub, drag clip edges to trim.
+
+use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Window};
+
+use crate::app::{AicutApp, Page, Step};
+use crate::core::model::{Asset, AssetKind, Project};
+use crate::core::timeline as tlops;
+use crate::editor_ops::Drag;
+use crate::screens::assets_real::input_box;
+use crate::screens::panels::{material_tabs, pane_header, prop_tabs, tool_icon, TRACK_HEAD};
+use crate::theme::Theme;
+use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
+
+actions!(editor, [DeleteClip, Undo, Redo, Split, PrevFrame, NextFrame, PrevClip, NextClip]);
+
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([
+        KeyBinding::new("delete", DeleteClip, Some("Editor")),
+        KeyBinding::new("backspace", DeleteClip, Some("Editor")),
+        KeyBinding::new("secondary-z", Undo, Some("Editor")),
+        KeyBinding::new("secondary-shift-z", Redo, Some("Editor")),
+        KeyBinding::new("secondary-y", Redo, Some("Editor")),
+        KeyBinding::new("secondary-b", Split, Some("Editor")),
+        KeyBinding::new("left", PrevFrame, Some("Editor")),
+        KeyBinding::new("right", NextFrame, Some("Editor")),
+        KeyBinding::new("up", PrevClip, Some("Editor")),
+        KeyBinding::new("down", NextClip, Some("Editor")),
+    ]);
+}
+
+const TOP_H: f32 = 480.;
+/// Window x where the scrollable track area starts (page padding + header column).
+const AREA_X: f32 = 16. + TRACK_HEAD;
+const FRAME: f64 = 1. / 30.;
+
+fn asset<'a>(p: &'a Project, id: &str) -> Option<&'a Asset> {
+    p.assets.iter().find(|a| a.id == id)
+}
+
+fn fmt_tc(t: f64) -> String {
+    let s = t.max(0.);
+    let whole = s.floor() as u64;
+    let frames = ((s - whole as f64) * 30.).floor() as u64;
+    format!("{:02}:{:02}:{:02}", whole / 60, whole % 60, frames.min(29))
+}
+
+/// Frames of the asset's filmstrip that fall inside [src_in, src_out].
+fn strip_frames(a: &Asset, src_in: f64, src_out: f64, n: usize) -> Vec<std::path::PathBuf> {
+    if a.filmstrip.is_empty() {
+        return a.poster.iter().cloned().collect();
+    }
+    let len = a.duration.max(0.1);
+    (0..n.max(1))
+        .map(|k| {
+            let t = src_in + (src_out - src_in) * (k as f64 + 0.5) / n.max(1) as f64;
+            let idx = ((t / len) * a.filmstrip.len() as f64).floor() as usize;
+            a.filmstrip[idx.min(a.filmstrip.len() - 1)].clone()
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------- material panel
+
+fn material_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let has_sel = app.ed.sel_clip.is_some();
+    let mut grid = div().flex().flex_wrap().gap(px(10.));
+    for a in p.assets.iter().filter(|a| a.is_ready() && a.kind != AssetKind::Audio) {
+        for s in &a.segments {
+            let used = p.timeline.clips.iter().any(|c| c.asset_id == a.id && c.src_in < s.end && c.src_out > s.start);
+            let mut cover = div().relative().w(px(140.)).h(px(80.)).rounded(px(6.)).overflow_hidden().bg(t.raised2);
+            if let Some(th) = &s.thumb {
+                cover = cover.child(img(th.clone()).size_full().object_fit(ObjectFit::Cover));
+            }
+            cover = cover.child(badge(format!("{:.1}s", s.duration())).absolute().right(px(5.)).bottom(px(5.)));
+            if used {
+                cover = cover.child(badge("已用").absolute().left(px(5.)).top(px(5.)));
+            }
+            let (aid1, aid2) = (a.id.clone(), a.id.clone());
+            let (st, en) = (s.start, s.end);
+            let actions = div()
+                .flex()
+                .gap(px(10.))
+                .text_size(px(12.))
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!("add-{}", s.id)))
+                        .cursor_pointer()
+                        .text_color(t.accent)
+                        .child("+ 加到时间线")
+                        .on_click(cx.listener(move |this, _, _, cx| this.add_segment(aid1.clone(), st, en, cx))),
+                )
+                .when(has_sel, |d| {
+                    d.child(
+                        div()
+                            .id(gpui::SharedString::from(format!("rep-{}", s.id)))
+                            .cursor_pointer()
+                            .text_color(t.text2)
+                            .child("替换当前镜头")
+                            .on_click(cx.listener(move |this, _, _, cx| this.replace_selected(aid2.clone(), st, en, cx))),
+                    )
+                });
+            grid = grid.child(
+                div()
+                    .w(px(140.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(cover)
+                    .child(div().text_size(px(12.)).text_color(t.text2).truncate().child(format!("{} · {}", s.label, a.name)))
+                    .child(actions),
+            );
+        }
+    }
+    div()
+        .w(px(420.))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .bg(t.panel)
+        .border_r_1()
+        .border_color(t.line)
+        .child(material_tabs(0, t))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .px(px(12.))
+                .py(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_size(px(12.))
+                        .child(div().text_color(t.text2).child("本项目的片段"))
+                        .child(
+                            div()
+                                .id("ed-import")
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_color(t.accent)
+                                .child(icon("upload", 13., t.accent))
+                                .child("导入素材")
+                                .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
+                        ),
+                )
+                .child(div().id("ed-grid").flex_1().min_h_0().overflow_y_scroll().child(grid)),
+        )
+}
+
+// ---------------------------------------------------------------- player
+
+fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let tl = &p.timeline;
+    let total = tl.duration();
+    let (w, h) = p.brief.aspect.size_1080();
+    let (bw, bh) = (520., 350.);
+    let k = (bw / w as f32).min(bh / h as f32);
+    let mut frame = div().relative().w(px(w as f32 * k)).h(px(h as f32 * k)).bg(gpui::rgb(0x000000)).overflow_hidden().rounded(px(4.));
+    if let Some(f) = &app.ed.preview {
+        // Fill the output frame like the export will (centre crop).
+        frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));
+    }
+    // Narration under the playhead shown as a subtitle.
+    if let Some(v) = tl.voice.iter().find(|v| app.ed.playhead >= v.start && app.ed.playhead <= v.start + v.duration.max(0.5)) {
+        if !v.text.is_empty() {
+            frame = frame.child(
+                div().absolute().left(px(8.)).right(px(8.)).bottom(px(h as f32 * k * 0.18)).flex().justify_center().child(
+                    div().px(px(6.)).py(px(2.)).rounded(px(4.)).bg(gpui::rgba(0x00000080)).text_color(gpui::rgb(0xffffff)).text_size(px(13.)).font_weight(FontWeight::BOLD).child(v.text.clone()),
+                ),
+            );
+        }
+    }
+    let note = match app.ed.sel_clip.and_then(|i| tl.clips.get(i).map(|c| (i, c))) {
+        Some((i, c)) => format!("镜头 {} / {} · {}", i + 1, tl.clips.len(), asset(p, &c.asset_id).map(|a| a.name.as_str()).unwrap_or("素材已移除")),
+        None => String::new(),
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .bg(t.bg)
+        .child(pane_header("播放器", note, t))
+        .child(div().flex_1().mx(px(16.)).mt(px(12.)).rounded(px(8.)).bg(t.stage).flex().items_center().justify_center().child(frame))
+        .child(
+            div()
+                .h(px(46.))
+                .flex_none()
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .w(px(170.))
+                        .flex()
+                        .text_size(px(12.))
+                        .child(div().text_color(t.accent).font_weight(FontWeight::MEDIUM).child(fmt_tc(app.ed.playhead)))
+                        .child(div().text_color(t.text3).child(format!(" / {}", fmt_tc(total)))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .child(div().id("prev-clip").cursor_pointer().child(icon("skip_back", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_clip(this, -1, cx))))
+                        .child(div().id("prev-frame").cursor_pointer().child(icon("arrow_left", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| {
+                            let p = this.ed.playhead - FRAME;
+                            this.set_playhead(p, cx)
+                        })))
+                        .child(div().id("next-frame").cursor_pointer().child(icon("arrow_right", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| {
+                            let p = this.ed.playhead + FRAME;
+                            this.set_playhead(p, cx)
+                        })))
+                        .child(div().id("next-clip").cursor_pointer().child(icon("skip_fwd", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_clip(this, 1, cx)))),
+                )
+                .child(div().w(px(170.)).flex().justify_end().child(hint("播放下一版接入，现在可拖动播放头看画面", t))),
+        )
+}
+
+fn step_clip(app: &mut AicutApp, dir: i32, cx: &mut Context<AicutApp>) {
+    let n = app.project.as_ref().map(|p| p.timeline.clips.len()).unwrap_or(0);
+    if n == 0 {
+        return;
+    }
+    let cur = app.ed.sel_clip.unwrap_or(0) as i32;
+    let to = (cur + dir).clamp(0, n as i32 - 1) as usize;
+    app.select_clip(to, cx);
+}
+
+// ---------------------------------------------------------------- properties
+
+fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let tl = &p.timeline;
+    let base = div().w(px(400.)).flex_none().flex().flex_col().bg(t.panel).border_l_1().border_color(t.line).child(prop_tabs(&["镜头与旁白"], 0, t));
+    let Some(i) = app.ed.sel_clip.filter(|i| *i < tl.clips.len()) else {
+        return base.child(div().p(px(18.)).child(hint("在时间线上选一个镜头", t)));
+    };
+    let c = &tl.clips[i];
+    let a = asset(p, &c.asset_id);
+    let starts = tlops::starts(tl);
+    let (c0, c1) = (starts[i], starts[i + 1]);
+    let row = |k: &str, v: String| div().flex().justify_between().text_size(px(12.)).child(div().text_color(t.text3).child(k.to_string())).child(div().child(v));
+    let nudge = |id: &'static str, label: &'static str, which_in: bool, delta: f64| {
+        div()
+            .id(id)
+            .h(px(24.))
+            .px(px(7.))
+            .flex()
+            .items_center()
+            .rounded(px(5.))
+            .bg(t.raised)
+            .cursor_pointer()
+            .text_size(px(12.))
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| this.nudge_trim(which_in, delta, cx)))
+    };
+    let lock_note = div()
+        .h(px(30.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(7.))
+        .bg(t.raised)
+        .text_size(px(12.))
+        .text_color(t.text2)
+        .child(icon(if c.locked { "lock" } else { "unlock" }, 13., t.text2))
+        .child(if c.locked { "画面已锁定，旁白可编辑" } else { "画面未锁定，可以裁剪、替换或删除" });
+
+    // Narration line for this clip.
+    let line = app.ed.sel_line.and_then(|li| tl.voice.get(li));
+    let voice_block = match line {
+        Some(v) => {
+            let end = v.start + v.duration;
+            let fits = end <= c1 + 0.05;
+            let color = if v.text.trim().is_empty() { t.text3 } else if fits { t.green } else { t.amber };
+            let msg = if v.text.trim().is_empty() {
+                "输入这句旁白".to_string()
+            } else if fits {
+                format!("约 {:.1} 秒，对得上画面", v.duration)
+            } else {
+                format!("约 {:.1} 秒，旁白到 {:.1} 秒，超出镜头结尾 {:.1} 秒", v.duration, end, end - c1)
+            };
+            let fill = ((v.duration / (c1 - v.start).max(0.1)) as f32).min(1.);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(input_box(&app.inputs().line, 36., window, cx, t))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_size(px(12.))
+                        .child(div().flex().items_center().gap(px(4.)).text_color(color).child(icon(if fits { "check" } else { "alert" }, 13., color)).child(msg))
+                        .child(div().text_color(t.text3).child(format!("从 {:.1} 秒开始", v.start))),
+                )
+                .child(div().h(px(6.)).rounded(px(3.)).bg(t.raised2).child(div().h_full().w(gpui::relative(fill)).rounded(px(3.)).bg(color)))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(button("del-line", "删除这句", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_line(cx))))
+                        .child(hint("配音、AI 改短要连接后端", t)),
+                )
+        }
+        None => div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(hint("这个镜头没有旁白", t))
+            .child(button("add-line", "添加一句旁白", Some("plus"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.add_line(cx)))),
+    };
+
+    base.child(
+        div()
+            .id("props-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .px(px(18.))
+            .py(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_end()
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("镜头 {}", i + 1)))
+                    .child(hint(format!("{:.1}–{:.1} 秒 · {:.1} 秒", c0, c1, c.duration()), t)),
+            )
+            .child(row("来源", a.map(|a| a.name.clone()).unwrap_or_else(|| "素材已移除".into())))
+            .child(lock_note)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(12.))
+                    .child(div().text_color(t.text3).child(format!("入点 {:.2}", c.src_in)))
+                    .child(div().flex().gap(px(4.)).child(nudge("in-m1", "−1s", true, -1.)).child(nudge("in-m", "−0.1", true, -0.1)).child(nudge("in-p", "+0.1", true, 0.1)).child(nudge("in-p1", "+1s", true, 1.))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(12.))
+                    .child(div().text_color(t.text3).child(format!("出点 {:.2}", c.src_out)))
+                    .child(div().flex().gap(px(4.)).child(nudge("out-m1", "−1s", false, -1.)).child(nudge("out-m", "−0.1", false, -0.1)).child(nudge("out-p", "+0.1", false, 0.1)).child(nudge("out-p1", "+1s", false, 1.))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(button("mv-l", "前移", Some("arrow_left"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.move_selected(-1, cx))))
+                    .child(button("mv-r", "后移", Some("arrow_right"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.move_selected(1, cx))))
+                    .child(button("lock", if c.locked { "解锁" } else { "锁定" }, Some(if c.locked { "unlock" } else { "lock" }), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
+                    .child(button("del-clip", "删除镜头", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx)))),
+            )
+            .child(div().h(px(1.)).bg(t.line).my(px(2.)))
+            .child(label("旁白", t))
+            .child(voice_block),
+    )
+}
+
+// ---------------------------------------------------------------- timeline
+
+fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let tl = &p.timeline;
+    let z = app.ed.zoom;
+    let total = tl.duration();
+    let width = (total as f32 * z + 80.).max(1408. - TRACK_HEAD);
+    let x = |s: f64| s as f32 * z;
+    let (ys, yv, yo, ym) = (30., 64., 140., 186.);
+    let (hs, hv, ho, hm) = (28., 68., 38., 32.);
+    let end = ym + hm;
+    let starts = tlops::starts(tl);
+
+    let mut content = div().relative().w(px(width)).h_full();
+    // ruler: click / drag to move the playhead
+    let step = if z >= 60. { 1 } else if z >= 25. { 2 } else { 5 };
+    let mut s = 0u32;
+    while (s as f64) <= total + 0.001 {
+        content = content
+            .child(div().absolute().top(px(4.)).left(px(x(s as f64) + 4.)).text_size(px(12.)).text_color(t.text3).child(format!("{:02}:{:02}", s / 60, s % 60)))
+            .child(div().absolute().top(px(18.)).left(px(x(s as f64))).w(px(1.)).h(px(6.)).bg(t.raised2));
+        s += step;
+    }
+    content = content.child(
+        div()
+            .id("ruler-hit")
+            .absolute()
+            .left_0()
+            .top_0()
+            .w(px(width))
+            .h(px(26.))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                let t = x_to_time(this, f32::from(e.position.x));
+                this.start_drag(Drag::Playhead, cx);
+                this.set_playhead(t, cx);
+            })),
+    );
+    // subtitles (narration text)
+    for (li, v) in tl.voice.iter().enumerate() {
+        let w = (v.duration.max(0.4) as f32 * z - 2.).max(8.);
+        let sel = app.ed.sel_line == Some(li);
+        let over = tlops::clip_at(tl, v.start).map(|(ci, _)| v.start + v.duration > starts[ci + 1] + 0.05).unwrap_or(false);
+        content = content.child(
+            div()
+                .id(("line", li))
+                .absolute()
+                .left(px(x(v.start) + 1.))
+                .top(px(ys))
+                .w(px(w))
+                .h(px(hs))
+                .px(px(7.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(5.))
+                .overflow_hidden()
+                .cursor_pointer()
+                .bg(if over { t.amber_soft } else { t.raised })
+                .when(over, |d| d.border_1().border_color(t.amber))
+                .when(sel, |d| d.border_2().border_color(t.accent))
+                .text_size(px(12.))
+                .text_color(t.text2)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let start = this.project.as_ref().and_then(|p| p.timeline.voice.get(li)).map(|v| v.start).unwrap_or(0.);
+                    this.set_playhead(start + 0.05, cx);
+                    this.ed.sel_line = Some(li);
+                    this.sync_line_input(cx);
+                }))
+                .child(icon("text", 11., t.text3))
+                .child(div().flex_1().min_w_0().truncate().child(if v.text.is_empty() { "（空）".to_string() } else { v.text.clone() })),
+        );
+    }
+    // video clips
+    for (i, c) in tl.clips.iter().enumerate() {
+        let a = asset(p, &c.asset_id);
+        let cw = (c.duration() as f32 * z - 2.).max(4.);
+        let sel = app.ed.sel_clip == Some(i);
+        let n = ((cw / 48.).ceil() as usize).max(1);
+        let mut clip = div()
+            .id(("clip", i))
+            .absolute()
+            .left(px(x(starts[i]) + 1.))
+            .top(px(yv))
+            .w(px(cw))
+            .h(px(hv))
+            .flex()
+            .rounded(px(6.))
+            .overflow_hidden()
+            .bg(t.raised)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.select_clip(i, cx)));
+        if let Some(a) = a {
+            for f in strip_frames(a, c.src_in, c.src_out, n) {
+                clip = clip.child(img(f).flex_1().h(px(hv)).object_fit(ObjectFit::Cover));
+            }
+        }
+        let mut tag = badge(if cw > 120. { a.map(|a| a.name.clone()).unwrap_or_default() } else { format!("{}", i + 1) }).absolute().left(px(5.)).top(px(5.)).gap(px(3.));
+        if c.locked {
+            tag = tag.child(icon("lock", 10., gpui::rgb(0xffffff)));
+        }
+        clip = clip.child(tag).child(badge(format!("{:.1}s", c.duration())).absolute().right(px(5.)).bottom(px(5.)));
+        if sel {
+            clip = clip.child(div().absolute().inset_0().rounded(px(6.)).border_2().border_color(t.accent));
+        }
+        content = content.child(clip);
+        // trim handles on the selected, unlocked clip
+        if sel && !c.locked {
+            for (left, is_in) in [(x(starts[i]) - 3., true), (x(starts[i + 1]) - 5., false)] {
+                content = content.child(
+                    div()
+                        .id(if is_in { "trim-in" } else { "trim-out" })
+                        .absolute()
+                        .left(px(left))
+                        .top(px(yv))
+                        .w(px(8.))
+                        .h(px(hv))
+                        .rounded(px(3.))
+                        .bg(t.accent)
+                        .cursor(gpui::CursorStyle::ResizeLeftRight)
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let x = f32::from(e.position.x);
+                            this.start_drag(if is_in { Drag::TrimIn { clip: i, last_x: x } } else { Drag::TrimOut { clip: i, last_x: x } }, cx);
+                        })),
+                );
+            }
+        }
+    }
+    // narration audio (estimated length blocks)
+    for v in &tl.voice {
+        content = content.child(
+            div()
+                .absolute()
+                .left(px(x(v.start) + 1.))
+                .top(px(yo))
+                .w(px((v.duration.max(0.2) as f32 * z - 2.).max(4.)))
+                .h(px(ho))
+                .rounded(px(5.))
+                .bg(t.raised)
+                .flex()
+                .items_center()
+                .px(px(6.))
+                .child(div().h(px(3.)).w_full().rounded(px(2.)).bg(t.text3)),
+        );
+    }
+    // music
+    let music = tl.music.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| "还没有配乐 · 连接后端后可以生成".into());
+    content = content.child(
+        div().absolute().left(px(1.)).top(px(ym)).w(px((x(total) - 2.).max(40.))).h(px(hm)).px(px(8.)).flex().items_center().rounded(px(5.)).bg(t.raised).text_size(px(12.)).text_color(t.text3).child(music),
+    );
+    // playhead
+    let ph = x(app.ed.playhead);
+    content = content
+        .child(div().absolute().top(px(6.)).left(px(ph - 1.)).w(px(2.)).h(px(end - 6.)).bg(t.text))
+        .child(div().absolute().top(px(2.)).left(px(ph - 6.)).size(px(12.)).rounded(px(3.)).bg(t.text));
+
+    let head = |ic: &str, top: f32, h: f32| div().absolute().left_0().top(px(top)).w(px(TRACK_HEAD - 8.)).h(px(h)).px(px(10.)).flex().items_center().child(icon(ic, 15., t.text3));
+    let heads = div()
+        .relative()
+        .w(px(TRACK_HEAD))
+        .flex_none()
+        .h_full()
+        .child(head("text", ys, hs))
+        .child(head("film", yv, hv))
+        .child(head("mic", yo, ho))
+        .child(head("music", ym, hm));
+
+    let can_undo = app.ed.history.can_undo();
+    let can_redo = app.ed.history.can_redo();
+    let toolbar = div()
+        .h(px(42.))
+        .flex_none()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .border_b_1()
+        .border_color(t.line)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(div().id("tb-undo").cursor_pointer().when(!can_undo, |d| d.opacity(0.4)).child(tool_icon("undo", false, t)).on_click(cx.listener(|this, _, _, cx| this.undo(cx))))
+                .child(div().id("tb-redo").cursor_pointer().when(!can_redo, |d| d.opacity(0.4)).child(tool_icon("redo", false, t)).on_click(cx.listener(|this, _, _, cx| this.redo(cx))))
+                .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
+                .child(div().id("tb-split").cursor_pointer().child(tool_icon("scissors", false, t)).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
+                .child(div().id("tb-del").cursor_pointer().child(tool_icon("trash", false, t)).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
+                .child(div().id("tb-lock").cursor_pointer().child(tool_icon("lock", false, t)).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
+                .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
+                .child(
+                    button("regen-cut", if app.generating { "正在重新生成…" } else { "重新生成初剪" }, Some("refresh"), BtnKind::Ghost, BtnSize::Sm, t)
+                        .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
+                )
+                .child(hint(format!("{} 个镜头 · {:.1} 秒 · 快捷键：Delete 删除、Ctrl+B 分割、Ctrl+Z 撤销、←→ 逐帧、↑↓ 切镜头", tl.clips.len(), total), t).ml(px(8.))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().id("zoom-out").cursor_pointer().child(tool_icon("zoom_out", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))))
+                .child(div().id("zoom-in").cursor_pointer().child(tool_icon("zoom_in", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx)))),
+        );
+
+    div()
+        .id("timeline-pane")
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .bg(t.panel)
+        .border_t_1()
+        .border_color(t.line)
+        // keyboard shortcuts work once the timeline has been clicked
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
+        .child(toolbar)
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .px(px(16.))
+                .flex()
+                .child(heads)
+                .child(div().id("tl-scroll").flex_1().min_w_0().h_full().overflow_x_scroll().track_scroll(&app.ed.scroll).child(content)),
+        )
+}
+
+/// Window x → timeline seconds (accounts for horizontal scroll and zoom).
+fn x_to_time(app: &AicutApp, x: f32) -> f64 {
+    let scroll = f32::from(app.ed.scroll.offset().x);
+    ((x - AREA_X - scroll) / app.ed.zoom).max(0.) as f64
+}
+
+fn empty(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let ready = p.assets.iter().any(|a| a.is_ready());
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(14.))
+        .child(icon("film", 32., t.text3))
+        .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child("还没有初剪"))
+        .child(hint(if ready { "回到素材页填好宣传任务，点「生成初剪」；也可以直接在这里生成" } else { "先导入素材" }, t))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(button("back-assets", "回到素材页", Some("arrow_left"), BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Assets), cx))))
+                .when(ready, |d| d.child(button("gen-here", if app.generating { "正在生成…" } else { "生成初剪" }, Some("sparkles"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))),
+        )
+}
+
+pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let p = app.project.clone().expect("real project");
+    let root = div()
+        .id("editor-root")
+        .key_context("Editor")
+        .track_focus(&app.editor_focus)
+        .size_full()
+        .flex()
+        .flex_col()
+        .on_action(cx.listener(|this, _: &DeleteClip, _, cx| this.delete_selected(cx)))
+        .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+        .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
+        .on_action(cx.listener(|this, _: &Split, _, cx| this.split_at_playhead(cx)))
+        .on_action(cx.listener(|this, _: &PrevFrame, _, cx| {
+            let p = this.ed.playhead - FRAME;
+            this.set_playhead(p, cx)
+        }))
+        .on_action(cx.listener(|this, _: &NextFrame, _, cx| {
+            let p = this.ed.playhead + FRAME;
+            this.set_playhead(p, cx)
+        }))
+        .on_action(cx.listener(|this, _: &PrevClip, _, cx| step_clip(this, -1, cx)))
+        .on_action(cx.listener(|this, _: &NextClip, _, cx| step_clip(this, 1, cx)))
+        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+            if this.ed.drag.is_some() {
+                let x = f32::from(e.position.x);
+                let t = x_to_time(this, x);
+                this.drag_to(x, t, cx);
+            }
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)));
+    if p.timeline.clips.is_empty() {
+        return root.child(empty(app, &p, t, cx));
+    }
+    root.child(div().h(px(TOP_H)).flex_none().flex().child(material_pane(app, &p, t, cx)).child(player_pane(app, &p, t, cx)).child(props_pane(app, &p, window, t, cx)))
+        .child(timeline_pane(app, &p, t, cx))
+}
