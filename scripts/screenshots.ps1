@@ -4,7 +4,7 @@ try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory -Force -Path screenshots | Out-Null
 $exe = Resolve-Path 'target\release\aicut.exe'
-$shots = @('editor', 'editor-music', 'editor-original', 'reference-adopted')
+$shots = @('export', 'export-progress', 'export-done', 'export-failed', 'editor-music')
 foreach ($theme in @('dark', 'light')) {
   foreach ($screen in $shots) {
     $name = "$screen-$theme"

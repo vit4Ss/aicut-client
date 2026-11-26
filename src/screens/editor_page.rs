@@ -839,7 +839,7 @@ fn timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .text_size(px(12.))
                 .text_color(t.text2)
                 .child(icon("text", 11., t.text3))
-                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(text)),
+                .child(div().flex_1().min_w_0().truncate().child(text)),
         );
     }
     // main video track

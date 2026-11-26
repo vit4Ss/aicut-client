@@ -12,7 +12,7 @@ use gpui::{prelude::*, px, size, App, Application, Bounds, TitlebarOptions, Wind
 use app::{AicutApp, HomeTab, Overlay, Page, SettingsCat, Step};
 use theme::ThemeMode;
 
-/// `--theme light|dark`, `--screen home|projects|assets|reference|reference-adopted|editor|editor-music|editor-original|export|settings|avatar`
+/// `--theme light|dark`, `--screen home|projects|assets|reference|reference-adopted|editor|editor-music|editor-original|export|export-progress|export-done|export-failed|settings|avatar`
 /// (used by CI to screenshot specific screens).
 fn parse_args() -> (ThemeMode, Page, Overlay, bool) {
     let args: Vec<String> = std::env::args().collect();
@@ -23,7 +23,7 @@ fn parse_args() -> (ThemeMode, Page, Overlay, bool) {
         "assets" => (Page::Workflow(Step::Assets), Overlay::None),
         "reference" | "reference-adopted" => (Page::Workflow(Step::Reference), Overlay::None),
         "editor" | "editor-music" | "editor-original" => (Page::Workflow(Step::Editor), Overlay::None),
-        "export" => (Page::Workflow(Step::Export), Overlay::None),
+        "export" | "export-progress" | "export-done" | "export-failed" => (Page::Workflow(Step::Export), Overlay::None),
         "settings" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::General)),
         "avatar" => (Page::Home(HomeTab::Home), Overlay::AvatarMenu),
         _ => (Page::Home(HomeTab::Home), Overlay::None),
@@ -57,6 +57,20 @@ fn main() {
                             app.editor.props = 2;
                         }
                         "editor-original" => app.editor.line2_short = false,
+                        "export-progress" => {
+                            app.export.backup_checked = true;
+                            app.export.phase = screens::export_page::ExportPhase::Encoding(0.68);
+                        }
+                        "export-done" | "export-failed" => {
+                            app.export.backup_checked = true;
+                            app.export.backup_pref = Some(true);
+                            app.export.phase = screens::export_page::ExportPhase::Done;
+                            app.export.backup = if screen == "export-done" {
+                                screens::export_page::Backup::Uploading(0.46)
+                            } else {
+                                screens::export_page::Backup::Failed
+                            };
+                        }
                         _ => {}
                     }
                     app

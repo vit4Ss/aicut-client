@@ -86,6 +86,8 @@ pub struct AicutApp {
     pub gap_adopted: bool,
     /// 编辑台 state.
     pub editor: crate::screens::editor_page::EditorState,
+    /// 导出 dialog state.
+    pub export: crate::screens::export_page::ExportState,
 }
 
 impl AicutApp {
@@ -99,6 +101,7 @@ impl AicutApp {
             gap_choice: crate::screens::reference_page::GapChoice::Ai,
             gap_adopted: false,
             editor: Default::default(),
+            export: Default::default(),
         }
     }
 
