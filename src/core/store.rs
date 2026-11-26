@@ -27,11 +27,20 @@ pub struct Settings {
     pub export_dir: Option<PathBuf>,
     /// None until the user answers the first-export question.
     pub backup_to_cloud: Option<bool>,
+    #[serde(default)]
+    pub api: ApiSettings,
+}
+
+/// The AICut backend (docs/后端接口.md). Empty base_url = not connected.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ApiSettings {
+    pub base_url: String,
+    pub token: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None }
+        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default() }
     }
 }
 
@@ -190,9 +199,14 @@ mod tests {
         assert_eq!(st.backup_to_cloud, None);
         st.theme = "light".into();
         st.backup_to_cloud = Some(true);
+        st.api.base_url = "https://api.example.com".into();
         s.save_settings(&st).unwrap();
         let back = s.load_settings();
         assert_eq!(back.theme, "light");
         assert_eq!(back.backup_to_cloud, Some(true));
+        assert_eq!(back.api.base_url, "https://api.example.com");
+        // settings written by an older version (no "api" key) still load
+        std::fs::write(&s.settings_path, r#"{"theme":"light","export_dir":null,"backup_to_cloud":null}"#).unwrap();
+        assert_eq!(s.load_settings().api, ApiSettings::default());
     }
 }

@@ -45,6 +45,5 @@ Shot 'real-home-dark' @('--theme', 'dark', '--screen', 'home') 8
 Shot 'real-projects-light' @('--theme', 'light', '--screen', 'projects') 8
 Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object { Write-Host "project file: $($_.FullName)"; Get-Content $_.FullName -TotalCount 40 }
 
-foreach ($theme in @('dark', 'light')) {
-  Shot "export-done-$theme" @('--screen', 'export-done', '--theme', $theme) 10
-}
+Shot 'settings-ai-dark' @('--theme', 'dark', '--screen', 'settings-ai') 8
+Shot 'real-assets-light' @('--theme', 'light', '--screen', 'projects') 6

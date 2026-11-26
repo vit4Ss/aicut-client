@@ -1,6 +1,7 @@
 //! AICut — Windows desktop AI video editor (front end, mock data).
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
+mod ai;
 mod app;
 mod assets;
 mod core;
@@ -33,6 +34,7 @@ fn parse_args() -> (Option<ThemeMode>, Page, Overlay, bool) {
         "editor" | "editor-music" | "editor-original" => (Page::Workflow(Step::Editor), Overlay::None),
         "export" | "export-progress" | "export-done" | "export-failed" => (Page::Workflow(Step::Export), Overlay::None),
         "settings" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::General)),
+        "settings-ai" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::Ai)),
         "avatar" => (Page::Home(HomeTab::Home), Overlay::AvatarMenu),
         _ => (Page::Home(HomeTab::Home), Overlay::None),
     };

@@ -1,6 +1,6 @@
 //! 设置 modal (design: 07 设置 · *). 常规 is live (theme switch works); other categories follow.
 
-use gpui::{div, prelude::*, px, Context, Div, FontWeight, IntoElement, MouseButton, Rgba};
+use gpui::{div, prelude::*, px, Context, Div, FontWeight, IntoElement, MouseButton, Rgba, Window};
 
 use crate::app::{AicutApp, Overlay, SettingsCat};
 use crate::theme::{Theme, ThemeMode};
@@ -135,7 +135,43 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         )
 }
 
-pub fn render(app: &AicutApp, cat: SettingsCat, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+fn ai_backend(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let ai = app.ai();
+    let field = |name: &str, body: Div| div().flex().flex_col().gap(px(6.)).child(crate::ui::label(name.to_string(), t)).child(body);
+    let status = match &app.api_status {
+        None => hint(ai.describe(), t),
+        Some(Ok(m)) => div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.green).child(icon("check_circle", 14., t.green)).child(m.clone()),
+        Some(Err(m)) => div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.amber).child(icon("alert", 14., t.amber)).child(m.clone()),
+    };
+    let env_note = std::env::var("AICUT_API_BASE").ok().filter(|v| !v.is_empty()).map(|v| format!("环境变量 AICUT_API_BASE={v} 正在生效，会覆盖这里的地址"));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("AICut 后端"))
+                .child(hint("素材理解、AI 初剪、配音、配乐、AI 补镜和参考片拆解都由后端完成。没连接时，生成初剪用本地规则（必用镜头优先、凑满时长，不写旁白）。", t)),
+        )
+        .child(field("后端地址", crate::screens::assets_real::input_box(&app.inputs().api_base, 34., window, cx, t)))
+        .child(field("访问令牌", crate::screens::assets_real::input_box(&app.inputs().api_token, 34., window, cx, t)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(button("test-api", "测试连接", Some("link"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.test_backend(cx))))
+                .child(status),
+        )
+        .when_some(env_note, |d, n| d.child(hint(n, t)))
+        .child(div().h(px(1.)).bg(t.pop_line))
+        .child(hint("接口约定见程序目录下的「后端接口.md」：GET /v1/account、POST /v1/cut/plan、/v1/analyze/segments、/v1/voice/synthesize、/v1/voice/shorten、/v1/music/generate、/v1/shots/fill、/v1/reference/analyze、GET /v1/tasks/{id}。", t))
+}
+
+pub fn render(app: &AicutApp, cat: SettingsCat, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let mut nav = div().w(px(200.)).flex_none().flex().flex_col().gap(px(4.)).p(px(12.)).border_r_1().border_color(t.pop_line);
     for (i, (c, ic, name)) in CATS.into_iter().enumerate() {
         let on = c == cat;
@@ -161,6 +197,7 @@ pub fn render(app: &AicutApp, cat: SettingsCat, t: &Theme, cx: &mut Context<Aicu
     }
     let content = match cat {
         SettingsCat::General => general(app, t, cx),
+        SettingsCat::Ai => ai_backend(app, window, t, cx),
         _ => div().text_color(t.text2).child("这个分类的设置项在下一个版本实现。"),
     };
     let modal = div()

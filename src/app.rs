@@ -109,6 +109,10 @@ pub struct AicutApp {
     pub renaming: Option<String>,
     pub inputs: Option<Inputs>,
     pub analyzing: bool,
+    /// A first cut is being planned.
+    pub generating: bool,
+    /// Result of 测试连接: Ok(message) / Err(message).
+    pub api_status: Option<Result<String, String>>,
     pub notice: Option<Notice>,
     pub subs: Vec<Subscription>,
 }
@@ -150,6 +154,8 @@ impl AicutApp {
             renaming: None,
             inputs: None,
             analyzing: false,
+            generating: false,
+            api_status: None,
             notice: None,
             subs: Vec::new(),
         }
@@ -301,7 +307,7 @@ impl Render for AicutApp {
         let overlay = match self.overlay {
             Overlay::None => None,
             Overlay::AvatarMenu => Some(home::avatar_menu(self, &t, cx).into_any_element()),
-            Overlay::Settings(cat) => Some(settings::render(self, cat, &t, cx).into_any_element()),
+            Overlay::Settings(cat) => Some(settings::render(self, cat, window, &t, cx).into_any_element()),
         };
         let notice = self.notice.clone().map(|n| {
             div()

@@ -441,9 +441,9 @@ fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                 .pb(px(14.))
                 .pt(px(6.))
                 .child(
-                    button("gen-cut", "生成初剪", Some("sparkles"), BtnKind::Primary, BtnSize::Lg, t)
+                    button("gen-cut", if app.generating { "正在生成初剪…" } else { "生成初剪" }, Some(if app.generating { "loader" } else { "sparkles" }), BtnKind::Primary, BtnSize::Lg, t)
                         .w_full()
-                        .when(!ready, |b| b.opacity(0.5))
+                        .when(!ready || app.generating, |b| b.opacity(0.5))
                         .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
                 )
                 .child(
@@ -453,8 +453,10 @@ fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                 )
                 .child(
                     hint(
-                        if ready {
-                            format!("本地快速初剪：必用镜头优先，从 {n_segs} 个片段里凑满 {} 秒。AI 选镜头、写旁白接入后会替换这一步", b.duration)
+                        if ready && app.ai().is_remote() {
+                            format!("由 AICut 后端从 {n_segs} 个片段里选镜头、写旁白，目标 {} 秒", b.duration)
+                        } else if ready {
+                            format!("未连接后端，用本地规则：必用镜头优先，从 {n_segs} 个片段里凑满 {} 秒", b.duration)
                         } else {
                             "导入素材并分析完成后可以生成初剪".into()
                         },

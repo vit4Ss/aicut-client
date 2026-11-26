@@ -10,7 +10,7 @@ use gpui::{prelude::*, Context, Focusable, PathPromptOptions, PromptLevel, Windo
 
 use crate::app::{AicutApp, HomeTab, Page, Step};
 use crate::core::model::{AssetStatus, Project};
-use crate::core::{autocut, media, model};
+use crate::core::{media, model};
 use crate::theme::Theme;
 use crate::widgets::text_input::{InputEvent, TextInput};
 
@@ -21,6 +21,8 @@ pub struct Inputs {
     pub audience: gpui::Entity<TextInput>,
     pub point: gpui::Entity<TextInput>,
     pub rename: gpui::Entity<TextInput>,
+    pub api_base: gpui::Entity<TextInput>,
+    pub api_token: gpui::Entity<TextInput>,
 }
 
 #[derive(Clone, Debug)]
@@ -40,7 +42,25 @@ impl AicutApp {
             audience: mk(cx, "例如：周末露营的城市上班族，在意颜值和便携"),
             point: mk(cx, "输入卖点，回车添加"),
             rename: mk(cx, "项目名称"),
+            api_base: cx.new(|cx| TextInput::new(cx, self.settings.api.base_url.clone(), "https://api.你的域名.com", &t)),
+            api_token: cx.new(|cx| TextInput::new(cx, self.settings.api.token.clone(), "后端发给这台电脑的访问令牌", &t).masked()),
         };
+        self.subs.push(cx.subscribe(&inputs.api_base, |this, _, e: &InputEvent, cx| {
+            if let InputEvent::Changed(s) = e {
+                this.settings.api.base_url = s.trim().to_string();
+                this.api_status = None;
+                this.persist_settings();
+                cx.notify();
+            }
+        }));
+        self.subs.push(cx.subscribe(&inputs.api_token, |this, _, e: &InputEvent, cx| {
+            if let InputEvent::Changed(s) = e {
+                this.settings.api.token = s.trim().to_string();
+                this.api_status = None;
+                this.persist_settings();
+                cx.notify();
+            }
+        }));
         self.subs.push(cx.subscribe(&inputs.search, |this, _, e: &InputEvent, cx| {
             if let InputEvent::Changed(s) = e {
                 this.query = s.trim().to_string();
@@ -115,7 +135,7 @@ impl AicutApp {
     pub fn retheme_inputs(&mut self, cx: &mut Context<Self>) {
         let t = Theme::of(self.mode);
         if let Some(i) = &self.inputs {
-            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename] {
+            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token] {
                 e.update(cx, |input, cx| {
                     input.set_theme(&t);
                     cx.notify();
@@ -420,20 +440,74 @@ impl AicutApp {
         });
     }
 
-    /// Local quick first cut → editor.
+    pub fn ai(&self) -> crate::ai::Ai {
+        crate::ai::Ai::from_settings(&self.settings.api)
+    }
+
+    /// First cut via the AI service (backend if configured, local rules otherwise) → editor.
     pub fn generate_cut(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.project.as_ref() else { return };
+        if self.generating {
+            return;
+        }
+        let Some(p) = self.project.clone() else { return };
         if !p.assets.iter().any(|a| a.is_ready()) {
             self.notify_user("先导入素材，等分析完成后再生成初剪", true, cx);
             return;
         }
-        let clips = autocut::build(p);
-        let n = clips.len();
-        let secs: f64 = clips.iter().map(|c| c.duration()).sum();
-        self.edit_project(cx, |p| p.timeline.clips = clips);
-        self.refresh_projects();
-        self.notify_user(format!("初剪已生成：{n} 个镜头，共 {secs:.1} 秒"), false, cx);
-        self.go(Page::Workflow(Step::Editor), cx);
+        let ai = self.ai();
+        let remote = ai.is_remote();
+        self.generating = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move { ai.plan_cut(&p) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |app, cx| {
+                app.generating = false;
+                match result {
+                    Ok((clips, voice)) if !clips.is_empty() => {
+                        let n = clips.len();
+                        let secs: f64 = clips.iter().map(|c| c.duration()).sum();
+                        let lines = voice.len();
+                        app.edit_project(cx, |p| {
+                            p.timeline.clips = clips;
+                            p.timeline.voice = voice;
+                        });
+                        app.refresh_projects();
+                        let how = if remote { format!("，旁白 {lines} 句") } else { "（本地规则，未写旁白）".into() };
+                        app.notify_user(format!("初剪已生成：{n} 个镜头，共 {secs:.1} 秒{how}"), false, cx);
+                        app.go(Page::Workflow(Step::Editor), cx);
+                    }
+                    Ok(_) => app.notify_user("没有可用的片段生成初剪", true, cx),
+                    Err(e) => app.notify_user(format!("生成初剪失败：{e}"), true, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 设置 · AI 与云端 → 测试连接.
+    pub fn test_backend(&mut self, cx: &mut Context<Self>) {
+        let crate::ai::Ai::Remote(r) = self.ai() else {
+            self.api_status = Some(Err(crate::ai::AiError::NotConfigured.to_string()));
+            cx.notify();
+            return;
+        };
+        self.api_status = Some(Ok("正在连接…".into()));
+        cx.notify();
+        let task = cx.background_executor().spawn(async move { r.account() });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |app, cx| {
+                app.api_status = Some(match r {
+                    Ok(a) => Ok(format!("已连接：{} · {} · AI 积分 {}", a.name, if a.plan.is_empty() { "—" } else { &a.plan }, a.credits)),
+                    Err(e) => Err(e.to_string()),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 

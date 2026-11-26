@@ -30,6 +30,7 @@ jobs:
           if ($lic) { Copy-Item $lic.FullName package\ffmpeg\LICENSE.txt }
           Copy-Item target\release\aicut.exe package\
           Copy-Item docs\使用说明.txt package\
+          Copy-Item docs\后端接口.md package\
           & package\ffmpeg\ffmpeg.exe -version | Select-Object -First 1
       - name: Screenshots on the runner
         shell: pwsh

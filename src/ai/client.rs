@@ -1,0 +1,219 @@
+//! HTTP client for the AICut backend (JSON over HTTPS, `Authorization: Bearer <token>`).
+//! Blocking; call from the background executor.
+
+use std::time::Duration;
+
+use serde::{de::DeserializeOwned, Serialize};
+
+use super::types::*;
+use super::AiError;
+use crate::core::model::{AssetKind, Project};
+
+#[derive(Clone)]
+pub struct RemoteAi {
+    base: String,
+    token: String,
+    agent: ureq::Agent,
+}
+
+impl RemoteAi {
+    pub fn new(base: &str, token: &str) -> Self {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(10))
+            .timeout_read(Duration::from_secs(180))
+            .user_agent(concat!("AICut/", env!("CARGO_PKG_VERSION")))
+            .build();
+        Self { base: base.trim_end_matches('/').to_string(), token: token.to_string(), agent }
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/v1/{}", self.base, path.trim_start_matches('/'))
+    }
+
+    fn auth(&self, req: ureq::Request) -> ureq::Request {
+        if self.token.is_empty() {
+            req
+        } else {
+            req.set("Authorization", &format!("Bearer {}", self.token))
+        }
+    }
+
+    fn get<R: DeserializeOwned>(&self, path: &str) -> Result<R, AiError> {
+        let resp = self.auth(self.agent.get(&self.url(path))).call();
+        parse(resp)
+    }
+
+    fn post<B: Serialize, R: DeserializeOwned>(&self, path: &str, body: &B) -> Result<R, AiError> {
+        let value = serde_json::to_value(body).map_err(|e| AiError::BadResponse(e.to_string()))?;
+        let resp = self.auth(self.agent.post(&self.url(path))).send_json(value);
+        parse(resp)
+    }
+
+    pub fn account(&self) -> Result<Account, AiError> {
+        self.get("account")
+    }
+    #[allow(dead_code)] // wired up with cloud analysis
+    pub fn analyze_segments(&self, req: &AnalyzeSegmentsRequest) -> Result<AnalyzeSegmentsResponse, AiError> {
+        self.post("analyze/segments", req)
+    }
+    pub fn plan_cut(&self, req: &PlanCutRequest) -> Result<PlanCutResponse, AiError> {
+        self.post("cut/plan", req)
+    }
+    #[allow(dead_code)]
+    pub fn synthesize(&self, req: &SynthesizeRequest) -> Result<SynthesizeResponse, AiError> {
+        self.post("voice/synthesize", req)
+    }
+    #[allow(dead_code)]
+    pub fn shorten(&self, req: &ShortenRequest) -> Result<ShortenResponse, AiError> {
+        self.post("voice/shorten", req)
+    }
+    #[allow(dead_code)]
+    pub fn music(&self, req: &MusicRequest) -> Result<MusicResponse, AiError> {
+        self.post("music/generate", req)
+    }
+    #[allow(dead_code)]
+    pub fn fill_shot(&self, req: &FillShotRequest) -> Result<TaskCreated, AiError> {
+        self.post("shots/fill", req)
+    }
+    #[allow(dead_code)]
+    pub fn task(&self, id: &str) -> Result<TaskStatus, AiError> {
+        self.get(&format!("tasks/{id}"))
+    }
+    #[allow(dead_code)]
+    pub fn reference(&self, req: &ReferenceRequest) -> Result<ReferenceAnalysis, AiError> {
+        self.post("reference/analyze", req)
+    }
+}
+
+fn parse<R: DeserializeOwned>(resp: Result<ureq::Response, ureq::Error>) -> Result<R, AiError> {
+    match resp {
+        Ok(r) => r.into_json::<R>().map_err(|e| AiError::BadResponse(e.to_string())),
+        Err(ureq::Error::Status(status, r)) => {
+            let body: Option<ErrorBody> = r.into_json().ok();
+            let (code, message) = body.map(|b| (b.error.code, b.error.message)).unwrap_or_default();
+            Err(match (status, code.as_str()) {
+                (401, _) | (_, "unauthorized") => AiError::Unauthorized,
+                (402, _) | (_, "insufficient_credits") => AiError::InsufficientCredits(message),
+                (_, "unreadable_link") => AiError::UnreadableLink,
+                _ => AiError::Server { status, code, message },
+            })
+        }
+        Err(ureq::Error::Transport(t)) => Err(AiError::Network(t.to_string())),
+    }
+}
+
+/// The 初剪规划 request for a project: its brief and every analysed picture segment.
+pub fn plan_request(p: &Project) -> PlanCutRequest {
+    let b = &p.brief;
+    PlanCutRequest {
+        brief: BriefPayload {
+            product: b.product.clone(),
+            selling_points: b.selling_points.clone(),
+            audience: b.audience.clone(),
+            platforms: b.platforms.clone(),
+            duration: b.duration,
+            aspect: b.aspect.label().to_string(),
+        },
+        segments: p
+            .assets
+            .iter()
+            .filter(|a| a.is_ready() && a.kind != AssetKind::Audio)
+            .flat_map(|a| {
+                a.segments.iter().map(move |s| SegmentPayload {
+                    id: s.id.clone(),
+                    asset_id: a.id.clone(),
+                    asset_name: a.name.clone(),
+                    start: s.start,
+                    end: s.end,
+                    label: s.label.clone(),
+                    description: String::new(),
+                    tags: s.tags.clone(),
+                    pinned: p.pinned.contains(&s.id),
+                })
+            })
+            .collect(),
+        reference: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    /// A one-shot HTTP server: answers each request with the (status, body) for its path.
+    fn serve(routes: Vec<(&'static str, u16, String)>) -> (String, std::thread::JoinHandle<Vec<(String, String, String)>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let n = routes.len();
+        let h = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for stream in listener.incoming().take(n) {
+                let mut s = stream.unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (mut len, mut auth) = (0usize, String::new());
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    let lower = h.to_ascii_lowercase();
+                    if let Some(v) = lower.strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                    if lower.starts_with("authorization:") {
+                        auth = h["authorization:".len()..].trim().to_string();
+                    }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                seen.push((path.clone(), auth, String::from_utf8_lossy(&body).to_string()));
+                let (_, status, resp) = routes.iter().find(|(p, _, _)| path.ends_with(p)).cloned().unwrap_or(("", 404, "{}".into()));
+                write!(s, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}", resp.len()).unwrap();
+            }
+            seen
+        });
+        (addr, h)
+    }
+
+    #[test]
+    fn plan_cut_roundtrip_and_errors() {
+        let plan = r#"{"clips":[{"segment_id":"s1","src_in":2.0,"src_out":4.5}],"voice":[{"text":"周末上山，咖啡也不将就","start":0.2}],"credits_used":60}"#;
+        let (addr, h) = serve(vec![
+            ("/v1/cut/plan", 200, plan.into()),
+            ("/v1/account", 401, r#"{"error":{"code":"unauthorized","message":"token expired"}}"#.into()),
+            ("/v1/music/generate", 402, r#"{"error":{"code":"insufficient_credits","message":"还差 10 积分"}}"#.into()),
+        ]);
+        let ai = RemoteAi::new(&format!("{addr}/"), "secret-token");
+        let req = PlanCutRequest {
+            brief: BriefPayload { product: "RIDGE".into(), selling_points: vec![], audience: String::new(), platforms: vec![], duration: 15, aspect: "9:16".into() },
+            segments: vec![],
+            reference: None,
+        };
+        let resp = ai.plan_cut(&req).unwrap();
+        assert_eq!(resp.clips[0].segment_id, "s1");
+        assert_eq!(resp.credits_used, 60);
+        assert_eq!(ai.account().unwrap_err(), AiError::Unauthorized);
+        let e = ai.music(&MusicRequest { style: "轻快".into(), duration: 15., count: 3, platforms: vec![], usage: "商品推广".into() }).unwrap_err();
+        assert_eq!(e, AiError::InsufficientCredits("还差 10 积分".into()));
+        let seen = h.join().unwrap();
+        assert_eq!(seen[0].0, "/v1/cut/plan");
+        assert_eq!(seen[0].1, "Bearer secret-token");
+        assert!(seen[0].2.contains("\"aspect\":\"9:16\""));
+    }
+
+    #[test]
+    fn network_error_is_reported() {
+        let ai = RemoteAi::new("http://127.0.0.1:9", "");
+        assert!(matches!(ai.account(), Err(AiError::Network(_))));
+    }
+}
