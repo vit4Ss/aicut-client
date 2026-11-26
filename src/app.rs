@@ -81,11 +81,22 @@ pub struct AicutApp {
     /// 素材页: selected search result, and which results are marked 必用镜头.
     pub asset_sel: usize,
     pub pinned: [bool; 3],
+    /// 参考片页: which candidate fills the missing shot, and whether it was adopted.
+    pub gap_choice: crate::screens::reference_page::GapChoice,
+    pub gap_adopted: bool,
 }
 
 impl AicutApp {
     pub fn new(mode: ThemeMode, page: Page, overlay: Overlay) -> Self {
-        Self { mode, page, overlay, asset_sel: 0, pinned: [false; 3] }
+        Self {
+            mode,
+            page,
+            overlay,
+            asset_sel: 0,
+            pinned: [false; 3],
+            gap_choice: crate::screens::reference_page::GapChoice::Ai,
+            gap_adopted: false,
+        }
     }
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {

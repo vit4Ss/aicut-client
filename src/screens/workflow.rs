@@ -7,8 +7,10 @@ use crate::theme::Theme;
 use crate::ui::{button, BtnKind, BtnSize};
 
 pub fn render(app: &AicutApp, step: Step, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    if step == Step::Assets {
-        return crate::screens::assets_page::render(app, t, cx);
+    match step {
+        Step::Assets => return crate::screens::assets_page::render(app, t, cx),
+        Step::Reference => return crate::screens::reference_page::render(app, t, cx),
+        _ => {}
     }
     let idx = step as usize;
     let prev = Step::ALL.get(idx.wrapping_sub(2)).copied();

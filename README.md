@@ -19,10 +19,11 @@ cargo build --release
 target\release\aicut.exe --theme light --screen home
 ```
 
-`--screen` 可选：`home` `projects` `assets` `reference` `editor` `export` `settings` `avatar`。
+`--screen` 可选：`home` `projects` `assets` `reference` `reference-adopted` `editor` `export` `settings` `avatar`。
 
 ## 当前进度
 
+- v0.3：「参考片复刻」页（参考视频、补这一镜：现有实拍 / AI 补镜二选一并采用、镜头属性、分镜对照时间线；采用后「我的素材」轨补上、待补计数归零）
 - v0.2：「素材与宣传任务」页（素材面板、片段搜索结果、原片回看、宣传任务、原片时间线；点选片段会联动播放器和时间线，可设为必用镜头）
 - v0.1.1：修正侧栏账号信息换行、「下一步」箭头位置
 - v0.1：窗口与自绘标题栏、深浅主题、首页、头像菜单、设置（常规，主题可切换）、四个流程页之间的导航
