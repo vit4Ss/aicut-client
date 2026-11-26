@@ -299,7 +299,7 @@ fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp
                 "{}×{} · {} · {}",
                 a.width,
                 a.height,
-                if a.fps > 0. { format!("{:.0} fps", a.fps) } else { "图片".into() },
+                if a.kind == AssetKind::Video && a.fps > 0. { format!("{:.0} fps", a.fps) } else if a.kind == AssetKind::Image { "图片".into() } else { "音频".into() },
                 if a.has_audio { "有声音" } else { "无声音" }
             );
             info = info

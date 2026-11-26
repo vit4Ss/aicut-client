@@ -19,7 +19,9 @@ function Grab($name) {
 }
 
 function Shot($name, [string[]]$argv, $wait) {
-  $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru -RedirectStandardError "screenshots\$name.log" -RedirectStandardOutput "screenshots\$name.out.log"
+  # Quote every argument: Start-Process joins the array with spaces, which splits paths like "营地实拍 A.mp4".
+  $line = ($argv | ForEach-Object { '"' + $_ + '"' }) -join ' '
+  $p = Start-Process -FilePath $exe -ArgumentList $line -PassThru -RedirectStandardError "screenshots\$name.log" -RedirectStandardOutput "screenshots\$name.out.log"
   Start-Sleep -Seconds $wait
   $alive = -not $p.HasExited
   Grab $name
