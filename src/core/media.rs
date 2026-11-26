@@ -360,6 +360,7 @@ pub fn new_asset(path: &Path) -> Result<Asset> {
         filmstrip: Vec::new(),
         waveform: None,
         segments: Vec::new(),
+        ai: false,
     })
 }
 

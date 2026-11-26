@@ -176,6 +176,10 @@ fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp
         // Fill the output frame like the export will (centre crop).
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));
     }
+    // AI-generated shots are marked like the export marks them.
+    if tlops::clip_at(tl, app.ed.playhead).is_some_and(|(i, _)| tl.clips[i].ai) {
+        frame = frame.child(badge("AI 生成").absolute().right(px(6.)).top(px(6.)));
+    }
     // Narration under the playhead shown as a subtitle.
     if let Some(v) = tl.voice.iter().find(|v| app.ed.playhead >= v.start && app.ed.playhead <= v.start + v.duration.max(0.5)) {
         if !v.text.is_empty() {
@@ -509,6 +513,9 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
             tag = tag.child(icon("lock", 10., gpui::rgb(0xffffff)));
         }
         clip = clip.child(tag).child(badge(format!("{:.1}s", c.duration())).absolute().right(px(5.)).bottom(px(5.)));
+        if c.ai {
+            clip = clip.child(badge("AI").absolute().right(px(5.)).top(px(5.)));
+        }
         if sel {
             clip = clip.child(div().absolute().inset_0().rounded(px(6.)).border_2().border_color(t.accent));
         }

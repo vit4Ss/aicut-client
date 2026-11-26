@@ -127,7 +127,7 @@ fn base_args() -> Vec<String> {
 
 /// FFmpeg arguments for the picture (raw BGRA frames on stdout).
 pub(crate) fn video_args(p: &Project, size: (u32, u32), fps: u32) -> Result<Vec<String>> {
-    let o = GraphOpts { w: size.0, h: size.1, fps, video: true, audio: false, subtitles: false, loudnorm: false, music_offset: 0. };
+    let o = GraphOpts { w: size.0, h: size.1, fps, video: true, audio: false, subtitles: false, loudnorm: false, music_offset: 0., ai_label: false };
     let g = build_graph(p, &o, &std::env::temp_dir())?;
     let mut a = base_args();
     a.extend(g.inputs);
@@ -138,7 +138,7 @@ pub(crate) fn video_args(p: &Project, size: (u32, u32), fps: u32) -> Result<Vec<
 
 /// FFmpeg arguments for the sound (48 kHz stereo f32 little-endian on stdout).
 pub(crate) fn audio_args(p: &Project, music_offset: f64) -> Result<Vec<String>> {
-    let o = GraphOpts { w: 2, h: 2, fps: 30, video: false, audio: true, subtitles: false, loudnorm: false, music_offset };
+    let o = GraphOpts { w: 2, h: 2, fps: 30, video: false, audio: true, subtitles: false, loudnorm: false, music_offset, ai_label: false };
     let g = build_graph(p, &o, &std::env::temp_dir())?;
     let mut a = base_args();
     a.extend(g.inputs);

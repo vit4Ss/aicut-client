@@ -45,6 +45,8 @@ Copy-Item "$img\detail_v.jpg" "samples\品牌图.jpg"
   -loop 1 -t 4 -i "$img\ref_steam_v.jpg" -loop 1 -t 2 -i "$img\ref_beans_v.jpg" -loop 1 -t 2 -i "$img\ref_detail_v.jpg" -f lavfi -i "sine=f=440:d=15" `
   -filter_complex "[0:v]scale=720:1280,setsar=1[a];[1:v]scale=720:1280,setsar=1[b];[2:v]scale=720:1280,setsar=1[c];[3:v]scale=720:1280,setsar=1[d];[4:v]scale=720:1280,setsar=1[e];[5:v]scale=720:1280,setsar=1[f];[a][b][c][d][e][f]concat=n=6:v=1:a=0,fps=30[v]" `
   -map "[v]" -map 6:a -c:v mpeg4 -q:v 3 -c:a aac -shortest "samples\参考 山野手冲.mp4"
+# What the mock backend hands back for AI 补镜: 4 s, 9:16.
+& $ff -hide_banner -loglevel error -y -loop 1 -t 4 -i "$img\ai_steam_v.jpg" -vf "scale=720:1280,setsar=1,fps=30" -c:v mpeg4 -q:v 3 "samples\ai_fill.mp4"
 Get-ChildItem samples | ForEach-Object { Write-Host "sample: $($_.Name) $($_.Length) bytes" }
 
 $samples = @((Resolve-Path 'samples\营地实拍 A.mp4').Path, (Resolve-Path 'samples\冲煮实拍 B.mp4').Path, (Resolve-Path 'samples\品牌图.jpg').Path)
@@ -79,8 +81,18 @@ Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
   foreach ($c in $p.timeline.clips) { Write-Host ("  clip {0:N2} -> {1:N2}" -f $c.src_in, $c.src_out) }
 }
 
-# 参考片复刻: import screen, local analysis + matching, light theme, then the cut built from it
+# 参考片复刻: import screen, local analysis + matching, light theme, then the cut built from it.
+# Backend shots run against scripts/mock_backend.py (same contract as docs/后端接口.md).
+$mockArgs = 'scripts\mock_backend.py --port 8765 --fill "' + (Resolve-Path 'samples\ai_fill.mp4').Path + '" --preview "' + (Resolve-Path 'samples\参考 山野手冲.mp4').Path + '"'
+$mock = Start-Process -FilePath python -ArgumentList $mockArgs -PassThru -RedirectStandardOutput 'screenshots\mock.out.log' -RedirectStandardError 'screenshots\mock.err.log'
+Start-Sleep -Seconds 2
+function ShotApi($name, [string[]]$argv, $wait) {
+  $env:AICUT_API_BASE = 'http://127.0.0.1:8765'; $env:AICUT_API_TOKEN = 'ci'
+  Shot $name $argv $wait
+  Remove-Item Env:AICUT_API_BASE; Remove-Item Env:AICUT_API_TOKEN
+}
 Shot 'real-reference-import-dark' @('--theme', 'dark', '--open-latest', '--ref-page') 8
+ShotApi 'real-reference-badlink-dark' @('--theme', 'dark', '--open-latest', '--ref-link', 'https://v.douyin.com/bad-link/') 8
 Shot 'real-reference-dark' @('--theme', 'dark', '--open-latest', '--reference', (Resolve-Path 'samples\参考 山野手冲.mp4').Path) 16
 Shot 'real-reference-light' @('--theme', 'light', '--open-latest', '--ref-page') 8
 Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
@@ -95,3 +107,15 @@ Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
   $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
   Write-Host "timeline after reference: $($p.timeline.clips.Count) clips"
 }
+
+# backend: read a link (shots described, preview downloaded), then AI 补镜 for shot 4 (generated, waiting to be adopted)
+ShotApi 'real-reference-link-dark' @('--theme', 'dark', '--open-latest', '--ref-link', 'https://v.douyin.com/ci-test/') 14
+ShotApi 'real-reference-ai-dark' @('--theme', 'dark', '--open-latest', '--ai-fill', '4') 20
+ShotApi 'real-reference-ai-light' @('--theme', 'light', '--open-latest', '--ref-page') 8
+Get-Content 'screenshots\mock.out.log' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
+Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
+  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+  Write-Host "reference now: $($p.reference.title) ($($p.reference.platform)) described=$($p.reference.described) voice=$($p.reference.voice.Count)"
+  foreach ($a in $p.assets) { if ($a.ai) { Write-Host "  AI asset: $($a.name) $($a.status | ConvertTo-Json -Compress) $($a.duration)s" } }
+}
+Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue

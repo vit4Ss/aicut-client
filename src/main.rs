@@ -117,6 +117,18 @@ fn main() {
                                 app.go(Page::Workflow(Step::Reference), cx);
                                 app.set_reference_file(std::path::PathBuf::from(r), cx);
                             }
+                            // `--ref-link <url>`: read a reference link through the backend; `--ai-fill <n>`: AI 补镜 for shot n
+                            // (skips the credits confirmation — tests only).
+                            if let Some(u) = flags.iter().position(|f| f == "--ref-link").and_then(|i| flags.get(i + 1)).cloned() {
+                                app.go(Page::Workflow(Step::Reference), cx);
+                                app.inputs().ref_link.clone().update(cx, |i, cx| i.set_text(u, cx));
+                                app.read_reference_link(cx);
+                            }
+                            if let Some(n) = flags.iter().position(|f| f == "--ai-fill").and_then(|i| flags.get(i + 1)).and_then(|n| n.parse::<usize>().ok()) {
+                                app.go(Page::Workflow(Step::Reference), cx);
+                                app.ref_select(n.saturating_sub(1), cx);
+                                app.start_ai_fill(cx);
+                            }
                             if flags.iter().any(|f| f == "--ref-page") {
                                 app.go(Page::Workflow(Step::Reference), cx);
                             }

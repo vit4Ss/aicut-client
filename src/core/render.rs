@@ -167,6 +167,8 @@ pub(crate) struct GraphOpts {
     pub loudnorm: bool,
     /// Seconds into the music where this timeline starts (preview from the playhead).
     pub music_offset: f64,
+    /// Burn 「AI 生成」 into the corner while an AI-generated shot plays (export).
+    pub ai_label: bool,
 }
 
 pub(crate) struct Graph {
@@ -274,6 +276,35 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
             graph.push_str("[vs];");
             vlast = "vs".into();
         }
+        // AI-generated shots carry a visible 「AI 生成」 mark while they play
+        let mut at = 0.;
+        let mut ai_spans = Vec::new();
+        for c in &tl.clips {
+            if c.ai {
+                ai_spans.push((at, at + c.duration()));
+            }
+            at += c.duration();
+        }
+        if o.ai_label && !ai_spans.is_empty() {
+            match subtitle_font() {
+                Some(font) => {
+                    let tf = work.join("ai_label.txt");
+                    std::fs::write(&tf, "AI 生成")?;
+                    let size = (h as f64 * 0.022).round().max(14.);
+                    let when: Vec<String> = ai_spans.iter().map(|(a, b)| format!("between(t,{a:.3},{b:.3})")).collect();
+                    graph.push_str(&format!(
+                        "[{vlast}]drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:fontcolor=white:box=1:boxcolor=black@0.4:boxborderw={}:x=w-text_w-w*0.04:y=h*0.03:enable='{}'[vai];",
+                        filter_escape(&font.to_string_lossy()),
+                        filter_escape(&tf.to_string_lossy()),
+                        size as u32,
+                        (size / 3.).round() as u32,
+                        when.join("+"),
+                    ));
+                    vlast = "vai".into();
+                }
+                None => log::warn!("no CJK font: AI shots exported without the 「AI 生成」 mark"),
+            }
+        }
         graph.push_str(&format!("[{vlast}]null[vout];"));
         video_out = Some("[vout]".to_string());
     }
@@ -327,7 +358,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
 /// Build the ffmpeg arguments (everything except the encoder and output).
 fn build_args(p: &Project, opts: &ExportOptions, work: &Path) -> Result<(Vec<String>, f64)> {
     let (w, h) = frame_size(p, opts.resolution);
-    let go = GraphOpts { w, h, fps: opts.fps, video: true, audio: true, subtitles: opts.burn_subtitles, loudnorm: opts.loudnorm, music_offset: 0. };
+    let go = GraphOpts { w, h, fps: opts.fps, video: true, audio: true, subtitles: opts.burn_subtitles, loudnorm: opts.loudnorm, music_offset: 0., ai_label: true };
     let g = build_graph(p, &go, work)?;
     let mut args: Vec<String> = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
     args.extend(g.inputs);
@@ -335,6 +366,9 @@ fn build_args(p: &Project, opts: &ExportOptions, work: &Path) -> Result<(Vec<Str
     std::fs::write(&script, &g.graph)?;
     args.extend(["-filter_complex_script".into(), script.to_string_lossy().to_string(), "-map".into(), g.video_out.unwrap(), "-map".into(), g.audio_out.unwrap()]);
     args.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"].map(String::from));
+    if p.timeline.clips.iter().any(|c| c.ai) {
+        args.extend(["-metadata".into(), "comment=包含 AI 生成的镜头".into()]);
+    }
     Ok((args, p.timeline.duration()))
 }
 
@@ -500,6 +534,31 @@ mod tests {
         // a second export with the same name does not overwrite
         std::fs::write(dir.path().join("导出").join("x.mp4"), b"x").unwrap();
         assert!(unique_path(&dir.path().join("导出"), "x", "mp4").ends_with("x (2).mp4"));
+    }
+
+    #[test]
+    fn ai_shots_carry_a_visible_mark() {
+        let Ok(tools) = Tools::locate() else { return };
+        if subtitle_font().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = make_project(dir.path(), &tools);
+        p.timeline.voice.clear();
+        let opts = ExportOptions { out: dir.path().join("plain.mp4"), resolution: Resolution::P720, fps: 30, burn_subtitles: false, write_srt: false, loudnorm: false };
+        export(&tools, &p, &opts, &dir.path().join("w1"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        p.timeline.clips[0].ai = true; // 0 – 2.5 s
+        let o2 = ExportOptions { out: dir.path().join("ai.mp4"), ..opts.clone() };
+        export(&tools, &p, &o2, &dir.path().join("w2"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        let gray = |f: &Path, at: &str| {
+            command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-ss", at, "-i"]).arg(f).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).output().unwrap().stdout
+        };
+        // top-right corner: rows 20–90, columns 480–700 of 720×1280
+        let corner = |a: &[u8], b: &[u8]| (20..90).flat_map(|y| (480..700).map(move |x| y * 720 + x)).filter(|&i| (a[i] as i32 - b[i] as i32).abs() > 40).count();
+        let (a, b) = (gray(&dir.path().join("ai.mp4"), "1.0"), gray(&dir.path().join("plain.mp4"), "1.0"));
+        assert!(corner(&a, &b) > 300, "mark drawn during the AI shot: {}", corner(&a, &b));
+        let (a, b) = (gray(&dir.path().join("ai.mp4"), "3.5"), gray(&dir.path().join("plain.mp4"), "3.5"));
+        assert!(corner(&a, &b) < 50, "no mark on other shots: {}", corner(&a, &b));
     }
 
     #[test]

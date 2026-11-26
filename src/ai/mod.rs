@@ -23,6 +23,10 @@ pub enum AiError {
     Network(String),
     Server { status: u16, code: String, message: String },
     BadResponse(String),
+    /// The user stopped a long task.
+    Cancelled,
+    /// A long task (AI 补镜) failed on the backend; the backend's reason, if any.
+    TaskFailed(String),
 }
 
 impl fmt::Display for AiError {
@@ -45,6 +49,9 @@ impl fmt::Display for AiError {
                 Ok(())
             }
             AiError::BadResponse(m) => write!(f, "后端返回的数据看不懂：{m}"),
+            AiError::Cancelled => write!(f, "已取消"),
+            AiError::TaskFailed(m) if m.trim().is_empty() => write!(f, "AI 补镜没有成功"),
+            AiError::TaskFailed(m) => write!(f, "AI 补镜没有成功：{}", m.trim()),
         }
     }
 }
@@ -96,8 +103,14 @@ impl Ai {
             Ai::Remote(r) => {
                 let mut req = client::plan_request(project);
                 req.reference = Some(crate::core::reference::to_analysis(reference));
+                // only the narration is used: the shots come from the user's matches on the reference page
                 let resp = r.plan_cut(&req)?;
-                Ok(clips_from_plan(project, resp).map(|(_, v)| v).unwrap_or_default())
+                Ok(resp
+                    .voice
+                    .into_iter()
+                    .filter(|l| !l.text.trim().is_empty())
+                    .map(|l| VoiceLine { id: new_id("v"), start: l.start.max(0.), duration: estimate_speech_seconds(&l.text), text: l.text, audio: None })
+                    .collect())
             }
         }
     }

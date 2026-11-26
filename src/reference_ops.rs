@@ -2,8 +2,11 @@
 //! and build the first cut from its structure.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use base64::Engine as _;
 
 use gpui::{Context, PathPromptOptions, RenderImage, ScrollHandle};
 
@@ -32,6 +35,25 @@ pub struct RefState {
     pub tl_scroll: ScrollHandle,
     /// Generating the cut (the backend may be writing narration).
     pub generating: bool,
+    /// AI 补镜 running or waiting for the user to adopt it.
+    pub ai: Option<AiFill>,
+}
+
+/// One AI 补镜 job: generated for `shot`, then shown until the user adopts it (or starts another).
+pub struct AiFill {
+    pub shot: usize,
+    /// 0..1 while generating.
+    pub progress: f32,
+    pub credits: i64,
+    /// Set when the shot has been generated and imported.
+    pub asset_id: Option<String>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl AiFill {
+    pub fn running(&self) -> bool {
+        self.asset_id.is_none()
+    }
 }
 
 impl Default for RefState {
@@ -50,6 +72,7 @@ impl Default for RefState {
             cands_scroll: ScrollHandle::new(),
             tl_scroll: ScrollHandle::new(),
             generating: false,
+            ai: None,
         }
     }
 }
@@ -514,5 +537,155 @@ impl AicutApp {
 
     pub fn ref_is_playing(&self) -> bool {
         self.rf.playing.is_some()
+    }
+
+    // ------------------------------------------------------------------ AI 补镜
+
+    /// Ask before spending credits, then generate the selected shot.
+    pub fn ref_ai_fill(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if !self.ai().is_remote() {
+            self.notify_user(crate::ai::AiError::NotConfigured.to_string(), true, cx);
+            return;
+        }
+        if self.rf.ai.as_ref().is_some_and(|j| j.running()) {
+            return;
+        }
+        let answer = window.prompt(
+            gpui::PromptLevel::Info,
+            "用 AI 补这一镜？",
+            Some("会按参考片这一镜的构图，用你的产品和画面风格生成一段视频，需要消耗 AI 积分。生成后由你确认采用，才会用进成片。"),
+            &["生成", "取消"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update(cx, |app, cx| app.start_ai_fill(cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    pub fn start_ai_fill(&mut self, cx: &mut Context<Self>) {
+        let crate::ai::Ai::Remote(remote) = self.ai() else { return };
+        let Some(p) = self.project.clone() else { return };
+        let Some(r) = p.reference.as_ref() else { return };
+        let shot = self.rf.sel.min(r.shots.len().saturating_sub(1));
+        let Some(s) = r.shots.get(shot).cloned() else { return };
+        let b64 = |f: &std::path::Path| std::fs::read(f).ok().map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+        // the user's own look: 必用镜头 first, then the first pieces of footage
+        let mut cands = refops::candidates(&p);
+        cands.retain(|c| !c.ai);
+        cands.sort_by_key(|c| !c.pinned);
+        let style_frames: Vec<String> = cands.iter().filter_map(|c| c.thumb.as_deref().and_then(b64)).take(3).collect();
+        let what = if r.described && !s.description.trim().is_empty() {
+            s.description.clone()
+        } else {
+            format!("{}，构图和运镜参考提供的参考帧", if s.role.is_empty() { "这个镜头" } else { s.role.as_str() })
+        };
+        let description = if p.brief.product.trim().is_empty() { what } else { format!("{what}。产品：{}", p.brief.product.trim()) };
+        let req = crate::ai::types::FillShotRequest {
+            description,
+            duration: (s.duration() * 10.).round() / 10.,
+            aspect: p.brief.aspect.label().to_string(),
+            style_frames,
+            reference_frame: s.thumb.as_deref().and_then(b64),
+        };
+        let out = self.store.project_dir(&p.id).join("ai").join(format!("{}.mp4", new_id("fill")));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(Mutex::new((0f32, 0i64)));
+        self.rf.ai = Some(AiFill { shot, progress: 0., credits: 0, asset_id: None, cancel: cancel.clone() });
+        cx.notify();
+        let job = cx.background_executor().spawn({
+            let (state, out) = (state.clone(), out.clone());
+            async move {
+                remote.fill_shot_and_wait(&req, &out, Duration::from_secs(2), &|f, c| *state.lock().unwrap() = (f, c), &cancel).map(|used| (out, used))
+            }
+        });
+        // show progress while it runs
+        cx.spawn({
+            let state = state.clone();
+            async move |this, cx| loop {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                let go_on = this
+                    .update(cx, |app, cx| match app.rf.ai.as_mut().filter(|j| j.running()) {
+                        Some(j) => {
+                            (j.progress, j.credits) = *state.lock().unwrap();
+                            cx.notify();
+                            true
+                        }
+                        None => false,
+                    })
+                    .unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let pid = p.id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            this.update(cx, |app, cx| {
+                if app.project.as_ref().map(|p| p.id.as_str()) != Some(pid.as_str()) {
+                    return;
+                }
+                match result {
+                    Ok((file, used)) => match media::new_asset(&file) {
+                        Ok(mut a) => {
+                            a.ai = true;
+                            a.name = format!("AI 补镜 · 镜头 {}.mp4", shot + 1);
+                            let id = a.id.clone();
+                            app.edit_project(cx, |p| p.assets.push(a));
+                            app.kick_analysis(cx);
+                            if let Some(j) = app.rf.ai.as_mut() {
+                                j.asset_id = Some(id);
+                                j.progress = 1.;
+                                j.credits = used;
+                            }
+                            app.notify_user(format!("AI 补镜已生成（用了 {used} 积分），确认后点「采用这一镜」"), false, cx);
+                        }
+                        Err(e) => {
+                            app.rf.ai = None;
+                            app.notify_user(format!("生成的文件读不了：{e}"), true, cx);
+                        }
+                    },
+                    Err(crate::ai::AiError::Cancelled) => app.rf.ai = None,
+                    Err(e) => {
+                        app.rf.ai = None;
+                        app.notify_user(e.to_string(), true, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn ref_ai_cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(j) = self.rf.ai.take() {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+        cx.notify();
+    }
+
+    /// 采用这一镜: the generated shot fills the shot it was made for (locked, marked AI).
+    pub fn ref_ai_adopt(&mut self, cx: &mut Context<Self>) {
+        let Some(j) = self.rf.ai.as_ref() else { return };
+        let (shot, Some(aid)) = (j.shot, j.asset_id.clone()) else { return };
+        let Some(asset) = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.id == aid)).cloned() else { return };
+        if !asset.is_ready() {
+            self.notify_user("AI 补镜还在分析，稍等几秒再采用", true, cx);
+            return;
+        }
+        self.edit_reference(cx, |_, r| {
+            if let Some(s) = r.shots.get_mut(shot) {
+                let len = s.duration().min(asset.duration.max(0.2));
+                s.fill = Some(crate::core::model::ShotFill { asset_id: asset.id.clone(), segment_id: asset.segments.first().map(|x| x.id.clone()), src_in: 0., src_out: len, locked: true, ai: true });
+            }
+        });
+        self.rf.ai = None;
+        self.rf.sel = shot;
+        self.notify_user("已采用 AI 补镜，导出时这一镜会标注「AI 生成」", false, cx);
     }
 }

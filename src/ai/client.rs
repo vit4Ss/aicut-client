@@ -84,6 +84,46 @@ impl RemoteAi {
         self.get(&format!("tasks/{id}"))
     }
     #[allow(dead_code)]
+    /// AI 补镜: create the task, poll it every `poll` until it finishes, then save the shot to `out`.
+    /// `progress` gets (0..1, estimated credits). Returns the credits used.
+    pub fn fill_shot_and_wait(
+        &self,
+        req: &FillShotRequest,
+        out: &std::path::Path,
+        poll: Duration,
+        progress: &dyn Fn(f32, i64),
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<i64, AiError> {
+        use std::sync::atomic::Ordering;
+        use std::time::Instant;
+        let created = self.fill_shot(req)?;
+        progress(0., created.credits_estimated);
+        let deadline = Instant::now() + Duration::from_secs(15 * 60);
+        loop {
+            let until = Instant::now() + poll;
+            while Instant::now() < until {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(AiError::Cancelled);
+                }
+                std::thread::sleep(poll.min(Duration::from_millis(50)));
+            }
+            let st = self.task(&created.task_id)?;
+            match st.status.as_str() {
+                "succeeded" => {
+                    let url = st.result_url.filter(|u| !u.trim().is_empty()).ok_or_else(|| AiError::BadResponse("任务完成了，但没有返回视频地址".into()))?;
+                    self.download(&url, out)?;
+                    progress(1., created.credits_estimated);
+                    return Ok(if st.credits_used > 0 { st.credits_used } else { created.credits_estimated });
+                }
+                "failed" => return Err(AiError::TaskFailed(st.error.unwrap_or_default())),
+                _ => progress(st.progress.clamp(0., 0.99), created.credits_estimated),
+            }
+            if Instant::now() > deadline {
+                return Err(AiError::TaskFailed("等了 15 分钟还没生成完".into()));
+            }
+        }
+    }
+
     /// Save a file the backend points to (preview video, generated shot). No token is sent: the URL may be a CDN.
     pub fn download(&self, url: &str, out: &std::path::Path) -> Result<u64, AiError> {
         const LIMIT: u64 = 1 << 30;
@@ -170,6 +210,8 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = format!("http://{}", listener.local_addr().unwrap());
         let n = routes.len();
+        let base = addr.clone();
+        let mut routes = routes;
         let h = std::thread::spawn(move || {
             let mut seen = Vec::new();
             for stream in listener.incoming().take(n) {
@@ -196,7 +238,12 @@ mod tests {
                 let mut body = vec![0; len];
                 r.read_exact(&mut body).unwrap();
                 seen.push((path.clone(), auth, String::from_utf8_lossy(&body).to_string()));
-                let (_, status, resp) = routes.iter().find(|(p, _, _)| path.ends_with(p)).cloned().unwrap_or(("", 404, "{}".into()));
+                // each route answers once, in order, so a path can return different bodies over time
+                let (_, status, resp) = match routes.iter().position(|(p, _, _)| path.ends_with(p)) {
+                    Some(i) => routes.remove(i),
+                    None => ("", 404, "{}".into()),
+                };
+                let resp = resp.replace("{ADDR}", &base);
                 write!(s, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}", resp.len()).unwrap();
             }
             seen
@@ -261,6 +308,44 @@ mod tests {
         let (addr, h) = serve(vec![("/v1/reference/analyze", 422, r#"{"error":{"code":"unreadable_link","message":"视频已被作者删除。"}}"#.into())]);
         let e = RemoteAi::new(&addr, "t").reference(&ReferenceRequest { url: "x".into() }).unwrap_err();
         assert_eq!(e.to_string(), "视频已被作者删除，可导入本地参考片");
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn fill_shot_polls_then_downloads() {
+        use std::sync::atomic::AtomicBool;
+        let (addr, h) = serve(vec![
+            ("/v1/shots/fill", 200, r#"{"task_id":"t1","credits_estimated":20}"#.into()),
+            ("/v1/tasks/t1", 200, r#"{"task_id":"t1","status":"queued","progress":0.0}"#.into()),
+            ("/v1/tasks/t1", 200, r#"{"task_id":"t1","status":"running","progress":0.4}"#.into()),
+            ("/v1/tasks/t1", 200, r#"{"task_id":"t1","status":"succeeded","progress":1.0,"result_url":"{ADDR}/files/fill.mp4","credits_used":18}"#.into()),
+            ("/files/fill.mp4", 200, "generated shot".into()),
+        ]);
+        let ai = RemoteAi::new(&addr, "secret-token");
+        let req = FillShotRequest { description: "杯口蒸汽特写".into(), duration: 4., aspect: "9:16".into(), style_frames: vec!["AAAA".into()], reference_frame: None };
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("ai").join("fill.mp4");
+        let seen_p = std::sync::Mutex::new(Vec::new());
+        let used = ai.fill_shot_and_wait(&req, &out, Duration::from_millis(10), &|p, c| seen_p.lock().unwrap().push((p, c)), &AtomicBool::new(false)).unwrap();
+        assert_eq!(used, 18);
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "generated shot");
+        let ps: Vec<f32> = seen_p.lock().unwrap().iter().map(|x| x.0).collect();
+        assert_eq!(ps, vec![0., 0., 0.4, 1.]);
+        let seen = h.join().unwrap();
+        assert!(seen[0].2.contains("\"reference_frame\"") == false, "absent reference frame is not sent");
+        assert!(seen[0].2.contains("杯口蒸汽特写"));
+
+        let (addr, h) = serve(vec![
+            ("/v1/shots/fill", 200, r#"{"task_id":"t2","credits_estimated":20}"#.into()),
+            ("/v1/tasks/t2", 200, r#"{"task_id":"t2","status":"failed","error":"画面里没有可参考的产品"}"#.into()),
+        ]);
+        let e = RemoteAi::new(&addr, "t").fill_shot_and_wait(&req, &out, Duration::from_millis(10), &|_, _| {}, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(e.to_string(), "AI 补镜没有成功：画面里没有可参考的产品");
+        h.join().unwrap();
+
+        let (addr, h) = serve(vec![("/v1/shots/fill", 200, r#"{"task_id":"t3","credits_estimated":20}"#.into())]);
+        let e = RemoteAi::new(&addr, "t").fill_shot_and_wait(&req, &out, Duration::from_millis(10), &|_, _| {}, &AtomicBool::new(true)).unwrap_err();
+        assert_eq!(e, AiError::Cancelled);
         h.join().unwrap();
     }
 

@@ -164,6 +164,8 @@ pub struct Candidate {
     /// Position in the footage (asset order, then time): keeps the story order when nothing else decides.
     pub order: usize,
     pub thumb: Option<PathBuf>,
+    /// AI-generated footage: offered for manual choice only, never matched automatically.
+    pub ai: bool,
     text: String,
 }
 
@@ -196,6 +198,7 @@ pub fn candidates(p: &Project) -> Vec<Candidate> {
                 pinned: p.pinned.contains(&s.id),
                 order: out.len(),
                 thumb: s.thumb.clone().or_else(|| a.poster.clone()),
+                ai: a.ai,
                 text: format!("{} {}", s.label, s.tags.join(" ")),
             });
         }
@@ -233,7 +236,7 @@ pub fn fill_from(c: &Candidate, d: f64, locked: bool) -> ShotFill {
     } else {
         (c.start, c.end)
     };
-    ShotFill { asset_id: c.asset_id.clone(), segment_id: Some(c.segment_id.clone()), src_in, src_out, locked, ai: false }
+    ShotFill { asset_id: c.asset_id.clone(), segment_id: Some(c.segment_id.clone()), src_in, src_out, locked, ai: c.ai }
 }
 
 fn is_key_role(role: &str) -> bool {
@@ -243,7 +246,7 @@ fn is_key_role(role: &str) -> bool {
 /// Fill every shot that is not locked. 必用镜头 go first, to the shots they fit best (key shots preferred);
 /// the rest are filled in time order, preferring footage that comes next in the material.
 pub fn match_shots(p: &Project, r: &Reference) -> Vec<Option<ShotFill>> {
-    let cands = candidates(p);
+    let cands: Vec<Candidate> = candidates(p).into_iter().filter(|c| !c.ai).collect();
     let mut out: Vec<Option<ShotFill>> = r.shots.iter().map(|s| s.fill.clone().filter(|f| f.locked && p.assets.iter().any(|a| a.id == f.asset_id))).collect();
     let mut used: HashSet<String> = out.iter().flatten().filter_map(|f| f.segment_id.clone()).collect();
 
@@ -313,7 +316,7 @@ pub struct Built {
 
 /// The first cut: one clip per shot, in the reference's order.
 pub fn build_timeline(p: &Project, r: &Reference) -> Built {
-    let cands = candidates(p);
+    let cands: Vec<Candidate> = candidates(p).into_iter().filter(|c| !c.ai).collect();
     let mut b = Built::default();
     for s in &r.shots {
         let fill = s.fill.clone().filter(|f| p.assets.iter().any(|a| a.id == f.asset_id));
@@ -339,16 +342,20 @@ pub fn build_timeline(p: &Project, r: &Reference) -> Built {
     b
 }
 
-/// One-line description of the rhythm: shot count, average length, the longest shot.
+/// One-line description of the rhythm: shot count, average length, pace.
 pub fn rhythm_summary(r: &Reference) -> String {
     let n = r.shots.len();
     if n == 0 {
         return "没有拆出镜头".into();
     }
     let avg = r.duration / n as f64;
-    let (i, longest) = r.shots.iter().enumerate().map(|(i, s)| (i, s.duration())).fold((0, 0.), |m, x| if x.1 > m.1 { x } else { m });
     let pace = if avg < 1.5 { "快节奏" } else if avg < 3. { "中等节奏" } else { "慢节奏" };
-    format!("{n} 镜，平均 {avg:.1} 秒一切（{pace}），最长是镜头 {}（{longest:.1} 秒）", i + 1)
+    format!("{n} 镜 · 平均 {avg:.1} 秒一切 · {pace}")
+}
+
+/// The longest shot (index, seconds) — usually where the reference slows down to sell.
+pub fn longest_shot(r: &Reference) -> Option<(usize, f64)> {
+    r.shots.iter().enumerate().map(|(i, s)| (i, s.duration())).max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
 }
 
 /// The reference as the backend's plan request expects it.
@@ -475,5 +482,6 @@ mod tests {
         assert_eq!((r.shots[0].role.as_str(), r.shots[2].role.as_str()), ("开场", "收尾"));
         assert!(r.shots.iter().all(|s| s.thumb.as_ref().is_some_and(|t| t.is_file())));
         assert!(rhythm_summary(&r).starts_with("3 镜"));
+        assert_eq!(longest_shot(&r).map(|x| x.0), Some(2));
     }
 }

@@ -13,7 +13,7 @@ pub fn build(project: &Project) -> Vec<Clip> {
     let all: Vec<&Segment> = project
         .assets
         .iter()
-        .filter(|a| a.is_ready() && a.kind != super::model::AssetKind::Audio)
+        .filter(|a| a.is_ready() && a.kind != super::model::AssetKind::Audio && !a.ai)
         .flat_map(|a| a.segments.iter())
         .collect();
     if all.is_empty() {
