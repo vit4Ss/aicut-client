@@ -26,6 +26,90 @@ pub struct Project {
     /// Finished exports, newest last.
     #[serde(default)]
     pub exports: Vec<ExportRecord>,
+    /// 参考片复刻: the reference video's shot structure and how each shot is filled.
+    #[serde(default)]
+    pub reference: Option<Reference>,
+}
+
+/// A reference video taken apart into shots. Only its rhythm, shots and camera language are used; the cut is
+/// made from the user's own footage (and AI shots they accept).
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct Reference {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub author: String,
+    /// 「本地视频」, 「抖音」, …
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub link: Option<String>,
+    /// Local copy for the player: the imported file, or the backend's preview download.
+    #[serde(default)]
+    pub video: Option<PathBuf>,
+    pub duration: f64,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub has_audio: bool,
+    pub shots: Vec<RefShot>,
+    /// The reference's narration (backend analysis only), for timing; never copied into the cut.
+    #[serde(default)]
+    pub voice: Vec<RefLine>,
+    /// The backend described each shot; false = local analysis (rhythm only).
+    #[serde(default)]
+    pub described: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RefShot {
+    pub start: f64,
+    pub end: f64,
+    /// 开场 / 亮相 / 卖点 / 收尾 …; empty when unknown.
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub thumb: Option<PathBuf>,
+    /// What plays here in the user's cut.
+    #[serde(default)]
+    pub fill: Option<ShotFill>,
+}
+
+impl RefShot {
+    pub fn duration(&self) -> f64 {
+        (self.end - self.start).max(0.)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ShotFill {
+    pub asset_id: String,
+    #[serde(default)]
+    pub segment_id: Option<String>,
+    pub src_in: f64,
+    pub src_out: f64,
+    /// Chosen by the user: re-matching keeps it.
+    #[serde(default)]
+    pub locked: bool,
+    /// An AI-generated shot the user accepted.
+    #[serde(default)]
+    pub ai: bool,
+}
+
+impl ShotFill {
+    pub fn duration(&self) -> f64 {
+        (self.src_out - self.src_in).max(0.)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RefLine {
+    pub text: String,
+    pub start: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

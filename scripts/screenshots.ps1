@@ -40,6 +40,11 @@ $img = 'assets\images'
   -map "[v]" -c:v mpeg4 -q:v 3 "samples\冲煮实拍 B.mp4"
 Copy-Item "$img\detail_v.jpg" "samples\品牌图.jpg"
 & $ff -hide_banner -loglevel error -y -f lavfi -i "sine=f=523:d=4,volume=0.5" "samples\配乐.wav"
+# A 9:16 reference with six hard cuts (2 / 2.5 / 2.5 / 4 / 2 / 2 s) for 参考片复刻.
+& $ff -hide_banner -loglevel error -y -loop 1 -t 2 -i "$img\ref_mountain_v.jpg" -loop 1 -t 2.5 -i "$img\ref_pack_v.jpg" -loop 1 -t 2.5 -i "$img\ref_pour_v.jpg" `
+  -loop 1 -t 4 -i "$img\ref_steam_v.jpg" -loop 1 -t 2 -i "$img\ref_beans_v.jpg" -loop 1 -t 2 -i "$img\ref_detail_v.jpg" -f lavfi -i "sine=f=440:d=15" `
+  -filter_complex "[0:v]scale=720:1280,setsar=1[a];[1:v]scale=720:1280,setsar=1[b];[2:v]scale=720:1280,setsar=1[c];[3:v]scale=720:1280,setsar=1[d];[4:v]scale=720:1280,setsar=1[e];[5:v]scale=720:1280,setsar=1[f];[a][b][c][d][e][f]concat=n=6:v=1:a=0,fps=30[v]" `
+  -map "[v]" -map 6:a -c:v mpeg4 -q:v 3 -c:a aac -shortest "samples\参考 山野手冲.mp4"
 Get-ChildItem samples | ForEach-Object { Write-Host "sample: $($_.Name) $($_.Length) bytes" }
 
 $samples = @((Resolve-Path 'samples\营地实拍 A.mp4').Path, (Resolve-Path 'samples\冲煮实拍 B.mp4').Path, (Resolve-Path 'samples\品牌图.jpg').Path)
@@ -72,4 +77,21 @@ Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
   $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
   Write-Host "timeline: $($p.timeline.clips.Count) clips"
   foreach ($c in $p.timeline.clips) { Write-Host ("  clip {0:N2} -> {1:N2}" -f $c.src_in, $c.src_out) }
+}
+
+# 参考片复刻: import screen, local analysis + matching, light theme, then the cut built from it
+Shot 'real-reference-import-dark' @('--theme', 'dark', '--open-latest', '--ref-page') 8
+Shot 'real-reference-dark' @('--theme', 'dark', '--open-latest', '--reference', (Resolve-Path 'samples\参考 山野手冲.mp4').Path) 16
+Shot 'real-reference-light' @('--theme', 'light', '--open-latest', '--ref-page') 8
+Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
+  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+  if ($p.reference) {
+    Write-Host "reference: $($p.reference.title) $($p.reference.duration)s $($p.reference.width)x$($p.reference.height) shots=$($p.reference.shots.Count)"
+    foreach ($s in $p.reference.shots) { Write-Host ("  shot {0:N2}-{1:N2} {2} fill={3}" -f $s.start, $s.end, $s.role, ($s.fill.segment_id)) }
+  } else { Write-Host "reference: none" }
+}
+Shot 'real-ref-cut-dark' @('--theme', 'dark', '--open-latest', '--ref-generate') 10
+Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
+  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+  Write-Host "timeline after reference: $($p.timeline.clips.Count) clips"
 }

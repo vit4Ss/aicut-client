@@ -120,6 +120,7 @@ pub struct AicutApp {
     pub editor_focus: gpui::FocusHandle,
     /// Real export dialog state.
     pub xp: crate::screens::export_real::ExportUi,
+    pub rf: crate::reference_ops::RefState,
 }
 
 impl AicutApp {
@@ -140,6 +141,7 @@ impl AicutApp {
         Self {
             ed: Default::default(),
             xp: Default::default(),
+            rf: Default::default(),
             editor_focus,
             mode,
             page,
@@ -171,6 +173,10 @@ impl AicutApp {
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         self.stop_play(cx);
+        self.stop_ref_play(cx);
+        if page == Page::Workflow(Step::Reference) && self.page != page {
+            self.request_ref_still(cx);
+        }
         self.page = page;
         self.overlay = Overlay::None;
         cx.notify();
@@ -316,7 +322,8 @@ impl Render for AicutApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::of(self.mode);
         // In the editor the keyboard belongs to it (Space, Delete, arrows) unless an input has it.
-        if self.page == Page::Workflow(Step::Editor) && self.project.is_some() && self.overlay == Overlay::None && window.focused(cx).is_none() {
+        let keyboard_page = matches!(self.page, Page::Workflow(Step::Editor | Step::Reference));
+        if keyboard_page && self.project.is_some() && self.overlay == Overlay::None && window.focused(cx).is_none() {
             window.focus(&self.editor_focus);
         }
         let body = match self.page {
@@ -361,7 +368,15 @@ impl Render for AicutApp {
             .flex()
             .flex_col()
             .bg(t.bg)
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.import_paths(paths.paths().to_vec(), cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                // On 参考片复刻 without a reference yet, a dropped video becomes the reference.
+                let wants_ref = this.page == Page::Workflow(Step::Reference) && this.project.as_ref().is_some_and(|p| p.reference.is_none());
+                let video = paths.paths().iter().find(|f| crate::core::model::kind_for_path(f) == Some(crate::core::model::AssetKind::Video)).cloned();
+                match video.filter(|_| wants_ref) {
+                    Some(v) => this.set_reference_file(v, cx),
+                    None => this.import_paths(paths.paths().to_vec(), cx),
+                }
+            }))
             .text_color(t.text)
             .font_family(ui_font())
             .text_size(px(13.))

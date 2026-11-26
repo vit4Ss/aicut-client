@@ -18,7 +18,8 @@ pub enum AiError {
     NotConfigured,
     Unauthorized,
     InsufficientCredits(String),
-    UnreadableLink,
+    /// The backend could not read the link; the message is set only when the reason is confirmed.
+    UnreadableLink(String),
     Network(String),
     Server { status: u16, code: String, message: String },
     BadResponse(String),
@@ -30,7 +31,8 @@ impl fmt::Display for AiError {
             AiError::NotConfigured => write!(f, "还没有连接 AICut 后端，请在「设置 · AI 与云端」填写后端地址"),
             AiError::Unauthorized => write!(f, "访问令牌无效或已过期，请在「设置 · AI 与云端」重新填写"),
             AiError::InsufficientCredits(m) => write!(f, "AI 积分不足{}", if m.is_empty() { String::new() } else { format!("：{m}") }),
-            AiError::UnreadableLink => write!(f, "暂时无法读取此链接，可导入本地参考片"),
+            AiError::UnreadableLink(m) if !m.trim().is_empty() => write!(f, "{}，可导入本地参考片", m.trim().trim_end_matches(['。', '.'])),
+            AiError::UnreadableLink(_) => write!(f, "暂时无法读取此链接，可导入本地参考片"),
             AiError::Network(m) => write!(f, "连不上后端：{m}"),
             AiError::Server { status, code, message } => {
                 write!(f, "后端返回错误 {status}")?;
@@ -75,6 +77,28 @@ impl Ai {
         match self {
             Ai::Local => "未连接后端 · 初剪用本地规则".into(),
             Ai::Remote(r) => format!("后端：{}", r.base()),
+        }
+    }
+
+    /// 参考片拆解 of a share link (backend only).
+    pub fn read_reference(&self, url: &str) -> Result<types::ReferenceAnalysis, AiError> {
+        match self {
+            Ai::Local => Err(AiError::NotConfigured),
+            Ai::Remote(r) => r.reference(&types::ReferenceRequest { url: url.to_string() }),
+        }
+    }
+
+    /// Narration for a cut that follows a reference: the backend writes lines for the user's product on the
+    /// reference's timing. Local: none.
+    pub fn reference_voice(&self, project: &Project, reference: &crate::core::model::Reference) -> Result<Vec<VoiceLine>, AiError> {
+        match self {
+            Ai::Local => Ok(Vec::new()),
+            Ai::Remote(r) => {
+                let mut req = client::plan_request(project);
+                req.reference = Some(crate::core::reference::to_analysis(reference));
+                let resp = r.plan_cut(&req)?;
+                Ok(clips_from_plan(project, resp).map(|(_, v)| v).unwrap_or_default())
+            }
         }
     }
 

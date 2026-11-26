@@ -7,6 +7,7 @@ mod assets;
 mod core;
 mod editor_ops;
 mod project_ops;
+mod reference_ops;
 mod screens;
 mod theme;
 mod ui;
@@ -55,6 +56,7 @@ fn main() {
     Application::new().with_assets(assets::Assets).run(move |cx: &mut App| {
         widgets::text_input::bind_keys(cx);
         screens::editor_real::bind_keys(cx);
+        screens::reference_real::bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         cx.open_window(
             WindowOptions {
@@ -108,6 +110,18 @@ fn main() {
                             // `--music <file>`: lay a local music file under the timeline (CI covers the mix).
                             if let Some(m) = flags.iter().position(|f| f == "--music").and_then(|i| flags.get(i + 1)) {
                                 app.set_music(std::path::PathBuf::from(m), cx);
+                            }
+                            // `--reference <file>`: take a local video apart as the reference (CI); `--ref-generate`: build the
+                            // cut from the saved reference.
+                            if let Some(r) = flags.iter().position(|f| f == "--reference").and_then(|i| flags.get(i + 1)) {
+                                app.go(Page::Workflow(Step::Reference), cx);
+                                app.set_reference_file(std::path::PathBuf::from(r), cx);
+                            }
+                            if flags.iter().any(|f| f == "--ref-page") {
+                                app.go(Page::Workflow(Step::Reference), cx);
+                            }
+                            if flags.iter().any(|f| f == "--ref-generate") {
+                                app.generate_from_reference(cx);
                             }
                             // `--play`: start preview playback in the editor (CI screenshot of a live frame).
                             if flags.iter().any(|f| f == "--play") {

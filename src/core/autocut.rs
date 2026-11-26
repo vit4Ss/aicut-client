@@ -94,6 +94,7 @@ mod tests {
             pinned: pinned.iter().map(|i| format!("s{i}")).collect(),
             timeline: Default::default(),
             exports: Vec::new(),
+            reference: None,
         }
     }
 

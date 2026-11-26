@@ -11,6 +11,9 @@ pub fn render(app: &AicutApp, step: Step, window: &Window, t: &Theme, cx: &mut C
     if app.project.is_some() && step == Step::Assets {
         return crate::screens::assets_real::render(app, window, t, cx);
     }
+    if app.project.is_some() && step == Step::Reference {
+        return div().size_full().child(crate::screens::reference_real::render(app, window, t, cx));
+    }
     if app.project.is_some() && step == Step::Editor {
         return div().size_full().child(crate::screens::editor_real::render(app, window, t, cx));
     }

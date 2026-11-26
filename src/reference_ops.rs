@@ -1,0 +1,518 @@
+//! 参考片复刻 actions on the root view: import / read a reference, pick footage per shot, play the reference,
+//! and build the first cut from its structure.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{Context, PathPromptOptions, RenderImage, ScrollHandle};
+
+use crate::app::{AicutApp, Overlay, Page, Step};
+use crate::core::model::{new_id, Aspect, AssetStatus, Clip, Project, Reference, Timeline};
+use crate::core::preview::{Playback, Tick};
+use crate::core::{media, reference as refops};
+
+pub struct RefState {
+    /// Selected shot.
+    pub sel: usize,
+    /// Position in the reference video (seconds).
+    pub playhead: f64,
+    /// What is running: 「正在拆解参考片…」 etc.
+    pub busy: Option<String>,
+    /// Shown on the import screen (e.g. an unreadable link).
+    pub error: Option<String>,
+    pub playing: Option<Playback>,
+    pub frame: Option<Arc<RenderImage>>,
+    pub gen: u64,
+    /// Still frame at the playhead, and the one we want next (source, time, cache file).
+    pub still: Option<PathBuf>,
+    still_want: Option<(PathBuf, f64, PathBuf)>,
+    still_busy: bool,
+    pub cands_scroll: ScrollHandle,
+    pub tl_scroll: ScrollHandle,
+    /// Generating the cut (the backend may be writing narration).
+    pub generating: bool,
+}
+
+impl Default for RefState {
+    fn default() -> Self {
+        Self {
+            sel: 0,
+            playhead: 0.,
+            busy: None,
+            error: None,
+            playing: None,
+            frame: None,
+            gen: 0,
+            still: None,
+            still_want: None,
+            still_busy: false,
+            cands_scroll: ScrollHandle::new(),
+            tl_scroll: ScrollHandle::new(),
+            generating: false,
+        }
+    }
+}
+
+/// A one-clip project that plays the reference video in the preview player.
+fn playable(r: &Reference) -> Option<Project> {
+    let video = r.video.clone().filter(|v| v.is_file())?;
+    let mut asset = media::new_asset(&video).ok()?;
+    asset.status = AssetStatus::Ready;
+    asset.duration = r.duration;
+    asset.has_audio = r.has_audio;
+    asset.width = r.width;
+    asset.height = r.height;
+    let aspect = match (r.width as f64) / (r.height.max(1) as f64) {
+        x if x < 0.8 => Aspect::Portrait,
+        x if x > 1.25 => Aspect::Landscape,
+        _ => Aspect::Square,
+    };
+    let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"ref","name":"参考片","created":"2026-01-01T00:00:00+08:00","modified":"2026-01-01T00:00:00+08:00"}"#).ok()?;
+    p.brief.aspect = aspect;
+    p.timeline = Timeline { clips: vec![Clip { id: "c".into(), asset_id: asset.id.clone(), src_in: 0., src_out: r.duration, locked: false, ai: false }], ..Default::default() };
+    p.assets = vec![asset];
+    Some(p)
+}
+
+impl AicutApp {
+    fn reference(&self) -> Option<&Reference> {
+        self.project.as_ref().and_then(|p| p.reference.as_ref())
+    }
+
+    fn ref_cache(&self, id: &str) -> PathBuf {
+        self.store.cache_dir.join(format!("ref_{id}"))
+    }
+
+    /// Change the reference (saved with the project).
+    fn edit_reference(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Project, &mut Reference)) {
+        self.edit_project(cx, |p| {
+            if let Some(mut r) = p.reference.take() {
+                f(p, &mut r);
+                p.reference = Some(r);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ import
+
+    pub fn ref_pick_file(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择参考视频".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    this.update(cx, |app, cx| app.set_reference_file(path, cx)).ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Analyse a local video as the reference, then match the footage to its shots.
+    pub fn set_reference_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(pid) = self.project.as_ref().map(|p| p.id.clone()) else { return };
+        let Some(tools) = self.tools.clone() else {
+            self.rf.error = Some("找不到 FFmpeg，无法分析参考片".into());
+            cx.notify();
+            return;
+        };
+        if self.rf.busy.is_some() {
+            return;
+        }
+        self.stop_ref_play(cx);
+        let id = new_id("r");
+        let cache = self.ref_cache(&id);
+        self.rf.busy = Some("正在拆解参考片：找镜头切换点、截每一镜的画面…".into());
+        self.rf.error = None;
+        cx.notify();
+        let job = cx.background_executor().spawn(async move {
+            refops::analyze_local(&tools, &path, &cache, &|_| {}).map(|mut r| {
+                r.id = id;
+                r
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            this.update(cx, |app, cx| {
+                app.rf.busy = None;
+                match result {
+                    Ok(r) => app.adopt_reference(&pid, r, cx),
+                    Err(e) => app.rf.error = Some(format!("{e:#}")),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Read a share link through the backend; download its preview for the player when there is one.
+    pub fn read_reference_link(&mut self, cx: &mut Context<Self>) {
+        let Some(pid) = self.project.as_ref().map(|p| p.id.clone()) else { return };
+        let link = self.inputs().ref_link.read(cx).text().trim().to_string();
+        if link.is_empty() || self.rf.busy.is_some() {
+            return;
+        }
+        let ai = self.ai();
+        let crate::ai::Ai::Remote(remote) = ai.clone() else {
+            self.rf.error = Some("连接 AICut 后端后才能直接读取链接。现在可以先把视频保存到电脑，再导入本地参考片".into());
+            cx.notify();
+            return;
+        };
+        let tools = self.tools.clone();
+        let id = new_id("r");
+        let cache = self.ref_cache(&id);
+        self.stop_ref_play(cx);
+        self.rf.busy = Some("正在读取链接，由后端拆解镜头…".into());
+        self.rf.error = None;
+        cx.notify();
+        let job = cx.background_executor().spawn(async move {
+            let a = ai.read_reference(&link)?;
+            let preview = a.preview_url.clone();
+            let mut r = refops::from_backend(a, &link);
+            r.id = id;
+            if let (Some(url), Some(tools)) = (preview, tools) {
+                let out = cache.join("preview.mp4");
+                match remote.download(&url, &out) {
+                    Ok(_) => {
+                        if let Ok(info) = media::probe(&tools, &out) {
+                            let (w, h) = info.display_size();
+                            r.video = Some(out);
+                            r.width = w;
+                            r.height = h;
+                            r.has_audio = info.has_audio;
+                            if info.duration > 0. {
+                                r.duration = info.duration;
+                            }
+                            refops::make_thumbs(&tools, &mut r, &cache, &|_| {});
+                        }
+                    }
+                    Err(e) => log::warn!("reference preview download failed: {e}"),
+                }
+            }
+            Ok::<_, crate::ai::AiError>(r)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            this.update(cx, |app, cx| {
+                app.rf.busy = None;
+                match result {
+                    Ok(r) => {
+                        app.inputs().ref_link.clone().update(cx, |i, cx| i.set_text("", cx));
+                        app.adopt_reference(&pid, r, cx);
+                    }
+                    Err(e) => app.rf.error = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn adopt_reference(&mut self, pid: &str, mut r: Reference, cx: &mut Context<Self>) {
+        if self.project.as_ref().map(|p| p.id.as_str()) != Some(pid) {
+            return; // the user opened another project meanwhile
+        }
+        let p = self.project.as_ref().unwrap();
+        let m = refops::match_shots(p, &r);
+        for (s, f) in r.shots.iter_mut().zip(m) {
+            s.fill = f;
+        }
+        let (n, filled) = (r.shots.len(), r.shots.iter().filter(|s| s.fill.is_some()).count());
+        self.edit_project(cx, |p| p.reference = Some(r));
+        self.rf.sel = 0;
+        self.rf.playhead = 0.;
+        self.rf.still = None;
+        self.request_ref_still(cx);
+        let msg = if filled == n { format!("参考片拆成 {n} 镜，都从你的素材里找到了对应镜头") } else { format!("参考片拆成 {n} 镜，{filled} 镜已匹配，{} 镜待补", n - filled) };
+        self.notify_user(msg, false, cx);
+    }
+
+    /// 更换: forget this reference (after a confirmation).
+    pub fn ref_replace(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(gpui::PromptLevel::Warning, "更换参考片？", Some("现在的分镜匹配和锁定会清除，已生成的初剪不受影响。"), &["更换", "取消"], cx);
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update(cx, |app, cx| {
+                    app.stop_ref_play(cx);
+                    app.edit_project(cx, |p| p.reference = None);
+                    app.rf = RefState::default();
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------------ shots
+
+    pub fn ref_select(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.reference().and_then(|r| r.shots.get(i)) else { return };
+        let t = s.start + (s.duration() * 0.4).min(0.6);
+        self.stop_ref_play(cx);
+        self.rf.sel = i;
+        self.rf.playhead = t;
+        self.rf.cands_scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+        self.request_ref_still(cx);
+        cx.notify();
+    }
+
+    pub fn ref_seek(&mut self, t: f64, cx: &mut Context<Self>) {
+        let Some(r) = self.reference() else { return };
+        let t = t.clamp(0., r.duration);
+        let sel = r.shots.iter().position(|s| t >= s.start && t < s.end).unwrap_or(r.shots.len().saturating_sub(1));
+        self.stop_ref_play(cx);
+        self.rf.playhead = t;
+        self.rf.sel = sel;
+        self.request_ref_still(cx);
+        cx.notify();
+    }
+
+    /// Use a segment for the selected shot. The user's choice is locked so 重新匹配 keeps it.
+    pub fn ref_use(&mut self, segment_id: String, cx: &mut Context<Self>) {
+        let i = self.rf.sel;
+        let Some(p) = self.project.as_ref() else { return };
+        let Some(c) = refops::candidates(p).into_iter().find(|c| c.segment_id == segment_id) else { return };
+        self.edit_reference(cx, |_, r| {
+            if let Some(s) = r.shots.get_mut(i) {
+                s.fill = Some(refops::fill_from(&c, s.duration(), true));
+            }
+        });
+        cx.notify();
+    }
+
+    pub fn ref_toggle_lock(&mut self, cx: &mut Context<Self>) {
+        let i = self.rf.sel;
+        self.edit_reference(cx, |_, r| {
+            if let Some(f) = r.shots.get_mut(i).and_then(|s| s.fill.as_mut()) {
+                f.locked = !f.locked;
+            }
+        });
+        cx.notify();
+    }
+
+    pub fn ref_clear(&mut self, cx: &mut Context<Self>) {
+        let i = self.rf.sel;
+        self.edit_reference(cx, |_, r| {
+            if let Some(s) = r.shots.get_mut(i) {
+                s.fill = None;
+            }
+        });
+        cx.notify();
+    }
+
+    /// 重新匹配: refill every shot that is not locked.
+    pub fn ref_rematch(&mut self, cx: &mut Context<Self>) {
+        let mut locked = 0;
+        self.edit_reference(cx, |p, r| {
+            let m = refops::match_shots(p, r);
+            for (s, f) in r.shots.iter_mut().zip(m) {
+                if s.fill.as_ref().is_some_and(|f| f.locked) {
+                    locked += 1;
+                } else {
+                    s.fill = f;
+                }
+            }
+        });
+        let msg = if locked > 0 { format!("已重新匹配，锁定的 {locked} 镜没有改动") } else { "已重新匹配".to_string() };
+        self.notify_user(msg, false, cx);
+    }
+
+    /// 按这个结构生成初剪 → editor.
+    pub fn generate_from_reference(&mut self, cx: &mut Context<Self>) {
+        if self.rf.generating {
+            return;
+        }
+        let Some(p) = self.project.clone() else { return };
+        let Some(r) = p.reference.clone() else { return };
+        let built = refops::build_timeline(&p, &r);
+        if built.clips.is_empty() {
+            self.notify_user("素材里还没有可用的片段：先在素材页导入并等分析完成", true, cx);
+            return;
+        }
+        let ai = self.ai();
+        let remote = ai.is_remote();
+        self.rf.generating = true;
+        self.stop_ref_play(cx);
+        cx.notify();
+        let job = cx.background_executor().spawn(async move { ai.reference_voice(&p, &r) });
+        cx.spawn(async move |this, cx| {
+            let voice = job.await;
+            this.update(cx, |app, cx| {
+                app.rf.generating = false;
+                let (voice, voice_note) = match voice {
+                    Ok(v) if remote => {
+                        let n = v.len();
+                        (v, format!("，旁白 {n} 句"))
+                    }
+                    Ok(v) => (v, "（未连接后端，旁白可在编辑台自己写）".into()),
+                    Err(e) => (Vec::new(), format!("（旁白没写成：{e}）")),
+                };
+                let n = built.clips.len();
+                let secs: f64 = built.clips.iter().map(|c| c.duration()).sum();
+                let before = app.project.as_ref().map(|p| p.timeline.clone()).unwrap_or_default();
+                app.edit_project(cx, |p| {
+                    p.timeline.clips = built.clips;
+                    p.timeline.voice = voice;
+                });
+                app.reset_editor(cx);
+                if !before.clips.is_empty() {
+                    app.ed.history.record(&before);
+                }
+                app.refresh_projects();
+                let mut msg = format!("已按参考片结构生成初剪：{n} 个镜头，共 {secs:.1} 秒{voice_note}");
+                if built.placeholders > 0 {
+                    msg.push_str(&format!("；{} 镜待补，先用相近的片段占位", built.placeholders));
+                }
+                app.notify_user(msg, false, cx);
+                app.go(Page::Workflow(Step::Editor), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------------ player
+
+    /// Show the reference frame at the playhead (cached by 0.1 s, extracted in the background).
+    pub fn request_ref_still(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.reference() else { return };
+        let Some(video) = r.video.clone().filter(|v| v.is_file()) else {
+            // no video (link without preview): the shot's thumbnail if any
+            self.rf.still = r.shots.get(self.rf.sel).and_then(|s| s.thumb.clone());
+            return;
+        };
+        let key_ms = (self.rf.playhead * 10.).round() as i64 * 100;
+        let out = self.ref_cache(&r.id).join("frames").join(format!("{key_ms:08}.jpg"));
+        if out.is_file() {
+            self.rf.still = Some(out);
+            self.rf.still_want = None;
+            self.clear_ref_frame(cx);
+            cx.notify();
+            return;
+        }
+        self.rf.still_want = Some((video, key_ms as f64 / 1000., out));
+        self.pump_ref_still(cx);
+    }
+
+    fn pump_ref_still(&mut self, cx: &mut Context<Self>) {
+        if self.rf.still_busy {
+            return;
+        }
+        let Some((src, at, out)) = self.rf.still_want.take() else { return };
+        let Some(tools) = self.tools.clone() else { return };
+        self.rf.still_busy = true;
+        let job = cx.background_executor().spawn({
+            let out = out.clone();
+            async move { media::extract_frame(&tools, &src, at, 720, &out).map(|_| out) }
+        });
+        cx.spawn(async move |this, cx| {
+            let r = job.await;
+            this.update(cx, |app, cx| {
+                app.rf.still_busy = false;
+                if let Ok(path) = r {
+                    if app.rf.still_want.is_none() {
+                        app.rf.still = Some(path);
+                        app.clear_ref_frame(cx);
+                    }
+                }
+                app.pump_ref_still(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn clear_ref_frame(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.rf.frame.take() {
+            cx.defer(move |cx| cx.drop_image(old, None));
+        }
+    }
+
+    pub fn ref_toggle_play(&mut self, cx: &mut Context<Self>) {
+        if self.rf.playing.is_some() {
+            self.stop_ref_play(cx);
+            self.request_ref_still(cx);
+            cx.notify();
+            return;
+        }
+        let Some(r) = self.reference() else { return };
+        let Some(p) = playable(r) else {
+            self.notify_user("没有可播放的参考视频（链接没有提供预览，或本地文件已移走）", true, cx);
+            return;
+        };
+        let Some(tools) = self.tools.clone() else { return };
+        let t0 = if self.rf.playhead >= r.duration - 0.05 { 0. } else { self.rf.playhead };
+        match Playback::start(&tools, &p, t0, 640, 30, true) {
+            Ok(pb) => {
+                self.rf.playing = Some(pb);
+                self.rf.gen += 1;
+                let gen = self.rf.gen;
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(Duration::from_millis(15)).await;
+                    if !this.update(cx, |app, cx| app.ref_tick(gen, cx)).unwrap_or(false) {
+                        break;
+                    }
+                })
+                .detach();
+            }
+            Err(e) => self.notify_user(format!("{e}"), true, cx),
+        }
+        cx.notify();
+    }
+
+    pub fn stop_ref_play(&mut self, cx: &mut Context<Self>) {
+        if self.rf.playing.take().is_some() {
+            self.rf.gen += 1;
+            cx.notify();
+        }
+    }
+
+    fn ref_tick(&mut self, gen: u64, cx: &mut Context<Self>) -> bool {
+        if self.rf.gen != gen {
+            return false;
+        }
+        let here = self.page == Page::Workflow(Step::Reference) && self.overlay == Overlay::None;
+        let Some(pb) = self.rf.playing.as_mut().filter(|_| here) else {
+            self.stop_ref_play(cx);
+            return false;
+        };
+        let size = pb.size;
+        let end = pb.t0 + pb.len;
+        match pb.tick() {
+            Tick::Waiting => true,
+            Tick::Frame { time, frame } => {
+                if let Some(img) = frame.and_then(|f| image::RgbaImage::from_raw(size.0, size.1, f)) {
+                    let img = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
+                    if let Some(old) = self.rf.frame.replace(img) {
+                        cx.defer(move |cx| cx.drop_image(old, None));
+                    }
+                }
+                self.rf.playhead = time;
+                if let Some(i) = self.reference().and_then(|r| r.shots.iter().position(|s| time >= s.start && time < s.end)) {
+                    self.rf.sel = i;
+                }
+                cx.notify();
+                true
+            }
+            Tick::Ended => {
+                self.stop_ref_play(cx);
+                self.rf.playhead = end;
+                self.request_ref_still(cx);
+                false
+            }
+            Tick::Failed(msg) => {
+                self.stop_ref_play(cx);
+                self.notify_user(msg, true, cx);
+                false
+            }
+        }
+    }
+
+    pub fn ref_is_playing(&self) -> bool {
+        self.rf.playing.is_some()
+    }
+}

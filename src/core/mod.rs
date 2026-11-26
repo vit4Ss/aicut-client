@@ -4,5 +4,6 @@ pub mod media;
 pub mod render;
 pub mod model;
 pub mod preview;
+pub mod reference;
 pub mod store;
 pub mod timeline;

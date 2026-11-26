@@ -7,5 +7,6 @@ pub mod export_real;
 pub mod home;
 pub mod panels;
 pub mod reference_page;
+pub mod reference_real;
 pub mod settings;
 pub mod workflow;

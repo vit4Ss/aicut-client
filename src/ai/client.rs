@@ -84,6 +84,25 @@ impl RemoteAi {
         self.get(&format!("tasks/{id}"))
     }
     #[allow(dead_code)]
+    /// Save a file the backend points to (preview video, generated shot). No token is sent: the URL may be a CDN.
+    pub fn download(&self, url: &str, out: &std::path::Path) -> Result<u64, AiError> {
+        const LIMIT: u64 = 1 << 30;
+        let resp = self.agent.get(url).call().map_err(|e| AiError::Network(e.to_string()))?;
+        if let Some(dir) = out.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| AiError::Network(e.to_string()))?;
+        }
+        let tmp = out.with_extension("part");
+        let mut f = std::fs::File::create(&tmp).map_err(|e| AiError::Network(e.to_string()))?;
+        let n = std::io::copy(&mut std::io::Read::take(resp.into_reader(), LIMIT), &mut f).map_err(|e| AiError::Network(e.to_string()))?;
+        drop(f);
+        if n == 0 {
+            std::fs::remove_file(&tmp).ok();
+            return Err(AiError::BadResponse("下载到的文件是空的".into()));
+        }
+        std::fs::rename(&tmp, out).map_err(|e| AiError::Network(e.to_string()))?;
+        Ok(n)
+    }
+
     pub fn reference(&self, req: &ReferenceRequest) -> Result<ReferenceAnalysis, AiError> {
         self.post("reference/analyze", req)
     }
@@ -98,7 +117,7 @@ fn parse<R: DeserializeOwned>(resp: Result<ureq::Response, ureq::Error>) -> Resu
             Err(match (status, code.as_str()) {
                 (401, _) | (_, "unauthorized") => AiError::Unauthorized,
                 (402, _) | (_, "insufficient_credits") => AiError::InsufficientCredits(message),
-                (_, "unreadable_link") => AiError::UnreadableLink,
+                (_, "unreadable_link") => AiError::UnreadableLink(message),
                 _ => AiError::Server { status, code, message },
             })
         }
@@ -209,6 +228,40 @@ mod tests {
         assert_eq!(seen[0].0, "/v1/cut/plan");
         assert_eq!(seen[0].1, "Bearer secret-token");
         assert!(seen[0].2.contains("\"aspect\":\"9:16\""));
+    }
+
+    #[test]
+    fn reference_link_and_preview_download() {
+        let analysis = |preview: &str| {
+            format!(
+                r#"{{"title":"山野手冲日记","author":"@山野慢生活","platform":"抖音","duration":15.0,
+                "shots":[{{"start":0.0,"end":2.0,"role":"开场","description":"远山日出远景"}},{{"start":2.0,"end":15.0,"role":"卖点","description":"杯口蒸汽特写"}}],
+                "voice":[{{"text":"三分钟，山里也有热咖啡","start":7.3}}],"preview_url":"{preview}"}}"#
+            )
+        };
+        let (addr, h) = serve(vec![("/v1/reference/analyze", 200, analysis("PREVIEW")), ("/files/preview.mp4", 200, "not really a video".into())]);
+        let ai = RemoteAi::new(&addr, "secret-token");
+        let mut a = ai.reference(&ReferenceRequest { url: "https://v.douyin.com/iRxS8kQf/".into() }).unwrap();
+        assert_eq!(a.shots.len(), 2);
+        assert_eq!(a.voice[0].start, 7.3);
+        assert_eq!(a.preview_url.as_deref(), Some("PREVIEW"));
+        a.preview_url = Some(format!("{addr}/files/preview.mp4")); // point back at the mock server
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("ref").join("preview.mp4");
+        assert_eq!(ai.download(a.preview_url.as_ref().unwrap(), &out).unwrap(), 18);
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "not really a video");
+        let seen = h.join().unwrap();
+        assert!(seen[0].2.contains("v.douyin.com"));
+        assert_eq!(seen[1].1, "", "no token sent with downloads");
+
+        let (addr, h) = serve(vec![("/v1/reference/analyze", 422, r#"{"error":{"code":"unreadable_link","message":""}}"#.into())]);
+        let e = RemoteAi::new(&addr, "t").reference(&ReferenceRequest { url: "x".into() }).unwrap_err();
+        assert_eq!(e.to_string(), "暂时无法读取此链接，可导入本地参考片");
+        h.join().unwrap();
+        let (addr, h) = serve(vec![("/v1/reference/analyze", 422, r#"{"error":{"code":"unreadable_link","message":"视频已被作者删除。"}}"#.into())]);
+        let e = RemoteAi::new(&addr, "t").reference(&ReferenceRequest { url: "x".into() }).unwrap_err();
+        assert_eq!(e.to_string(), "视频已被作者删除，可导入本地参考片");
+        h.join().unwrap();
     }
 
     #[test]

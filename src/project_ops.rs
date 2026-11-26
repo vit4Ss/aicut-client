@@ -26,6 +26,8 @@ pub struct Inputs {
     /// Narration line of the selected clip (editor).
     pub line: gpui::Entity<TextInput>,
     pub export_name: gpui::Entity<TextInput>,
+    /// 参考片复刻: share link of the reference video.
+    pub ref_link: gpui::Entity<TextInput>,
 }
 
 #[derive(Clone, Debug)]
@@ -49,7 +51,17 @@ impl AicutApp {
             api_token: cx.new(|cx| TextInput::new(cx, self.settings.api.token.clone(), "后端发给这台电脑的访问令牌", &t).masked()),
             line: mk(cx, "输入这句旁白"),
             export_name: mk(cx, "成片文件名"),
+            ref_link: mk(cx, "粘贴抖音 / TikTok 分享链接"),
         };
+        self.subs.push(cx.subscribe(&inputs.ref_link, |this, _, e: &InputEvent, cx| match e {
+            InputEvent::Submit(_) => this.read_reference_link(cx),
+            InputEvent::Changed(_) => {
+                if this.rf.error.take().is_some() {
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }));
         self.subs.push(cx.subscribe(&inputs.line, |this, _, e: &InputEvent, cx| {
             if let InputEvent::Changed(s) = e {
                 this.set_line_text(s.clone(), cx);
@@ -145,7 +157,7 @@ impl AicutApp {
     pub fn retheme_inputs(&mut self, cx: &mut Context<Self>) {
         let t = Theme::of(self.mode);
         if let Some(i) = &self.inputs {
-            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name] {
+            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link] {
                 e.update(cx, |input, cx| {
                     input.set_theme(&t);
                     cx.notify();
@@ -198,6 +210,8 @@ impl AicutApp {
         self.query.clear();
         self.project = Some(p);
         self.reset_editor(cx);
+        self.stop_ref_play(cx);
+        self.rf = Default::default();
         let i = self.inputs();
         let (pr, au, se, po) = (i.product.clone(), i.audience.clone(), i.search.clone(), i.point.clone());
         pr.update(cx, |x, cx| x.set_text(product, cx));
