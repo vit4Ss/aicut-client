@@ -13,16 +13,32 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Unit tests
+        run: cargo test --release
       - name: Build release
         run: cargo build --release
+      - name: Package with FFmpeg (LGPL, shared build)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip"
+          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp
+          $bin = Get-ChildItem ffmpeg-tmp -Recurse -Directory -Filter bin | Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path package\ffmpeg | Out-Null
+          Copy-Item "$($bin.FullName)\*" package\ffmpeg\
+          $lic = Get-ChildItem ffmpeg-tmp -Recurse -Filter LICENSE.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName package\ffmpeg\LICENSE.txt }
+          Copy-Item target\release\aicut.exe package\
+          Copy-Item docs\使用说明.txt package\
+          & package\ffmpeg\ffmpeg.exe -version | Select-Object -First 1
       - name: Screenshots on the runner
         shell: pwsh
         run: ./scripts/screenshots.ps1
-      - name: Upload aicut.exe
+      - name: Upload AICut (exe + FFmpeg)
         uses: actions/upload-artifact@v4
         with:
           name: aicut-windows-${{ github.sha }}
-          path: target/release/aicut.exe
+          path: package/
           retention-days: 30
       - name: Upload screenshots
         if: always()

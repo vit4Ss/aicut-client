@@ -1,6 +1,11 @@
 //! Root view: owns navigation state and the theme, draws the window chrome and the current screen.
 
-use gpui::{div, prelude::*, px, Context, Div, FontWeight, IntoElement, MouseButton, Render, Window, WindowControlArea};
+use gpui::{div, prelude::*, px, Context, Div, ExternalPaths, FontWeight, IntoElement, MouseButton, Render, Subscription, Window, WindowControlArea};
+
+use crate::core::media::Tools;
+use crate::core::model::{Project, ProjectSummary};
+use crate::core::store::{Settings, Store};
+use crate::project_ops::{Inputs, Notice};
 
 use crate::screens::{home, settings, workflow};
 use crate::theme::{ui_font, Theme, ThemeMode};
@@ -88,10 +93,41 @@ pub struct AicutApp {
     pub editor: crate::screens::editor_page::EditorState,
     /// 导出 dialog state.
     pub export: crate::screens::export_page::ExportState,
+
+    // ---- real data (see project_ops.rs)
+    pub store: Store,
+    pub settings: Settings,
+    pub tools: Option<Tools>,
+    pub tools_error: Option<String>,
+    pub projects: Vec<ProjectSummary>,
+    /// The open project; None while the built-in demo is shown.
+    pub project: Option<Project>,
+    pub sel_asset: Option<String>,
+    pub sel_segment: Option<String>,
+    pub query: String,
+    /// Project id being renamed on the 我的项目 page.
+    pub renaming: Option<String>,
+    pub inputs: Option<Inputs>,
+    pub analyzing: bool,
+    pub notice: Option<Notice>,
+    pub subs: Vec<Subscription>,
 }
 
 impl AicutApp {
-    pub fn new(mode: ThemeMode, page: Page, overlay: Overlay) -> Self {
+    pub fn new(mode: Option<ThemeMode>, page: Page, overlay: Overlay) -> Self {
+        let store = match std::env::var_os("AICUT_HOME") {
+            Some(home) => {
+                let h = std::path::PathBuf::from(home);
+                Store::at(h.join("Projects"), h.join("cache"), h.join("settings.json"))
+            }
+            None => Store::default_locations(),
+        };
+        let settings = store.load_settings();
+        let mode = mode.unwrap_or(if settings.theme == "light" { ThemeMode::Light } else { ThemeMode::Dark });
+        let tools = Tools::locate();
+        if let Ok(t) = &tools {
+            log::info!("ffmpeg: {} ({})", t.ffmpeg.display(), t.version().unwrap_or_default());
+        }
         Self {
             mode,
             page,
@@ -102,6 +138,20 @@ impl AicutApp {
             gap_adopted: false,
             editor: Default::default(),
             export: Default::default(),
+            store,
+            settings,
+            tools: tools.as_ref().ok().cloned(),
+            tools_error: tools.err().map(|e| format!("{e:#}")),
+            projects: Vec::new(),
+            project: None,
+            sel_asset: None,
+            sel_segment: None,
+            query: String::new(),
+            renaming: None,
+            inputs: None,
+            analyzing: false,
+            notice: None,
+            subs: Vec::new(),
         }
     }
 
@@ -118,6 +168,8 @@ impl AicutApp {
 
     pub fn set_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
         self.mode = mode;
+        self.persist_settings();
+        self.retheme_inputs(cx);
         cx.notify();
     }
 
@@ -133,7 +185,9 @@ impl AicutApp {
             .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("AICut"))
             .when(matches!(self.page, Page::Workflow(_)), |d| {
                 d.child(div().text_color(t.text3).child("/"))
-                    .child(div().font_weight(FontWeight::MEDIUM).text_size(px(13.)).child("RIDGE 随行咖啡套装"))
+                    .child(div().font_weight(FontWeight::MEDIUM).text_size(px(13.)).child(
+                        self.project.as_ref().map(|p| p.name.clone()).unwrap_or_else(|| "示例项目 · RIDGE 随行咖啡套装".into()),
+                    ))
                     .child(icon("chev_down", 14., t.text3))
             });
 
@@ -238,28 +292,57 @@ fn window_controls(t: &Theme) -> Div {
 }
 
 impl Render for AicutApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::of(self.mode);
         let body = match self.page {
-            Page::Home(tab) => home::render(self, tab, &t, cx).into_any_element(),
-            Page::Workflow(step) => workflow::render(self, step, &t, cx).into_any_element(),
+            Page::Home(tab) => home::render(self, tab, window, &t, cx).into_any_element(),
+            Page::Workflow(step) => workflow::render(self, step, window, &t, cx).into_any_element(),
         };
         let overlay = match self.overlay {
             Overlay::None => None,
             Overlay::AvatarMenu => Some(home::avatar_menu(self, &t, cx).into_any_element()),
             Overlay::Settings(cat) => Some(settings::render(self, cat, &t, cx).into_any_element()),
         };
+        let notice = self.notice.clone().map(|n| {
+            div()
+                .absolute()
+                .bottom(px(24.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .max_w(px(720.))
+                        .px(px(16.))
+                        .py(px(10.))
+                        .rounded(px(10.))
+                        .bg(t.pop_bg)
+                        .border_1()
+                        .border_color(if n.error { t.amber } else { t.pop_line })
+                        .shadow_lg()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(13.))
+                        .child(crate::ui::icon(if n.error { "alert" } else { "check_circle" }, 16., if n.error { t.amber } else { t.green }))
+                        .child(n.text),
+                )
+        });
         div()
+            .id("root")
             .size_full()
             .relative()
             .flex()
             .flex_col()
             .bg(t.bg)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.import_paths(paths.paths().to_vec(), cx)))
             .text_color(t.text)
             .font_family(ui_font())
             .text_size(px(13.))
             .child(self.titlebar(&t, cx))
             .child(div().flex_1().min_h_0().flex().child(body))
             .children(overlay)
+            .children(notice)
     }
 }

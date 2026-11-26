@@ -3,9 +3,12 @@
 
 mod app;
 mod assets;
+mod core;
+mod project_ops;
 mod screens;
 mod theme;
 mod ui;
+mod widgets;
 
 use gpui::{prelude::*, px, size, App, Application, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions};
 
@@ -14,12 +17,17 @@ use theme::ThemeMode;
 
 /// `--theme light|dark`, `--screen home|projects|assets|reference|reference-adopted|editor|editor-music|editor-original|export|export-progress|export-done|export-failed|settings|avatar`
 /// (used by CI to screenshot specific screens).
-fn parse_args() -> (ThemeMode, Page, Overlay, bool) {
+fn parse_args() -> (Option<ThemeMode>, Page, Overlay, bool) {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).map(|s| s.as_str());
-    let mode = if get("--theme") == Some("light") { ThemeMode::Light } else { ThemeMode::Dark };
+    let mode = match get("--theme") {
+        Some("light") => Some(ThemeMode::Light),
+        Some("dark") => Some(ThemeMode::Dark),
+        _ => None,
+    };
     let (page, overlay) = match get("--screen").unwrap_or("home") {
         "projects" => (Page::Home(HomeTab::Projects), Overlay::None),
+        "home" => (Page::Home(HomeTab::Home), Overlay::None),
         "assets" => (Page::Workflow(Step::Assets), Overlay::None),
         "reference" | "reference-adopted" => (Page::Workflow(Step::Reference), Overlay::None),
         "editor" | "editor-music" | "editor-original" => (Page::Workflow(Step::Editor), Overlay::None),
@@ -36,7 +44,13 @@ fn main() {
     env_logger::init();
     let (mode, page, overlay, adopted) = parse_args();
     let screen = std::env::args().skip_while(|a| a != "--screen").nth(1).unwrap_or_default();
+    // `--import a.mp4 b.jpg …` creates a project with these files (used by CI to exercise the real pipeline).
+    let import: Option<Vec<std::path::PathBuf>> = {
+        let a: Vec<String> = std::env::args().collect();
+        a.iter().position(|x| x == "--import").map(|i| a[i + 1..].iter().take_while(|x| !x.starts_with("--")).map(Into::into).collect())
+    };
     Application::new().with_assets(assets::Assets).run(move |cx: &mut App| {
+        widgets::text_input::bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         cx.open_window(
             WindowOptions {
@@ -48,8 +62,9 @@ fn main() {
                 ..Default::default()
             },
             move |_, cx| {
-                cx.new(|_| {
+                cx.new(|cx| {
                     let mut app = AicutApp::new(mode, page, overlay);
+                    app.init(cx);
                     app.gap_adopted = adopted;
                     match screen.as_str() {
                         "editor-music" => {
@@ -72,6 +87,9 @@ fn main() {
                             };
                         }
                         _ => {}
+                    }
+                    if let Some(paths) = import.clone() {
+                        app.import_paths(paths, cx);
                     }
                     app
                 })

@@ -1,26 +1,50 @@
-# Launch aicut.exe on the CI runner for a few screens/themes and save full-screen PNGs to ./screenshots.
+# Runs package\aicut.exe on the CI runner and saves full-screen PNGs to .\screenshots.
+# Real-data shots use a throwaway AICUT_HOME and sample footage made with the bundled FFmpeg.
 $ErrorActionPreference = 'Continue'
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Set-DisplayResolution failed: $_" }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-New-Item -ItemType Directory -Force -Path screenshots | Out-Null
-$exe = Resolve-Path 'target\release\aicut.exe'
-$shots = @('export', 'export-progress', 'export-done', 'export-failed', 'editor-music')
+New-Item -ItemType Directory -Force -Path screenshots, samples | Out-Null
+$exe = Resolve-Path 'package\aicut.exe'
+$ff = Resolve-Path 'package\ffmpeg\ffmpeg.exe'
+$env:AICUT_HOME = Join-Path $PWD 'aicut-home'
+$env:RUST_LOG = 'info'
+
+function Grab($name) {
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+  $bmp.Save("screenshots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+}
+
+function Shot($name, [string[]]$argv, $wait) {
+  $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru -RedirectStandardError "screenshots\$name.log" -RedirectStandardOutput "screenshots\$name.out.log"
+  Start-Sleep -Seconds $wait
+  $alive = -not $p.HasExited
+  Grab $name
+  Write-Host "$name : running=$alive"
+  if ($alive) { Stop-Process -Id $p.Id -Force } else { Write-Host "  exited with code $($p.ExitCode)" }
+  Start-Sleep -Seconds 1
+}
+
+# Sample footage: two clips with hard cuts (photos from the design) + a still image.
+$img = 'assets\images'
+& $ff -hide_banner -loglevel error -y -loop 1 -t 2 -i "$img\mountain_h.jpg" -loop 1 -t 2.5 -i "$img\pack_h.jpg" -loop 1 -t 3 -i "$img\cup_h.jpg" -f lavfi -i "sine=f=330:d=7.5" `
+  -filter_complex "[0:v]scale=1280:720,setsar=1[a];[1:v]scale=1280:720,setsar=1[b];[2:v]scale=1280:720,setsar=1[c];[a][b][c]concat=n=3:v=1:a=0,fps=30[v]" `
+  -map "[v]" -map 3:a -c:v mpeg4 -q:v 3 -c:a aac -shortest "samples\营地实拍 A.mp4"
+& $ff -hide_banner -loglevel error -y -loop 1 -t 3 -i "$img\pour_h.jpg" -loop 1 -t 3 -i "$img\pour2_h.jpg" -loop 1 -t 4 -i "$img\beans_h.jpg" `
+  -filter_complex "[0:v]scale=1280:720,setsar=1[a];[1:v]scale=1280:720,setsar=1[b];[2:v]scale=1280:720,setsar=1[c];[a][b][c]concat=n=3:v=1:a=0,fps=30[v]" `
+  -map "[v]" -c:v mpeg4 -q:v 3 "samples\冲煮实拍 B.mp4"
+Copy-Item "$img\detail_v.jpg" "samples\品牌图.jpg"
+Get-ChildItem samples | ForEach-Object { Write-Host "sample: $($_.Name) $($_.Length) bytes" }
+
+$samples = @((Resolve-Path 'samples\营地实拍 A.mp4').Path, (Resolve-Path 'samples\冲煮实拍 B.mp4').Path, (Resolve-Path 'samples\品牌图.jpg').Path)
+Shot 'real-assets-dark' (@('--theme', 'dark', '--import') + $samples) 30
+Shot 'real-home-dark' @('--theme', 'dark', '--screen', 'home') 8
+Shot 'real-projects-light' @('--theme', 'light', '--screen', 'projects') 8
+Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object { Write-Host "project file: $($_.FullName)"; Get-Content $_.FullName -TotalCount 40 }
+
 foreach ($theme in @('dark', 'light')) {
-  foreach ($screen in $shots) {
-    $name = "$screen-$theme"
-    $env:RUST_LOG = 'info'
-    $p = Start-Process -FilePath $exe -ArgumentList @('--screen', $screen, '--theme', $theme) -PassThru `
-         -RedirectStandardError "screenshots\$name.log" -RedirectStandardOutput "screenshots\$name.out.log"
-    Start-Sleep -Seconds 12
-    $alive = -not $p.HasExited
-    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-    $bmp.Save("screenshots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
-    $g.Dispose(); $bmp.Dispose()
-    Write-Host "$name : running=$alive screen=$($b.Width)x$($b.Height)"
-    if ($alive) { Stop-Process -Id $p.Id -Force } else { Write-Host "  exited with code $($p.ExitCode)" }
-    Start-Sleep -Seconds 1
-  }
+  Shot "export-done-$theme" @('--screen', 'export-done', '--theme', $theme) 10
 }

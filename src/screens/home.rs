@@ -1,20 +1,14 @@
 //! 首页 shell: left navigation + main area (首页 content now; other tabs follow in later versions).
 
-use gpui::{div, prelude::*, px, Context, Div, FontWeight, MouseButton, ObjectFit, Rgba};
+use gpui::{div, img, prelude::*, px, Context, Div, FontWeight, MouseButton, ObjectFit, Rgba, Window};
+
+use crate::core::model::{fmt_duration, friendly_time, ProjectSummary};
 
 use crate::app::{AicutApp, HomeTab, Overlay, Page, SettingsCat, Step};
 use crate::assets::image;
 use crate::theme::Theme;
 use crate::ui::{badge, button, hairline, hint, icon, BtnKind, BtnSize};
 
-const PROJECTS: [(&str, &str, &str, &str); 6] = [
-    ("pack_v.jpg", "RIDGE 随行咖啡套装", "编辑中", "今天 14:32"),
-    ("beans_v.jpg", "RIDGE 手摇磨豆机", "已导出", "昨天 18:05"),
-    ("mountain_v.jpg", "营地早餐 Vlog", "已导出", "11月21日"),
-    ("detail_v.jpg", "折叠滤杯开箱", "草稿", "11月19日"),
-    ("pour_v.jpg", "露营手冲教程", "已导出", "11月16日"),
-    ("cup_v.jpg", "秋季新品预告", "草稿", "11月12日"),
-];
 
 pub fn avatar(size: f32) -> Div {
     div()
@@ -168,33 +162,74 @@ fn start_card(
         )
 }
 
-fn home_main(t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let mut grid = div().flex().gap(px(16.)).items_start();
-    for (i, (img, name, status, time)) in PROJECTS.iter().enumerate() {
-        grid = grid.child(
-            div()
-                .id(("project", i))
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(7.))
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Editor), cx)))
-                .child(
-                    div()
-                        .relative()
-                        .h(px(311.))
-                        .rounded(px(10.))
-                        .overflow_hidden()
-                        .child(image(img).size_full().object_fit(ObjectFit::Cover))
-                        .child(badge(*status).absolute().top(px(8.)).left(px(8.)))
-                        .child(badge("00:15").absolute().bottom(px(8.)).right(px(8.))),
-                )
-                .child(div().font_weight(FontWeight::MEDIUM).text_size(px(14.)).child(*name))
-                .child(hint(format!("9:16 · {time}"), t)),
-        );
+/// One project card. `None` summary = the built-in demo project.
+pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f32>, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let id = s.map(|s| s.id.clone()).unwrap_or_else(|| "demo".into());
+    let mut cover = div().relative().h(px(300.)).rounded(px(10.)).overflow_hidden().bg(t.raised);
+    let (name, meta, tag) = match s {
+        Some(s) => {
+            if let Some(c) = &s.cover {
+                cover = cover.child(img(c.clone()).size_full().object_fit(ObjectFit::Cover));
+            } else {
+                cover = cover.child(div().size_full().flex().items_center().justify_center().child(icon("film", 28., t.text3)));
+            }
+            let tag = if s.duration > 0. { "已有初剪" } else if s.asset_count > 0 { "素材已导入" } else { "空项目" };
+            (s.name.clone(), format!("{} · {} 个素材 · {}", s.aspect.label(), s.asset_count, friendly_time(&s.modified)), tag)
+        }
+        None => {
+            cover = cover.child(image("pack_v.jpg").size_full().object_fit(ObjectFit::Cover));
+            ("示例项目 · RIDGE 随行咖啡套装".to_string(), "看看完整流程做出来的效果".to_string(), "示例")
+        }
+    };
+    cover = cover.child(badge(tag).absolute().top(px(8.)).left(px(8.)));
+    if let Some(s) = s {
+        if s.duration > 0. {
+            cover = cover.child(badge(fmt_duration(s.duration)).absolute().bottom(px(8.)).right(px(8.)));
+        }
     }
+    let renaming = s.is_some_and(|s| app.renaming.as_deref() == Some(s.id.as_str()));
+    let title: Div = if renaming {
+        crate::screens::assets_real::input_box(&app.inputs().rename, 30., window, cx, t)
+    } else {
+        div().font_weight(FontWeight::MEDIUM).text_size(px(14.)).truncate().child(name)
+    };
+    let open_id = id.clone();
+    let mut card = div()
+        .id(gpui::SharedString::from(format!("proj-{id}")))
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(7.))
+        .child(
+            div()
+                .id(gpui::SharedString::from(format!("proj-open-{id}")))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if open_id == "demo" {
+                        this.open_demo(Step::Editor, cx)
+                    } else {
+                        this.open_project(&open_id, cx)
+                    }
+                }))
+                .child(cover),
+        )
+        .child(title)
+        .child(hint(meta, t).truncate());
+    card = match width {
+        Some(w) => card.w(px(w)).flex_none(),
+        None => card.flex_1(),
+    };
+    card
+}
+
+fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let mut grid = div().flex().gap(px(16.)).items_start();
+    let shown: Vec<&ProjectSummary> = app.projects.iter().take(5).collect();
+    for s in &shown {
+        grid = grid.child(project_card(app, Some(s), Some(173.), window, t, cx));
+    }
+    grid = grid.child(project_card(app, None, Some(173.), window, t, cx));
+    let count = app.projects.len();
     div()
         .flex_1()
         .min_w_0()
@@ -209,12 +244,12 @@ fn home_main(t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .flex()
                 .gap(px(16.))
                 .child(
-                    start_card("start-new", "plus", "新建宣传片", "导入素材、写下卖点，AI 剪出一版可以修改的初剪", true, t)
-                        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Assets), cx))),
+                    start_card("start-new", "plus", "新建宣传片", "导入素材、写下卖点，剪出一版可以修改的初剪", true, t)
+                        .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
                 )
                 .child(
                     start_card("start-remix", "film", "复刻热门视频", "粘贴抖音 / TikTok 链接，照它的节奏用你的素材重做", false, t)
-                        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Reference), cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.open_demo(Step::Reference, cx))),
                 ),
         )
         .child(
@@ -233,7 +268,7 @@ fn home_main(t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                                 .items_end()
                                 .gap(px(10.))
                                 .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("最近项目"))
-                                .child(hint("6 个", t)),
+                                .child(hint(format!("{count} 个"), t)),
                         )
                         .child(
                             div()
@@ -251,6 +286,76 @@ fn home_main(t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 )
                 .child(grid),
         )
+}
+
+/// 我的项目: every saved project with open / rename / delete.
+fn projects_page(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let mut grid = div().flex().flex_wrap().gap(px(16.));
+    for s in &app.projects {
+        let (rid, did) = (s.id.clone(), s.id.clone());
+        grid = grid.child(
+            project_card(app, Some(s), Some(184.), window, t, cx).child(
+                div()
+                    .flex()
+                    .gap(px(14.))
+                    .text_size(px(12.))
+                    .child(
+                        div()
+                            .id(gpui::SharedString::from(format!("rename-{rid}")))
+                            .cursor_pointer()
+                            .text_color(t.accent)
+                            .child("重命名")
+                            .on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rid, window, cx))),
+                    )
+                    .child(
+                        div()
+                            .id(gpui::SharedString::from(format!("delete-{did}")))
+                            .cursor_pointer()
+                            .text_color(t.text3)
+                            .child("删除")
+                            .on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(did.clone(), window, cx))),
+                    ),
+            ),
+        );
+    }
+    grid = grid.child(project_card(app, None, Some(184.), window, t, cx));
+    let dir = app.store.projects_dir.clone();
+    let page = div()
+        .id("projects-page")
+        .size_full()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(18.))
+        .px(px(36.))
+        .py(px(28.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(12.))
+                        .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("我的项目"))
+                        .child(hint(format!("{} 个", app.projects.len()), t)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(button("open-projects-dir", "打开项目文件夹", Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t).on_click(move |_, _, cx| {
+                            std::fs::create_dir_all(&dir).ok();
+                            cx.open_with_system(&dir)
+                        }))
+                        .child(button("new-proj", "新建宣传片", Some("plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.new_project(cx)))),
+                ),
+        )
+        .child(hint(format!("项目保存在 {}", app.store.projects_dir.display()), t))
+        .child(grid);
+    div().flex_1().min_w_0().child(page)
 }
 
 /// Pages of the home shell that are not built yet.
@@ -273,9 +378,10 @@ fn coming_soon(tab: HomeTab, t: &Theme) -> Div {
         )
 }
 
-pub fn render(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn render(app: &AicutApp, tab: HomeTab, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let main = match tab {
-        HomeTab::Home => home_main(t, cx),
+        HomeTab::Home => home_main(app, window, t, cx),
+        HomeTab::Projects => projects_page(app, window, t, cx),
         other => coming_soon(other, t),
     };
     div().size_full().flex().child(sidebar(app, tab, t, cx)).child(main)

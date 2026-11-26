@@ -1,4 +1,5 @@
 pub mod assets_page;
+pub mod assets_real;
 pub mod editor_page;
 pub mod export_page;
 pub mod home;

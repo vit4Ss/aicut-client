@@ -1,0 +1,8 @@
+AICut 测试版
+
+运行：双击 aicut.exe。ffmpeg 文件夹要和 aicut.exe 放在一起，导入和分析素材要用到它。
+
+项目保存在「文档\AICut\Projects」，缩略图等缓存在「%LOCALAPPDATA%\AICut\cache」。
+
+本程序附带的 FFmpeg 为 LGPL 共享库版本（来自 https://github.com/BtbN/FFmpeg-Builds ，源码见 https://ffmpeg.org ），
+许可见 ffmpeg\LICENSE.txt。
