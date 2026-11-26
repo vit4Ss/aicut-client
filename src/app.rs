@@ -78,11 +78,14 @@ pub struct AicutApp {
     pub mode: ThemeMode,
     pub page: Page,
     pub overlay: Overlay,
+    /// 素材页: selected search result, and which results are marked 必用镜头.
+    pub asset_sel: usize,
+    pub pinned: [bool; 3],
 }
 
 impl AicutApp {
     pub fn new(mode: ThemeMode, page: Page, overlay: Overlay) -> Self {
-        Self { mode, page, overlay }
+        Self { mode, page, overlay, asset_sel: 0, pinned: [false; 3] }
     }
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {

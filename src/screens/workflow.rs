@@ -6,7 +6,10 @@ use crate::app::{AicutApp, HomeTab, Page, Step};
 use crate::theme::Theme;
 use crate::ui::{button, BtnKind, BtnSize};
 
-pub fn render(_app: &AicutApp, step: Step, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn render(app: &AicutApp, step: Step, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    if step == Step::Assets {
+        return crate::screens::assets_page::render(app, t, cx);
+    }
     let idx = step as usize;
     let prev = Step::ALL.get(idx.wrapping_sub(2)).copied();
     let next = Step::ALL.get(idx).copied();
