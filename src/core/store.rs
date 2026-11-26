@@ -90,6 +90,7 @@ impl Store {
             assets: Vec::new(),
             pinned: Vec::new(),
             timeline: Default::default(),
+            exports: Vec::new(),
         };
         self.save_project(&p)?;
         Ok(p)

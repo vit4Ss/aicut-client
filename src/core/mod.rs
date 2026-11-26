@@ -1,6 +1,7 @@
 //! UI-independent core: data model, storage, media processing. Unit-tested on Linux with the real ffmpeg.
 pub mod autocut;
 pub mod media;
+pub mod render;
 pub mod model;
 pub mod store;
 pub mod timeline;

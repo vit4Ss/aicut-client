@@ -1,0 +1,439 @@
+//! Renders a project's timeline to a video file with FFmpeg: one filtergraph that crops every clip to the
+//! output frame, turns stills into clips, fills silent clips with silence, burns the narration as subtitles,
+//! evens out loudness, and encodes with the best H.264 encoder this machine has (falling back on failure).
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use anyhow::{bail, Context as _, Result};
+
+use super::media::{command, Tools};
+use super::model::{AssetKind, Project};
+
+#[derive(Clone, Debug)]
+pub struct ExportOptions {
+    pub out: PathBuf,
+    /// Output height for portrait / width for landscape is derived from the project aspect.
+    pub resolution: Resolution,
+    pub fps: u32,
+    pub burn_subtitles: bool,
+    pub write_srt: bool,
+    /// Even out loudness to -14 LUFS (抖音 / TikTok).
+    pub loudnorm: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    P720,
+    P1080,
+    P2160,
+}
+
+impl Resolution {
+    pub const ALL: [Resolution; 3] = [Resolution::P720, Resolution::P1080, Resolution::P2160];
+    pub fn label(self) -> &'static str {
+        match self {
+            Resolution::P720 => "720P",
+            Resolution::P1080 => "1080P",
+            Resolution::P2160 => "4K",
+        }
+    }
+    fn scale(self) -> f64 {
+        match self {
+            Resolution::P720 => 2. / 3.,
+            Resolution::P1080 => 1.,
+            Resolution::P2160 => 2.,
+        }
+    }
+}
+
+/// Output frame size for a project at a resolution (even numbers).
+pub fn frame_size(p: &Project, r: Resolution) -> (u32, u32) {
+    let (w, h) = p.brief.aspect.size_1080();
+    let even = |v: f64| ((v / 2.).round() * 2.) as u32;
+    (even(w as f64 * r.scale()), even(h as f64 * r.scale()))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportResult {
+    pub path: PathBuf,
+    pub encoder: String,
+    pub duration: f64,
+    pub size_bytes: u64,
+    pub srt: Option<PathBuf>,
+}
+
+/// H.264 encoders to try, best first, among those this ffmpeg build has.
+pub fn encoders(tools: &Tools) -> Vec<String> {
+    let out = command(&tools.ffmpeg).args(["-hide_banner", "-encoders"]).output();
+    let list = out.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let has = |name: &str| list.lines().any(|l| l.split_whitespace().nth(1) == Some(name));
+    ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264", "mpeg4"].into_iter().filter(|e| has(e)).map(String::from).collect()
+}
+
+fn encoder_args(enc: &str, w: u32) -> Vec<String> {
+    let bitrate = if w * 16 >= 1920 * 9 * 2 { "40M" } else if w >= 1000 || w * 16 > 1080 * 9 { "10M" } else { "6M" };
+    let mut a: Vec<String> = vec!["-c:v".into(), enc.into()];
+    match enc {
+        "libx264" => a.extend(["-preset", "medium", "-crf", "20"].map(String::from)),
+        "h264_nvenc" => a.extend(["-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", bitrate].map(String::from)),
+        "h264_qsv" | "h264_amf" | "h264_mf" => a.extend(["-b:v", bitrate].map(String::from)),
+        _ => a.extend(["-q:v", "3"].map(String::from)),
+    }
+    a.extend(["-pix_fmt", "yuv420p", "-movflags", "+faststart"].map(String::from));
+    a
+}
+
+/// A CJK font for burnt-in subtitles: Microsoft YaHei on Windows, Noto CJK elsewhere.
+pub fn subtitle_font() -> Option<PathBuf> {
+    let candidates: &[&str] = if cfg!(windows) {
+        &["C:\\Windows\\Fonts\\msyhbd.ttc", "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\simhei.ttf"]
+    } else {
+        &[
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+            "/System/Library/Fonts/PingFang.ttc",
+        ]
+    };
+    candidates.iter().map(PathBuf::from).find(|p| p.is_file())
+}
+
+/// Rough rendered width of `text` in units of the font size (CJK ≈ 1, Latin ≈ 0.55).
+fn text_units(text: &str) -> f64 {
+    text.chars().map(|c| if c.is_ascii() { if c == ' ' { 0.3 } else { 0.58 } } else { 1.0 }).sum()
+}
+
+/// Lay a subtitle out to fit `max_w` px: one line if it fits at `base` size, otherwise two lines broken at the
+/// punctuation nearest the middle; shrink the font only if a line is still too wide.
+pub fn fit_subtitle(text: &str, max_w: f64, base: f64) -> (Vec<String>, f64) {
+    let text = text.trim();
+    if text_units(text) * base <= max_w {
+        return (vec![text.to_string()], base);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mid = chars.len() / 2;
+    let breaks: Vec<usize> = chars.iter().enumerate().filter(|(_, c)| "，、；：,;: ".contains(**c)).map(|(i, _)| i + 1).collect();
+    let cut = breaks.into_iter().filter(|&i| i > 2 && i < chars.len() - 2).min_by_key(|&i| (i as i64 - mid as i64).abs()).unwrap_or(mid);
+    let first: String = chars[..cut].iter().collect::<String>().trim_end_matches([' ']).to_string();
+    let second: String = chars[cut..].iter().collect::<String>().trim().to_string();
+    let widest = text_units(&first).max(text_units(&second));
+    let size = base.min(max_w / widest).max(14.);
+    (vec![first, second], size)
+}
+
+/// Escape a value for use inside an FFmpeg filter option (paths with drive letters, quotes).
+fn filter_escape(s: &str) -> String {
+    s.replace('\\', "/").replace(':', "\\:").replace('\'', "\\'")
+}
+
+fn srt_time(t: f64) -> String {
+    let ms = (t.max(0.) * 1000.).round() as u64;
+    format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+}
+
+/// Subtitle cues (start, end, text) from the narration lines, clipped to the timeline.
+pub fn cues(p: &Project) -> Vec<(f64, f64, String)> {
+    let total = p.timeline.duration();
+    p.timeline
+        .voice
+        .iter()
+        .filter(|v| !v.text.trim().is_empty() && v.start < total)
+        .map(|v| (v.start, (v.start + v.duration.max(0.8)).min(total), v.text.trim().to_string()))
+        .collect()
+}
+
+pub fn srt(p: &Project) -> String {
+    let mut s = String::new();
+    for (i, (a, b, text)) in cues(p).iter().enumerate() {
+        s.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, srt_time(*a), srt_time(*b), text));
+    }
+    s
+}
+
+/// Build the ffmpeg arguments (everything except the encoder and output). Text files for drawtext go to `work`.
+fn build_args(p: &Project, opts: &ExportOptions, work: &Path) -> Result<(Vec<String>, f64)> {
+    let tl = &p.timeline;
+    if tl.clips.is_empty() {
+        bail!("时间线是空的，先生成初剪或加几个镜头");
+    }
+    let (w, h) = frame_size(p, opts.resolution);
+    let fps = opts.fps;
+    let mut args: Vec<String> = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
+    let mut graph = String::new();
+    let mut concat_in = String::new();
+    for (i, c) in tl.clips.iter().enumerate() {
+        let a = p.assets.iter().find(|a| a.id == c.asset_id).with_context(|| format!("第 {} 个镜头的素材已被移除", i + 1))?;
+        if !a.path.is_file() {
+            bail!("找不到素材文件：{}", a.path.display());
+        }
+        let d = c.duration();
+        match a.kind {
+            AssetKind::Image => args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{d:.3}"), "-i".into()]),
+            _ => args.extend(["-ss".into(), format!("{:.3}", c.src_in), "-t".into(), format!("{d:.3}"), "-i".into()]),
+        }
+        args.push(a.path.to_string_lossy().to_string());
+        // picture: fill the frame (centre crop), constant fps, exact length
+        graph.push_str(&format!(
+            "[{i}:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps},format=yuv420p,trim=duration={d:.3},setpts=PTS-STARTPTS[v{i}];"
+        ));
+        // sound: the clip's own audio padded/trimmed to length, or silence
+        if a.has_audio && a.kind == AssetKind::Video {
+            graph.push_str(&format!("[{i}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={d:.3},asetpts=PTS-STARTPTS[a{i}];"));
+        } else {
+            graph.push_str(&format!("anullsrc=r=48000:cl=stereo,atrim=duration={d:.3}[a{i}];"));
+        }
+        concat_in.push_str(&format!("[v{i}][a{i}]"));
+    }
+    let n = tl.clips.len();
+    graph.push_str(&format!("{concat_in}concat=n={n}:v=1:a=1[vc][ac];"));
+
+    // subtitles
+    let mut vlast = "vc".to_string();
+    if opts.burn_subtitles {
+        let cues = cues(p);
+        if !cues.is_empty() {
+            let font = subtitle_font().context("找不到中文字体，无法把字幕烧录到画面（可以只导出 SRT）")?;
+            let base = (h as f64 * 0.034).round().max(18.);
+            let mut chain = format!("[{vlast}]");
+            for (k, (a, b, text)) in cues.iter().enumerate() {
+                let (lines, size) = fit_subtitle(text, w as f64 * 0.9, base);
+                let line_h = size * 1.45;
+                for (j, line) in lines.iter().enumerate() {
+                    let tf = work.join(format!("cue_{k}_{j}.txt"));
+                    std::fs::write(&tf, line)?;
+                    let y = h as f64 * 0.74 + j as f64 * line_h;
+                    chain.push_str(&format!(
+                        // expansion=none: text like 「100%」 must not be read as drawtext's %{{…}} expressions
+                        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:fontcolor=white:box=1:boxcolor=black@0.45:boxborderw={}:x=(w-text_w)/2:y={y:.0}:enable='between(t,{a:.3},{b:.3})',",
+                        filter_escape(&font.to_string_lossy()),
+                        filter_escape(&tf.to_string_lossy()),
+                        size.round() as u32,
+                        (size / 3.).round() as u32,
+                    ));
+                }
+            }
+            chain.pop();
+            graph.push_str(&chain);
+            graph.push_str("[vs];");
+            vlast = "vs".into();
+        }
+    }
+    // loudness
+    if opts.loudnorm {
+        graph.push_str("[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[af]");
+    } else {
+        graph.push_str("[ac]anull[af]");
+    }
+    let script = work.join("graph.txt");
+    std::fs::write(&script, &graph)?;
+    args.extend(["-filter_complex_script".into(), script.to_string_lossy().to_string(), "-map".into(), format!("[{vlast}]"), "-map".into(), "[af]".into()]);
+    args.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"].map(String::from));
+    Ok((args, tl.duration()))
+}
+
+/// Export the timeline. `progress` gets 0..=1; set `cancel` to stop. Tries encoders best-first.
+pub fn export(tools: &Tools, p: &Project, opts: &ExportOptions, work: &Path, progress: &dyn Fn(f32, &str), cancel: Arc<AtomicBool>) -> Result<ExportResult> {
+    std::fs::create_dir_all(work)?;
+    if let Some(dir) = opts.out.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("无法创建导出目录 {}", dir.display()))?;
+    }
+    let (base, total) = build_args(p, opts, work)?;
+    let (w, _) = frame_size(p, opts.resolution);
+    let encs = encoders(tools);
+    if encs.is_empty() {
+        bail!("这份 FFmpeg 里没有可用的视频编码器");
+    }
+    let tmp = opts.out.with_extension("part.mp4");
+    let mut last_err = String::new();
+    for enc in &encs {
+        if cancel.load(Ordering::Relaxed) {
+            bail!("已取消导出");
+        }
+        progress(0., enc);
+        let mut args = base.clone();
+        args.extend(encoder_args(enc, w));
+        args.push(tmp.to_string_lossy().to_string());
+        let mut child = command(&tools.ffmpeg).args(&args).current_dir(work).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("无法启动 FFmpeg")?;
+        let stderr = child.stderr.take().unwrap();
+        let err_thread = std::thread::spawn(move || {
+            let mut tail: Vec<String> = Vec::new();
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                tail.push(line);
+                if tail.len() > 30 {
+                    tail.remove(0);
+                }
+            }
+            tail
+        });
+        let stdout = child.stdout.take().unwrap();
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if cancel.load(Ordering::Relaxed) {
+                child.kill().ok();
+                break;
+            }
+            // out_time_us / out_time_ms are both microseconds in ffmpeg's progress output
+            if let Some(v) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")) {
+                if let Ok(us) = v.trim().parse::<f64>() {
+                    progress(((us / 1e6) / total).clamp(0., 0.999) as f32, enc);
+                }
+            }
+        }
+        let status = child.wait()?;
+        let tail = err_thread.join().unwrap_or_default();
+        if cancel.load(Ordering::Relaxed) {
+            std::fs::remove_file(&tmp).ok();
+            bail!("已取消导出");
+        }
+        if status.success() && tmp.is_file() {
+            if opts.out.exists() {
+                std::fs::remove_file(&opts.out).ok();
+            }
+            std::fs::rename(&tmp, &opts.out).context("无法写入导出文件")?;
+            let srt_path = if opts.write_srt && !cues(p).is_empty() {
+                let sp = opts.out.with_extension("srt");
+                std::fs::write(&sp, srt(p))?;
+                Some(sp)
+            } else {
+                None
+            };
+            progress(1., enc);
+            let size = std::fs::metadata(&opts.out).map(|m| m.len()).unwrap_or(0);
+            return Ok(ExportResult { path: opts.out.clone(), encoder: enc.clone(), duration: total, size_bytes: size, srt: srt_path });
+        }
+        std::fs::remove_file(&tmp).ok();
+        last_err = tail.iter().rev().find(|l| !l.trim().is_empty() && !l.starts_with("  ")).cloned().unwrap_or_default();
+        log::warn!("encoder {enc} failed: {last_err}");
+    }
+    bail!("导出失败：{last_err}")
+}
+
+/// A file name that does not overwrite an earlier export: name.mp4, name (2).mp4, …
+pub fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let clean: String = stem.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+    let first = dir.join(format!("{clean}.{ext}"));
+    if !first.exists() {
+        return first;
+    }
+    (2..).map(|n| dir.join(format!("{clean} ({n}).{ext}"))).find(|p| !p.exists()).unwrap()
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::media::{analyze, new_asset, probe};
+    use crate::core::model::*;
+
+    fn make_project(dir: &Path, tools: &Tools) -> Project {
+        // a 6 s landscape clip with sound, and a still image
+        let v = dir.join("营地 A.mp4");
+        let mut c = command(&tools.ffmpeg);
+        c.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=6:r=30", "-f", "lavfi", "-i", "sine=f=440:d=6", "-c:v", "mpeg4", "-q:v", "4", "-c:a", "aac", "-shortest"]).arg(&v);
+        assert!(c.status().unwrap().success());
+        let img = dir.join("logo.png");
+        let mut c = command(&tools.ffmpeg);
+        c.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=orange:s=400x300", "-frames:v", "1", "-update", "1"]).arg(&img);
+        assert!(c.status().unwrap().success());
+        let a = analyze(tools, new_asset(&v).unwrap(), &dir.join("c1"), &|_| {}).unwrap();
+        let b = analyze(tools, new_asset(&img).unwrap(), &dir.join("c2"), &|_| {}).unwrap();
+        let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"p","name":"测试","created":"2026-11-27T00:00:00+08:00","modified":"2026-11-27T00:00:00+08:00"}"#).unwrap();
+        p.timeline.clips = vec![
+            Clip { id: "c1".into(), asset_id: a.id.clone(), src_in: 1.0, src_out: 3.5, locked: false, ai: false },
+            Clip { id: "c2".into(), asset_id: b.id.clone(), src_in: 0.0, src_out: 1.5, locked: false, ai: false },
+            Clip { id: "c3".into(), asset_id: a.id.clone(), src_in: 4.0, src_out: 5.0, locked: false, ai: false },
+        ];
+        p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 0.2, text: "周末上山，咖啡也不将就：100%".into(), duration: 1.8, audio: None }];
+        p.assets = vec![a, b];
+        p
+    }
+
+    #[test]
+    fn exports_a_real_file_with_fallback_encoders() {
+        let Ok(tools) = Tools::locate() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let p = make_project(dir.path(), &tools);
+        assert!((p.timeline.duration() - 5.0).abs() < 1e-9);
+        let out = unique_path(&dir.path().join("导出"), "测试/成片:15s", "mp4");
+        assert!(out.file_name().unwrap().to_string_lossy().contains("测试_成片_15s"));
+        let opts = ExportOptions { out: out.clone(), resolution: Resolution::P720, fps: 30, burn_subtitles: subtitle_font().is_some(), write_srt: true, loudnorm: true };
+        let seen = std::sync::Mutex::new(Vec::new());
+        let r = export(&tools, &p, &opts, &dir.path().join("work"), &|f, e| seen.lock().unwrap().push((f, e.to_string())), Arc::new(AtomicBool::new(false))).unwrap();
+        let info = probe(&tools, &r.path).unwrap();
+        assert_eq!((info.width, info.height), (720, 1280), "9:16 at 720P");
+        assert!((info.duration - 5.0).abs() < 0.25, "duration {}", info.duration);
+        assert!(info.has_audio);
+        assert!(r.size_bytes > 10_000);
+        let srt = std::fs::read_to_string(r.srt.unwrap()).unwrap();
+        assert!(srt.contains("00:00:00,200 --> 00:00:02,000") && srt.contains("周末上山"), "{srt}");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.last().unwrap().0, 1.0);
+        eprintln!("exported with {} after trying {:?}", r.encoder, seen.iter().map(|s| s.1.clone()).collect::<std::collections::BTreeSet<_>>());
+        if opts.burn_subtitles {
+            // the subtitle really is in the picture: compare with an export without it
+            let plain = dir.path().join("plain.mp4");
+            let o2 = ExportOptions { out: plain.clone(), burn_subtitles: false, ..opts.clone() };
+            export(&tools, &p, &o2, &dir.path().join("work2"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+            let gray = |f: &Path| {
+                let out = command(&tools.ffmpeg)
+                    .args(["-hide_banner", "-loglevel", "error", "-ss", "1.0", "-i"])
+                    .arg(f)
+                    .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+                    .output()
+                    .unwrap();
+                out.stdout
+            };
+            let (a, b) = (gray(&r.path), gray(&plain));
+            assert_eq!(a.len(), 720 * 1280);
+            let band = 720 * 900..720 * 1050; // around y = 0.74 h
+            let changed = band.clone().filter(|&i| (a[i] as i32 - b[i] as i32).abs() > 40).count();
+            assert!(changed > 3000, "subtitle pixels changed: {changed}");
+            let elsewhere = (0..720 * 300).filter(|&i| (a[i] as i32 - b[i] as i32).abs() > 40).count();
+            assert!(elsewhere < 500, "top of the frame unchanged: {elsewhere}");
+        }
+        // a second export with the same name does not overwrite
+        std::fs::write(dir.path().join("导出").join("x.mp4"), b"x").unwrap();
+        assert!(unique_path(&dir.path().join("导出"), "x", "mp4").ends_with("x (2).mp4"));
+    }
+
+    #[test]
+    fn subtitles_fit_the_frame() {
+        let (l, s) = fit_subtitle("三分钟现冲", 972., 65.);
+        assert_eq!((l.len(), s), (1, 65.));
+        let (l, s) = fit_subtitle("RIDGE 随行套装，磨豆冲煮一包带走。", 972., 65.);
+        assert_eq!(l, vec!["RIDGE 随行套装，".to_string(), "磨豆冲煮一包带走。".to_string()]);
+        assert!(l.iter().all(|x| text_units(x) * s <= 972.));
+        let long = "这是一句非常非常非常非常非常非常非常非常非常非常非常非常长而且没有任何标点符号的旁白文字";
+        let (l, s) = fit_subtitle(long, 972., 65.);
+        assert_eq!(l.len(), 2);
+        assert!(s < 65. && l.iter().all(|x| text_units(x) * s <= 972. + 1.));
+    }
+
+    #[test]
+    fn cancel_stops_the_export() {
+        let Ok(tools) = Tools::locate() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let p = make_project(dir.path(), &tools);
+        let cancel = Arc::new(AtomicBool::new(true));
+        let opts = ExportOptions { out: dir.path().join("o.mp4"), resolution: Resolution::P720, fps: 30, burn_subtitles: false, write_srt: false, loudnorm: false };
+        let e = export(&tools, &p, &opts, &dir.path().join("w"), &|_, _| {}, cancel).unwrap_err();
+        assert!(e.to_string().contains("取消"));
+        assert!(!dir.path().join("o.mp4").exists());
+    }
+
+    #[test]
+    fn empty_timeline_and_missing_files_are_reported() {
+        let Ok(tools) = Tools::locate() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = make_project(dir.path(), &tools);
+        let opts = ExportOptions { out: dir.path().join("o.mp4"), resolution: Resolution::P720, fps: 30, burn_subtitles: false, write_srt: false, loudnorm: false };
+        let mut empty = p.clone();
+        empty.timeline.clips.clear();
+        assert!(export(&tools, &empty, &opts, &dir.path().join("w"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap_err().to_string().contains("时间线是空的"));
+        p.assets[0].path = dir.path().join("gone.mp4");
+        assert!(export(&tools, &p, &opts, &dir.path().join("w"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap_err().to_string().contains("找不到素材文件"));
+    }
+}

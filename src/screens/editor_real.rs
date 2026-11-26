@@ -87,7 +87,7 @@ fn material_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                         .id(gpui::SharedString::from(format!("add-{}", s.id)))
                         .cursor_pointer()
                         .text_color(t.accent)
-                        .child("+ 加到时间线")
+                        .child("+ 加入")
                         .on_click(cx.listener(move |this, _, _, cx| this.add_segment(aid1.clone(), st, en, cx))),
                 )
                 .when(has_sel, |d| {
@@ -96,7 +96,7 @@ fn material_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                             .id(gpui::SharedString::from(format!("rep-{}", s.id)))
                             .cursor_pointer()
                             .text_color(t.text2)
-                            .child("替换当前镜头")
+                            .child("替换")
                             .on_click(cx.listener(move |this, _, _, cx| this.replace_selected(aid2.clone(), st, en, cx))),
                     )
                 });

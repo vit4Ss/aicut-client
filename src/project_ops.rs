@@ -25,6 +25,7 @@ pub struct Inputs {
     pub api_token: gpui::Entity<TextInput>,
     /// Narration line of the selected clip (editor).
     pub line: gpui::Entity<TextInput>,
+    pub export_name: gpui::Entity<TextInput>,
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +48,7 @@ impl AicutApp {
             api_base: cx.new(|cx| TextInput::new(cx, self.settings.api.base_url.clone(), "https://api.你的域名.com", &t)),
             api_token: cx.new(|cx| TextInput::new(cx, self.settings.api.token.clone(), "后端发给这台电脑的访问令牌", &t).masked()),
             line: mk(cx, "输入这句旁白"),
+            export_name: mk(cx, "成片文件名"),
         };
         self.subs.push(cx.subscribe(&inputs.line, |this, _, e: &InputEvent, cx| {
             if let InputEvent::Changed(s) = e {
@@ -143,7 +145,7 @@ impl AicutApp {
     pub fn retheme_inputs(&mut self, cx: &mut Context<Self>) {
         let t = Theme::of(self.mode);
         if let Some(i) = &self.inputs {
-            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line] {
+            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name] {
                 e.update(cx, |input, cx| {
                     input.set_theme(&t);
                     cx.notify();

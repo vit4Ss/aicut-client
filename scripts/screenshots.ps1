@@ -54,6 +54,16 @@ Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
 Shot 'real-editor-dark' @('--theme', 'dark', '--open-latest', '--generate') 12
 Shot 'real-editor-light' @('--theme', 'light', '--open-latest') 10
 Shot 'settings-ai-dark' @('--theme', 'dark', '--screen', 'settings-ai') 8
+# real export, then report what came out
+Shot 'real-export-dark' @('--theme', 'dark', '--open-latest', '--export') 40
+Get-ChildItem (Join-Path $env:AICUT_HOME '导出') -ErrorAction SilentlyContinue | ForEach-Object {
+  Write-Host "exported: $($_.Name) $($_.Length) bytes"
+  if ($_.Extension -eq '.mp4') {
+    & (Resolve-Path 'package\ffmpeg\ffprobe.exe') -v error -show_entries 'format=duration:stream=codec_name,width,height' -of compact $_.FullName
+    & $ff -hide_banner -loglevel error -y -ss 3 -i $_.FullName -frames:v 1 -update 1 -vf 'scale=540:-2' "screenshots\export-frame.png"
+  }
+}
+Get-Content 'screenshots\real-export-dark.log' -ErrorAction SilentlyContinue | Select-String 'encoder' | ForEach-Object { Write-Host "log: $_" }
 
 Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
   $p = Get-Content $_.FullName -Raw | ConvertFrom-Json

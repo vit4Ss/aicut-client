@@ -3,6 +3,7 @@ pub mod assets_real;
 pub mod editor_page;
 pub mod editor_real;
 pub mod export_page;
+pub mod export_real;
 pub mod home;
 pub mod panels;
 pub mod reference_page;

@@ -23,6 +23,19 @@ pub struct Project {
     pub pinned: Vec<String>,
     #[serde(default)]
     pub timeline: Timeline,
+    /// Finished exports, newest last.
+    #[serde(default)]
+    pub exports: Vec<ExportRecord>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExportRecord {
+    pub path: PathBuf,
+    pub time: DateTime<Local>,
+    /// e.g. "1080P · 30fps"
+    pub spec: String,
+    pub size_bytes: u64,
+    pub duration: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

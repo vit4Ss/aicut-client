@@ -118,6 +118,8 @@ pub struct AicutApp {
     /// Real editor state (editor_ops.rs).
     pub ed: crate::editor_ops::EditState,
     pub editor_focus: gpui::FocusHandle,
+    /// Real export dialog state.
+    pub xp: crate::screens::export_real::ExportUi,
 }
 
 impl AicutApp {
@@ -137,6 +139,7 @@ impl AicutApp {
         }
         Self {
             ed: Default::default(),
+            xp: Default::default(),
             editor_focus,
             mode,
             page,
@@ -220,7 +223,13 @@ impl AicutApp {
                     .text_size(px(13.))
                     .text_color(color)
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.go(Page::Workflow(step), cx)));
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if step == Step::Export {
+                            this.open_export(cx)
+                        } else {
+                            this.go(Page::Workflow(step), cx)
+                        }
+                    }));
                 if on {
                     s = s.font_weight(FontWeight::SEMIBOLD);
                 }
@@ -241,7 +250,7 @@ impl AicutApp {
             right = right.child(
                 crate::ui::button("tb-export", "导出", Some("download"), crate::ui::BtnKind::Primary, crate::ui::BtnSize::Sm, t)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Export), cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_export(cx))),
             );
         }
         right = right.child(window_controls(t));
