@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{point, px, Context, RenderImage, ScrollHandle};
+use gpui::{point, px, Context, PathPromptOptions, RenderImage, ScrollHandle};
 
 use crate::app::AicutApp;
-use crate::core::model::{new_id, Timeline, VoiceLine};
+use crate::core::model::{kind_for_path, new_id, AssetKind, MusicTrack, Timeline, VoiceLine};
 use crate::core::preview::{Playback, Tick};
 use crate::core::{media, timeline as tlops};
 
@@ -85,6 +85,7 @@ impl AicutApp {
 
     /// Keep selection and playhead valid after the timeline changed.
     fn clamp_editor(&mut self, cx: &mut Context<Self>) {
+        self.stop_play(cx);
         let (n, total) = self.timeline().map(|t| (t.clips.len(), t.duration())).unwrap_or((0, 0.));
         if let Some(i) = self.ed.sel_clip {
             if i >= n {
@@ -240,6 +241,7 @@ impl AicutApp {
     }
 
     pub fn start_drag(&mut self, d: Drag, cx: &mut Context<Self>) {
+        self.stop_play(cx);
         if matches!(d, Drag::TrimIn { .. } | Drag::TrimOut { .. }) {
             if let Some(tl) = self.timeline().cloned() {
                 self.ed.history.record(&tl);
@@ -414,6 +416,35 @@ impl AicutApp {
             .ok();
         })
         .detach();
+    }
+
+    // ------------------------------------------------------------------ music
+
+    pub fn pick_music(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择配乐".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    this.update(cx, |app, cx| app.set_music(path, cx)).ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Lay a local audio file under the whole timeline (looped if shorter).
+    pub fn set_music(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if kind_for_path(&path) != Some(AssetKind::Audio) {
+            self.notify_user("请选择音频文件（mp3、wav、m4a、aac、flac、ogg）", true, cx);
+            return;
+        }
+        let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "配乐".into());
+        self.edit_timeline(cx, |tl| tl.music = Some(MusicTrack { name, path: Some(path), duck_db: 0. }));
+        self.notify_user("已加入配乐，预览和导出都会带上", false, cx);
+    }
+
+    pub fn remove_music(&mut self, cx: &mut Context<Self>) {
+        self.edit_timeline(cx, |tl| tl.music = None);
     }
 
     // ------------------------------------------------------------------ playback

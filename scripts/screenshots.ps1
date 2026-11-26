@@ -39,6 +39,7 @@ $img = 'assets\images'
   -filter_complex "[0:v]scale=1280:720,setsar=1[a];[1:v]scale=1280:720,setsar=1[b];[2:v]scale=1280:720,setsar=1[c];[a][b][c]concat=n=3:v=1:a=0,fps=30[v]" `
   -map "[v]" -c:v mpeg4 -q:v 3 "samples\冲煮实拍 B.mp4"
 Copy-Item "$img\detail_v.jpg" "samples\品牌图.jpg"
+& $ff -hide_banner -loglevel error -y -f lavfi -i "sine=f=523:d=4,volume=0.5" "samples\配乐.wav"
 Get-ChildItem samples | ForEach-Object { Write-Host "sample: $($_.Name) $($_.Length) bytes" }
 
 $samples = @((Resolve-Path 'samples\营地实拍 A.mp4').Path, (Resolve-Path 'samples\冲煮实拍 B.mp4').Path, (Resolve-Path 'samples\品牌图.jpg').Path)
@@ -57,7 +58,7 @@ Shot 'real-editor-playing-dark' @('--theme', 'dark', '--open-latest', '--play') 
 Get-Content 'screenshots\real-editor-playing-dark.log' | Select-String -Pattern 'preview|audio' | ForEach-Object { Write-Host "  $_" }
 Shot 'settings-ai-dark' @('--theme', 'dark', '--screen', 'settings-ai') 8
 # real export, then report what came out
-Shot 'real-export-dark' @('--theme', 'dark', '--open-latest', '--export') 40
+Shot 'real-export-dark' @('--theme', 'dark', '--open-latest', '--music', (Resolve-Path 'samples\配乐.wav').Path, '--export') 40
 Get-ChildItem (Join-Path $env:AICUT_HOME '导出') -ErrorAction SilentlyContinue | ForEach-Object {
   Write-Host "exported: $($_.Name) $($_.Length) bytes"
   if ($_.Extension -eq '.mp4') {

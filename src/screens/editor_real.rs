@@ -554,10 +554,26 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
         );
     }
     // music
-    let music = tl.music.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| "还没有配乐 · 连接后端后可以生成".into());
-    content = content.child(
-        div().absolute().left(px(1.)).top(px(ym)).w(px((x(total) - 2.).max(40.))).h(px(hm)).px(px(8.)).flex().items_center().rounded(px(5.)).bg(t.raised).text_size(px(12.)).text_color(t.text3).child(music),
-    );
+    let link = |id: &'static str, text: &'static str| div().id(id).flex_none().cursor_pointer().text_color(t.accent).child(text);
+    let lane = div().absolute().left(px(1.)).top(px(ym)).w(px((x(total) - 2.).max(240.))).h(px(hm)).px(px(8.)).flex().items_center().gap(px(10.)).rounded(px(5.)).text_size(px(12.));
+    let lane = match tl.music.as_ref() {
+        Some(m) => {
+            let missing = m.path.as_ref().is_none_or(|f| !f.is_file());
+            lane.bg(t.accent_soft)
+                .child(icon("music", 13., t.accent))
+                .child(div().min_w_0().truncate().text_color(t.text).child(m.name.clone()))
+                .child(div().flex_none().text_color(if missing { t.amber } else { t.text3 }).child(if missing { "文件找不到了" } else { "说话时自动压低 · 请确认有使用授权" }))
+                .child(div().flex_1())
+                .child(link("music-change", "更换").on_click(cx.listener(|this, _, _, cx| this.pick_music(cx))))
+                .child(link("music-remove", "移除").on_click(cx.listener(|this, _, _, cx| this.remove_music(cx))))
+        }
+        None => lane
+            .bg(t.raised)
+            .child(div().flex_none().text_color(t.text3).child("还没有配乐"))
+            .child(link("music-pick", "选择本地音乐").on_click(cx.listener(|this, _, _, cx| this.pick_music(cx))))
+            .child(div().min_w_0().truncate().text_color(t.text3).child("连接后端后也可以 AI 生成")),
+    };
+    content = content.child(lane);
     // playhead
     let ph = x(app.ed.playhead);
     content = content

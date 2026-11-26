@@ -105,6 +105,10 @@ fn main() {
                             } else if app.project.as_ref().is_some_and(|p| !p.timeline.clips.is_empty()) {
                                 app.go(Page::Workflow(Step::Editor), cx);
                             }
+                            // `--music <file>`: lay a local music file under the timeline (CI covers the mix).
+                            if let Some(m) = flags.iter().position(|f| f == "--music").and_then(|i| flags.get(i + 1)) {
+                                app.set_music(std::path::PathBuf::from(m), cx);
+                            }
                             // `--play`: start preview playback in the editor (CI screenshot of a live frame).
                             if flags.iter().any(|f| f == "--play") {
                                 app.start_play(cx);
