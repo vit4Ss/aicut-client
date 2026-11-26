@@ -304,10 +304,10 @@ fn shot_props(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .flex_1()
                 .flex()
                 .flex_col()
-                .gap(px(16.))
+                .gap(px(11.))
                 .px(px(18.))
-                .pt(px(14.))
-                .pb(px(16.))
+                .pt(px(12.))
+                .pb(px(14.))
                 .child(
                     div()
                         .flex()
@@ -320,7 +320,7 @@ fn shot_props(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(6.))
+                        .gap(px(4.))
                         .child(label("参考片这一镜", t))
                         .child("杯口蒸汽升起特写")
                         .child(hint("微距 · 0.5× 慢放 · 环境音渐弱", t)),
@@ -329,7 +329,7 @@ fn shot_props(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(6.))
+                        .gap(px(4.))
                         .child(label("你的素材", t))
                         .child(div().text_color(if app.gap_adopted { t.green } else { t.amber }).child(mine_line.0))
                         .child(hint(mine_line.1, t)),
@@ -341,10 +341,10 @@ fn shot_props(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                         .flex_col()
                         .gap(px(6.))
                         .child(label("整条参考片", t))
-                        .child(kv("已匹配", "3 镜".into(), None))
+                        .child(kv("已匹配", format!("{} 镜", 4 - missing), None))
                         .child(kv("已锁定", "2 镜".into(), None))
                         .child(kv("待补", format!("{missing} 镜"), (missing > 0).then_some(t.amber)))
-                        .child(hint("2 秒远景开场，第 2 秒亮出产品，第 7 秒切蒸汽特写并放慢，最后品牌字卡收尾。", t).mt(px(4.))),
+                        .child(hint("远景开场，第 2 秒亮出产品，第 7 秒切蒸汽特写并放慢，品牌字卡收尾。", t).mt(px(2.))),
                 )
                 .child(div().flex_1())
                 .child(

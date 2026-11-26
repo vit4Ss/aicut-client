@@ -10,6 +10,7 @@ pub fn render(app: &AicutApp, step: Step, t: &Theme, cx: &mut Context<AicutApp>)
     match step {
         Step::Assets => return crate::screens::assets_page::render(app, t, cx),
         Step::Reference => return crate::screens::reference_page::render(app, t, cx),
+        Step::Editor => return crate::screens::editor_page::render(app, t, cx),
         _ => {}
     }
     let idx = step as usize;

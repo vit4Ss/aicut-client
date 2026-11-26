@@ -12,7 +12,7 @@ use gpui::{prelude::*, px, size, App, Application, Bounds, TitlebarOptions, Wind
 use app::{AicutApp, HomeTab, Overlay, Page, SettingsCat, Step};
 use theme::ThemeMode;
 
-/// `--theme light|dark`, `--screen home|projects|assets|reference|reference-adopted|editor|export|settings|avatar`
+/// `--theme light|dark`, `--screen home|projects|assets|reference|reference-adopted|editor|editor-music|editor-original|export|settings|avatar`
 /// (used by CI to screenshot specific screens).
 fn parse_args() -> (ThemeMode, Page, Overlay, bool) {
     let args: Vec<String> = std::env::args().collect();
@@ -22,7 +22,7 @@ fn parse_args() -> (ThemeMode, Page, Overlay, bool) {
         "projects" => (Page::Home(HomeTab::Projects), Overlay::None),
         "assets" => (Page::Workflow(Step::Assets), Overlay::None),
         "reference" | "reference-adopted" => (Page::Workflow(Step::Reference), Overlay::None),
-        "editor" => (Page::Workflow(Step::Editor), Overlay::None),
+        "editor" | "editor-music" | "editor-original" => (Page::Workflow(Step::Editor), Overlay::None),
         "export" => (Page::Workflow(Step::Export), Overlay::None),
         "settings" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::General)),
         "avatar" => (Page::Home(HomeTab::Home), Overlay::AvatarMenu),
@@ -35,6 +35,7 @@ fn parse_args() -> (ThemeMode, Page, Overlay, bool) {
 fn main() {
     env_logger::init();
     let (mode, page, overlay, adopted) = parse_args();
+    let screen = std::env::args().skip_while(|a| a != "--screen").nth(1).unwrap_or_default();
     Application::new().with_assets(assets::Assets).run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         cx.open_window(
@@ -50,6 +51,14 @@ fn main() {
                 cx.new(|_| {
                     let mut app = AicutApp::new(mode, page, overlay);
                     app.gap_adopted = adopted;
+                    match screen.as_str() {
+                        "editor-music" => {
+                            app.editor.material = 1;
+                            app.editor.props = 2;
+                        }
+                        "editor-original" => app.editor.line2_short = false,
+                        _ => {}
+                    }
                     app
                 })
             },

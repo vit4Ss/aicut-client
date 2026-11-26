@@ -84,6 +84,8 @@ pub struct AicutApp {
     /// 参考片页: which candidate fills the missing shot, and whether it was adopted.
     pub gap_choice: crate::screens::reference_page::GapChoice,
     pub gap_adopted: bool,
+    /// 编辑台 state.
+    pub editor: crate::screens::editor_page::EditorState,
 }
 
 impl AicutApp {
@@ -96,6 +98,7 @@ impl AicutApp {
             pinned: [false; 3],
             gap_choice: crate::screens::reference_page::GapChoice::Ai,
             gap_adopted: false,
+            editor: Default::default(),
         }
     }
 
@@ -165,6 +168,13 @@ impl AicutApp {
         let mut right = div().w(px(420.)).h_full().flex().items_center().justify_end().gap(px(16.));
         if matches!(self.page, Page::Workflow(_)) {
             right = right.child(div().text_size(px(12.)).text_color(t.text3).child("已自动保存"));
+        }
+        if self.page == Page::Workflow(Step::Editor) {
+            right = right.child(
+                crate::ui::button("tb-export", "导出", Some("download"), crate::ui::BtnKind::Primary, crate::ui::BtnSize::Sm, t)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Export), cx))),
+            );
         }
         right = right.child(window_controls(t));
 
