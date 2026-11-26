@@ -1,0 +1,26 @@
+# AICut 客户端
+
+面向短视频运营、电商商家和品牌创作者的 Windows 桌面 AI 剪辑软件。Rust + [GPUI](https://crates.io/crates/gpui)。
+
+界面按 Pixso「AICut 界面设计 v2」实现：深色 / 浅色两套主题，只有选中项和主按钮使用强调蓝。
+
+## 下载测试版
+
+每次推送到 `main`，GitHub Actions 会在 Windows 上编译：
+
+1. 打开仓库的 **Actions** → 最新一次 **Windows build**
+2. 在页面底部 **Artifacts** 下载 `aicut-windows-…`，解压后运行 `aicut.exe`
+3. 同一页的 `screenshots-…` 是编译机上自动截的界面图
+
+## 本地编译
+
+```
+cargo build --release
+target\release\aicut.exe --theme light --screen home
+```
+
+`--screen` 可选：`home` `projects` `assets` `reference` `editor` `export` `settings` `avatar`。
+
+## 当前进度
+
+- v0.1：窗口与自绘标题栏、深浅主题、首页、头像菜单、设置（常规，主题可切换）、四个流程页之间的导航
