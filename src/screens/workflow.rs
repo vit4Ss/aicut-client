@@ -22,7 +22,8 @@ pub fn render(_app: &AicutApp, step: Step, t: &Theme, cx: &mut Context<AicutApp>
     }
     if let Some(n) = next {
         actions = actions.child(
-            button("wf-next", format!("下一步：{}", n.title()), Some("arrow_right"), BtnKind::Primary, BtnSize::Md, t)
+            button("wf-next", format!("下一步：{}", n.title()), None, BtnKind::Primary, BtnSize::Md, t)
+                .child(crate::ui::icon("arrow_right", 15., t.on_accent))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(Page::Workflow(n), cx))),
         );
     }

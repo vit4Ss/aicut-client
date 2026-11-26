@@ -79,8 +79,9 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().font_weight(FontWeight::MEDIUM).child("RIDGE 户外旗舰店"))
-                .child(hint("专业版 · AI 积分 1,240", t)),
+                .overflow_hidden()
+                .child(div().font_weight(FontWeight::MEDIUM).whitespace_nowrap().text_ellipsis().child("RIDGE 户外旗舰店"))
+                .child(hint("专业版 · AI 积分 1,240", t).whitespace_nowrap().text_ellipsis()),
         )
         .child(icon("chev_down", 14., t.text3));
 
