@@ -170,6 +170,7 @@ impl AicutApp {
     }
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.stop_play(cx);
         self.page = page;
         self.overlay = Overlay::None;
         cx.notify();
@@ -314,6 +315,10 @@ fn window_controls(t: &Theme) -> Div {
 impl Render for AicutApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::of(self.mode);
+        // In the editor the keyboard belongs to it (Space, Delete, arrows) unless an input has it.
+        if self.page == Page::Workflow(Step::Editor) && self.project.is_some() && self.overlay == Overlay::None && window.focused(cx).is_none() {
+            window.focus(&self.editor_focus);
+        }
         let body = match self.page {
             Page::Home(tab) => home::render(self, tab, window, &t, cx).into_any_element(),
             Page::Workflow(step) => workflow::render(self, step, window, &t, cx).into_any_element(),

@@ -53,6 +53,8 @@ Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
 
 Shot 'real-editor-dark' @('--theme', 'dark', '--open-latest', '--generate') 12
 Shot 'real-editor-light' @('--theme', 'light', '--open-latest') 10
+Shot 'real-editor-playing-dark' @('--theme', 'dark', '--open-latest', '--play') 6
+Get-Content 'screenshots\real-editor-playing-dark.log' | Select-String -Pattern 'preview|audio' | ForEach-Object { Write-Host "  $_" }
 Shot 'settings-ai-dark' @('--theme', 'dark', '--screen', 'settings-ai') 8
 # real export, then report what came out
 Shot 'real-export-dark' @('--theme', 'dark', '--open-latest', '--export') 40

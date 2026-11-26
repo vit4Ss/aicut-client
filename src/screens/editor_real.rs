@@ -5,6 +5,7 @@ use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBindi
 
 use crate::app::{AicutApp, Page, Step};
 use crate::core::model::{Asset, AssetKind, Project};
+use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::Drag;
 use crate::screens::assets_real::input_box;
@@ -12,10 +13,14 @@ use crate::screens::panels::{material_tabs, pane_header, prop_tabs, tool_icon, T
 use crate::theme::Theme;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 
-actions!(editor, [DeleteClip, Undo, Redo, Split, PrevFrame, NextFrame, PrevClip, NextClip]);
+actions!(editor, [DeleteClip, Undo, Redo, Split, PrevFrame, NextFrame, PrevClip, NextClip, PlayPause]);
 
 pub fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([
+    cx.bind_keys(bindings());
+}
+
+fn bindings() -> Vec<KeyBinding> {
+    vec![
         KeyBinding::new("delete", DeleteClip, Some("Editor")),
         KeyBinding::new("backspace", DeleteClip, Some("Editor")),
         KeyBinding::new("secondary-z", Undo, Some("Editor")),
@@ -26,7 +31,10 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("right", NextFrame, Some("Editor")),
         KeyBinding::new("up", PrevClip, Some("Editor")),
         KeyBinding::new("down", NextClip, Some("Editor")),
-    ]);
+        KeyBinding::new("space", PlayPause, Some("Editor")),
+        // typing a space in the narration box must not start playback
+        KeyBinding::new("space", gpui::NoAction, Some("TextInput")),
+    ]
 }
 
 const TOP_H: f32 = 480.;
@@ -162,7 +170,9 @@ fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp
     let (bw, bh) = (520., 350.);
     let k = (bw / w as f32).min(bh / h as f32);
     let mut frame = div().relative().w(px(w as f32 * k)).h(px(h as f32 * k)).bg(gpui::rgb(0x000000)).overflow_hidden().rounded(px(4.));
-    if let Some(f) = &app.ed.preview {
+    if let Some(f) = &app.ed.play_frame {
+        frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Fill));
+    } else if let Some(f) = &app.ed.preview {
         // Fill the output frame like the export will (centre crop).
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));
     }
@@ -176,6 +186,13 @@ fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp
             );
         }
     }
+    let playing = app.is_playing();
+    let play_hint = match app.ed.playing.as_ref() {
+        Some(pb) if !pb.is_started() => "准备播放…",
+        Some(pb) if pb.audio_status() == AudioStatus::Unavailable => "没有可用的声音输出，静音播放",
+        Some(_) => "空格 暂停",
+        None => "空格 播放 / 暂停",
+    };
     let note = match app.ed.sel_clip.and_then(|i| tl.clips.get(i).map(|c| (i, c))) {
         Some((i, c)) => format!("镜头 {} / {} · {}", i + 1, tl.clips.len(), asset(p, &c.asset_id).map(|a| a.name.as_str()).unwrap_or("素材已移除")),
         None => String::new(),
@@ -214,13 +231,29 @@ fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp
                             let p = this.ed.playhead - FRAME;
                             this.set_playhead(p, cx)
                         })))
+                        .child(
+                            div()
+                                .id("play")
+                                .cursor_pointer()
+                                .size(px(32.))
+                                .rounded_full()
+                                .bg(t.accent)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(if playing { "pause" } else { "play" }, 15., gpui::rgb(0xffffff)))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.editor_focus);
+                                    this.toggle_play(cx)
+                                })),
+                        )
                         .child(div().id("next-frame").cursor_pointer().child(icon("arrow_right", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| {
                             let p = this.ed.playhead + FRAME;
                             this.set_playhead(p, cx)
                         })))
                         .child(div().id("next-clip").cursor_pointer().child(icon("skip_fwd", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_clip(this, 1, cx)))),
                 )
-                .child(div().w(px(170.)).flex().justify_end().child(hint("播放下一版接入，现在可拖动播放头看画面", t))),
+                .child(div().w(px(170.)).flex().justify_end().child(hint(play_hint, t))),
         )
 }
 
@@ -653,6 +686,9 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         }))
         .on_action(cx.listener(|this, _: &PrevClip, _, cx| step_clip(this, -1, cx)))
         .on_action(cx.listener(|this, _: &NextClip, _, cx| step_clip(this, 1, cx)))
+        .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_play(cx)))
+        // clicks anywhere in the editor give it the keyboard (an input clicked inside takes it back right after)
+        .capture_any_mouse_down(cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
         .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
             if this.ed.drag.is_some() {
                 let x = f32::from(e.position.x);
@@ -667,4 +703,23 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     }
     root.child(div().h(px(TOP_H)).flex_none().flex().child(material_pane(app, &p, t, cx)).child(player_pane(app, &p, t, cx)).child(props_pane(app, &p, window, t, cx)))
         .child(timeline_pane(app, &p, t, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{KeyContext, Keymap, Keystroke};
+
+    #[test]
+    fn space_plays_but_still_types_in_inputs() {
+        let km = Keymap::new(bindings());
+        let space = [Keystroke::parse("space").unwrap()];
+        let editor = [KeyContext::parse("Editor").unwrap()];
+        let (b, _) = km.bindings_for_input(&space, &editor);
+        assert_eq!(b.len(), 1);
+        assert!(b[0].action().partial_eq(&PlayPause));
+        let in_input = [KeyContext::parse("Editor").unwrap(), KeyContext::parse("TextInput").unwrap()];
+        let (b, _) = km.bindings_for_input(&space, &in_input);
+        assert!(b.is_empty(), "space goes to the text input");
+    }
 }

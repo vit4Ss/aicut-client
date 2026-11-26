@@ -105,6 +105,10 @@ fn main() {
                             } else if app.project.as_ref().is_some_and(|p| !p.timeline.clips.is_empty()) {
                                 app.go(Page::Workflow(Step::Editor), cx);
                             }
+                            // `--play`: start preview playback in the editor (CI screenshot of a live frame).
+                            if flags.iter().any(|f| f == "--play") {
+                                app.start_play(cx);
+                            }
                             // `--export`: open the export dialog and start right away (CI end-to-end).
                             if flags.iter().any(|f| f == "--export") {
                                 app.open_export(cx);

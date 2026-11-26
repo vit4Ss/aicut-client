@@ -1,12 +1,19 @@
 //! Real editor actions on the root view: playhead, selection, ripple edits with undo, frame preview, narration lines.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{Context, ScrollHandle};
+use gpui::{point, px, Context, RenderImage, ScrollHandle};
 
 use crate::app::AicutApp;
 use crate::core::model::{new_id, Timeline, VoiceLine};
+use crate::core::preview::{Playback, Tick};
 use crate::core::{media, timeline as tlops};
+
+/// Preview picture: long side in pixels, and frame rate.
+const PLAY_SIZE: u32 = 720;
+const PLAY_FPS: u32 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drag {
@@ -30,6 +37,10 @@ pub struct EditState {
     pub preview_busy: bool,
     /// Voice line whose text is in the narration input.
     pub sel_line: Option<usize>,
+    /// Running preview playback, the frame it shows, and a counter that retires old timer loops.
+    pub playing: Option<Playback>,
+    pub play_frame: Option<Arc<RenderImage>>,
+    pub play_gen: u64,
 }
 
 impl Default for EditState {
@@ -45,8 +56,17 @@ impl Default for EditState {
             preview_want: None,
             preview_busy: false,
             sel_line: None,
+            playing: None,
+            play_frame: None,
+            play_gen: 0,
         }
     }
+}
+
+/// Wrap a BGRA frame from the preview decoder as an image GPUI can draw.
+fn render_image(size: (u32, u32), bgra: Vec<u8>) -> Option<Arc<RenderImage>> {
+    let buf = image::RgbaImage::from_raw(size.0, size.1, bgra)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
 impl AicutApp {
@@ -56,6 +76,7 @@ impl AicutApp {
 
     /// Change the timeline with undo support, then save.
     pub fn edit_timeline(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Timeline)) {
+        self.stop_play(cx);
         let Some(before) = self.timeline().cloned() else { return };
         self.ed.history.record(&before);
         self.edit_project(cx, |p| f(&mut p.timeline));
@@ -76,6 +97,7 @@ impl AicutApp {
     }
 
     pub fn reset_editor(&mut self, cx: &mut Context<Self>) {
+        self.stop_play(cx);
         self.ed.history.clear();
         self.ed.playhead = 0.;
         self.ed.sel_clip = self.timeline().filter(|t| !t.clips.is_empty()).map(|_| 0);
@@ -86,6 +108,7 @@ impl AicutApp {
     }
 
     pub fn set_playhead(&mut self, t: f64, cx: &mut Context<Self>) {
+        self.stop_play(cx);
         let total = self.timeline().map(|t| t.duration()).unwrap_or(0.);
         self.ed.playhead = t.clamp(0., total);
         if let Some((i, _)) = self.timeline().and_then(|tl| tlops::clip_at(tl, self.ed.playhead)) {
@@ -104,6 +127,8 @@ impl AicutApp {
             return;
         }
         let start = tlops::starts(tl)[i];
+        self.stop_play(cx);
+        let Some(tl) = self.timeline() else { return };
         let into = (tl.clips[i].duration() * 0.3).min(0.5);
         self.ed.sel_clip = Some(i);
         // Put the playhead a little into the clip so the preview shows it.
@@ -352,6 +377,7 @@ impl AicutApp {
         if out.is_file() {
             self.ed.preview = Some(out);
             self.ed.preview_want = None;
+            self.clear_play_frame(cx);
             cx.notify();
             return;
         }
@@ -379,6 +405,7 @@ impl AicutApp {
                     // Only show it if nothing newer was asked for meanwhile; otherwise fetch the newer one.
                     if app.ed.preview_want.is_none() {
                         app.ed.preview = Some(path);
+                        app.clear_play_frame(cx);
                     }
                 }
                 app.pump_preview(cx);
@@ -387,5 +414,126 @@ impl AicutApp {
             .ok();
         })
         .detach();
+    }
+
+    // ------------------------------------------------------------------ playback
+
+    pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if self.ed.playing.is_some() {
+            self.stop_play(cx);
+            self.request_preview(cx);
+        } else {
+            self.start_play(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn start_play(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.project.as_ref() else { return };
+        let total = p.timeline.duration();
+        if p.timeline.clips.is_empty() {
+            self.notify_user("时间线是空的，先生成初剪或加几个镜头", true, cx);
+            return;
+        }
+        let Some(tools) = self.tools.clone() else {
+            self.notify_user("找不到 FFmpeg，无法播放", true, cx);
+            return;
+        };
+        // at the end: play again from the start
+        let t0 = if self.ed.playhead >= total - 0.05 { 0. } else { self.ed.playhead };
+        match Playback::start(&tools, p, t0, PLAY_SIZE, PLAY_FPS, true) {
+            Ok(pb) => {
+                log::info!("preview: playing {:.2}s from {t0:.2}s at {}x{}", pb.len, pb.size.0, pb.size.1);
+                self.ed.playing = Some(pb);
+                self.ed.play_gen += 1;
+                let gen = self.ed.play_gen;
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(Duration::from_millis(15)).await;
+                    let go_on = this.update(cx, |app, cx| app.play_tick(gen, cx)).unwrap_or(false);
+                    if !go_on {
+                        break;
+                    }
+                })
+                .detach();
+            }
+            Err(e) => self.notify_user(&format!("{e}"), true, cx),
+        }
+    }
+
+    /// Stop playback, keeping the playhead where it got to. The last frame stays up until a still replaces it.
+    pub fn stop_play(&mut self, cx: &mut Context<Self>) {
+        if self.ed.playing.take().is_some() {
+            self.ed.play_gen += 1;
+            cx.notify();
+        }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.ed.playing.is_some()
+    }
+
+    fn clear_play_frame(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.ed.play_frame.take() {
+            // free the texture once this update is done (the window is not borrowed then)
+            cx.defer(move |cx| cx.drop_image(old, None));
+        }
+    }
+
+    fn play_tick(&mut self, gen: u64, cx: &mut Context<Self>) -> bool {
+        if self.ed.play_gen != gen {
+            return false;
+        }
+        let in_editor = self.page == crate::app::Page::Workflow(crate::app::Step::Editor) && self.overlay == crate::app::Overlay::None;
+        let Some(pb) = self.ed.playing.as_mut().filter(|_| in_editor) else {
+            self.stop_play(cx);
+            return false;
+        };
+        let size = pb.size;
+        let end = pb.t0 + pb.len;
+        match pb.tick() {
+            Tick::Waiting => true,
+            Tick::Frame { time, frame } => {
+                if let Some(img) = frame.and_then(|f| render_image(size, f)) {
+                    if let Some(old) = self.ed.play_frame.replace(img) {
+                        cx.defer(move |cx| cx.drop_image(old, None));
+                    }
+                }
+                self.follow_playhead(time, cx);
+                true
+            }
+            Tick::Ended => {
+                log::info!("preview: played to {end:.2}s");
+                self.stop_play(cx);
+                self.follow_playhead(end, cx);
+                self.request_preview(cx);
+                false
+            }
+            Tick::Failed(msg) => {
+                self.stop_play(cx);
+                self.notify_user(&msg, true, cx);
+                false
+            }
+        }
+    }
+
+    /// Move the playhead during playback: select the clip under it and keep it in view on the timeline.
+    fn follow_playhead(&mut self, t: f64, cx: &mut Context<Self>) {
+        self.ed.playhead = t;
+        if let Some((i, _)) = self.timeline().and_then(|tl| tlops::clip_at(tl, t)) {
+            if self.ed.sel_clip != Some(i) {
+                self.ed.sel_clip = Some(i);
+                self.pick_line_for_clip(cx);
+            }
+        }
+        let view_w = f32::from(self.ed.scroll.bounds().size.width);
+        if view_w > 0. {
+            let off = self.ed.scroll.offset();
+            let x = t as f32 * self.ed.zoom + f32::from(off.x);
+            if x > view_w - 40. || x < 0. {
+                let new_x = -(t as f32 * self.ed.zoom - 60.).max(0.);
+                self.ed.scroll.set_offset(point(px(new_x), off.y));
+            }
+        }
+        cx.notify();
     }
 }

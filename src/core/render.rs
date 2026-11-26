@@ -154,15 +154,55 @@ pub fn srt(p: &Project) -> String {
     s
 }
 
-/// Build the ffmpeg arguments (everything except the encoder and output). Text files for drawtext go to `work`.
-fn build_args(p: &Project, opts: &ExportOptions, work: &Path) -> Result<(Vec<String>, f64)> {
+/// What the shared filtergraph should produce. Export asks for everything; the preview player runs one
+/// process for the picture and one for the sound, without subtitles (the player draws them itself).
+#[derive(Clone, Debug)]
+pub(crate) struct GraphOpts {
+    pub w: u32,
+    pub h: u32,
+    pub fps: u32,
+    pub video: bool,
+    pub audio: bool,
+    pub subtitles: bool,
+    pub loudnorm: bool,
+    /// Seconds into the music where this timeline starts (preview from the playhead).
+    pub music_offset: f64,
+}
+
+pub(crate) struct Graph {
+    /// Input arguments (`-ss … -t … -i file`, …).
+    pub inputs: Vec<String>,
+    pub graph: String,
+    /// Output pad labels, e.g. `[vout]` / `[af]`.
+    pub video_out: Option<String>,
+    pub audio_out: Option<String>,
+}
+
+/// Music gain when nothing is being said, and the default dip under narration.
+const MUSIC_GAIN_DB: f32 = -9.;
+const DEFAULT_DUCK_DB: f32 = -8.;
+
+fn db(v: f32) -> f64 {
+    10f64.powf(v as f64 / 20.)
+}
+
+/// Build the inputs and filtergraph for a timeline. Text files for drawtext go to `work`.
+pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Graph> {
     let tl = &p.timeline;
     if tl.clips.is_empty() {
         bail!("时间线是空的，先生成初剪或加几个镜头");
     }
-    let (w, h) = frame_size(p, opts.resolution);
-    let fps = opts.fps;
-    let mut args: Vec<String> = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
+    let total = tl.duration();
+    let (w, h, fps) = (o.w, o.h, o.fps);
+    let mut inputs: Vec<String> = Vec::new();
+    let mut n_in = 0usize;
+    let mut add_input = |inputs: &mut Vec<String>, pre: Vec<String>, path: &Path| -> usize {
+        inputs.extend(pre);
+        inputs.push("-i".into());
+        inputs.push(path.to_string_lossy().to_string());
+        n_in += 1;
+        n_in - 1
+    };
     let mut graph = String::new();
     let mut concat_in = String::new();
     for (i, c) in tl.clips.iter().enumerate() {
@@ -171,30 +211,43 @@ fn build_args(p: &Project, opts: &ExportOptions, work: &Path) -> Result<(Vec<Str
             bail!("找不到素材文件：{}", a.path.display());
         }
         let d = c.duration();
-        match a.kind {
-            AssetKind::Image => args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{d:.3}"), "-i".into()]),
-            _ => args.extend(["-ss".into(), format!("{:.3}", c.src_in), "-t".into(), format!("{d:.3}"), "-i".into()]),
+        let sound = a.has_audio && a.kind == AssetKind::Video;
+        let needs_input = o.video || (o.audio && sound);
+        let idx = needs_input.then(|| {
+            let pre: Vec<String> = match a.kind {
+                AssetKind::Image => vec!["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{d:.3}")],
+                _ => vec!["-ss".into(), format!("{:.3}", c.src_in), "-t".into(), format!("{d:.3}")],
+            };
+            add_input(&mut inputs, pre, &a.path)
+        });
+        if o.video {
+            // picture: fill the frame (centre crop), constant fps, exact length
+            let k = idx.unwrap();
+            graph.push_str(&format!(
+                "[{k}:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps},format=yuv420p,trim=duration={d:.3},setpts=PTS-STARTPTS[v{i}];"
+            ));
+            concat_in.push_str(&format!("[v{i}]"));
         }
-        args.push(a.path.to_string_lossy().to_string());
-        // picture: fill the frame (centre crop), constant fps, exact length
-        graph.push_str(&format!(
-            "[{i}:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps},format=yuv420p,trim=duration={d:.3},setpts=PTS-STARTPTS[v{i}];"
-        ));
-        // sound: the clip's own audio padded/trimmed to length, or silence
-        if a.has_audio && a.kind == AssetKind::Video {
-            graph.push_str(&format!("[{i}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={d:.3},asetpts=PTS-STARTPTS[a{i}];"));
-        } else {
-            graph.push_str(&format!("anullsrc=r=48000:cl=stereo,atrim=duration={d:.3}[a{i}];"));
+        if o.audio {
+            // sound: the clip's own audio padded/trimmed to length, or silence
+            if sound {
+                let k = idx.unwrap();
+                graph.push_str(&format!("[{k}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={d:.3},asetpts=PTS-STARTPTS[a{i}];"));
+            } else {
+                graph.push_str(&format!("anullsrc=r=48000:cl=stereo,atrim=duration={d:.3}[a{i}];"));
+            }
+            concat_in.push_str(&format!("[a{i}]"));
         }
-        concat_in.push_str(&format!("[v{i}][a{i}]"));
     }
     let n = tl.clips.len();
-    graph.push_str(&format!("{concat_in}concat=n={n}:v=1:a=1[vc][ac];"));
+    let (vn, an) = (o.video as u8, o.audio as u8);
+    let outs = format!("{}{}", if o.video { "[vc]" } else { "" }, if o.audio { "[ac]" } else { "" });
+    graph.push_str(&format!("{concat_in}concat=n={n}:v={vn}:a={an}{outs};"));
 
-    // subtitles
-    let mut vlast = "vc".to_string();
-    if opts.burn_subtitles {
-        let cues = cues(p);
+    let mut video_out = None;
+    if o.video {
+        let mut vlast = "vc".to_string();
+        let cues = if o.subtitles { cues(p) } else { Vec::new() };
         if !cues.is_empty() {
             let font = subtitle_font().context("找不到中文字体，无法把字幕烧录到画面（可以只导出 SRT）")?;
             let base = (h as f64 * 0.034).round().max(18.);
@@ -221,18 +274,68 @@ fn build_args(p: &Project, opts: &ExportOptions, work: &Path) -> Result<(Vec<Str
             graph.push_str("[vs];");
             vlast = "vs".into();
         }
+        graph.push_str(&format!("[{vlast}]null[vout];"));
+        video_out = Some("[vout]".to_string());
     }
-    // loudness
-    if opts.loudnorm {
-        graph.push_str("[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[af]");
-    } else {
-        graph.push_str("[ac]anull[af]");
+
+    let mut audio_out = None;
+    if o.audio {
+        // narration voice files and music, mixed over the clips' own sound
+        let mut mix = vec!["[ac]".to_string()];
+        let spoken: Vec<_> = tl.voice.iter().filter(|v| v.audio.as_ref().is_some_and(|f| f.is_file()) && v.start < total && v.start + v.duration > 0.).collect();
+        for (k, v) in spoken.iter().enumerate() {
+            let idx = add_input(&mut inputs, Vec::new(), v.audio.as_ref().unwrap());
+            let skip = if v.start < 0. { format!("atrim=start={:.3},asetpts=PTS-STARTPTS,", -v.start) } else { String::new() };
+            let delay = (v.start.max(0.) * 1000.).round() as u64;
+            graph.push_str(&format!("[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,{skip}adelay={delay}:all=1[vo{k}];"));
+            mix.push(format!("[vo{k}]"));
+        }
+        if let Some(m) = tl.music.as_ref().and_then(|m| m.path.as_ref().filter(|f| f.is_file()).map(|f| (m, f))) {
+            let (m, file) = m;
+            let idx = add_input(&mut inputs, vec!["-stream_loop".into(), "-1".into()], file);
+            let duck = if m.duck_db < 0. { m.duck_db } else { DEFAULT_DUCK_DB };
+            let (open, under) = (db(MUSIC_GAIN_DB), db(MUSIC_GAIN_DB + duck));
+            let gain = if spoken.is_empty() {
+                format!("{open:.4}")
+            } else {
+                let spans: Vec<String> = spoken.iter().map(|v| format!("between(t,{:.3},{:.3})", v.start, v.start + v.duration)).collect();
+                format!("'if({},{under:.4},{open:.4})':eval=frame", spans.join("+"))
+            };
+            graph.push_str(&format!(
+                "[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=start={:.3}:duration={total:.3},asetpts=PTS-STARTPTS,volume={gain}[mu];",
+                o.music_offset.max(0.)
+            ));
+            mix.push("[mu]".into());
+        }
+        let mixed = if mix.len() > 1 {
+            graph.push_str(&format!("{}amix=inputs={}:duration=first:dropout_transition=0:normalize=0[am];", mix.join(""), mix.len()));
+            "[am]"
+        } else {
+            "[ac]"
+        };
+        if o.loudnorm {
+            graph.push_str(&format!("{mixed}loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[af]"));
+        } else {
+            graph.push_str(&format!("{mixed}anull[af]"));
+        }
+        audio_out = Some("[af]".to_string());
     }
+    let graph = graph.trim_end_matches(';').to_string();
+    Ok(Graph { inputs, graph, video_out, audio_out })
+}
+
+/// Build the ffmpeg arguments (everything except the encoder and output).
+fn build_args(p: &Project, opts: &ExportOptions, work: &Path) -> Result<(Vec<String>, f64)> {
+    let (w, h) = frame_size(p, opts.resolution);
+    let go = GraphOpts { w, h, fps: opts.fps, video: true, audio: true, subtitles: opts.burn_subtitles, loudnorm: opts.loudnorm, music_offset: 0. };
+    let g = build_graph(p, &go, work)?;
+    let mut args: Vec<String> = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
+    args.extend(g.inputs);
     let script = work.join("graph.txt");
-    std::fs::write(&script, &graph)?;
-    args.extend(["-filter_complex_script".into(), script.to_string_lossy().to_string(), "-map".into(), format!("[{vlast}]"), "-map".into(), "[af]".into()]);
+    std::fs::write(&script, &g.graph)?;
+    args.extend(["-filter_complex_script".into(), script.to_string_lossy().to_string(), "-map".into(), g.video_out.unwrap(), "-map".into(), g.audio_out.unwrap()]);
     args.extend(["-c:a", "aac", "-b:a", "192k", "-ar", "48000"].map(String::from));
-    Ok((args, tl.duration()))
+    Ok((args, p.timeline.duration()))
 }
 
 /// Export the timeline. `progress` gets 0..=1; set `cancel` to stop. Tries encoders best-first.
