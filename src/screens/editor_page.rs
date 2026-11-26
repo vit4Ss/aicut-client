@@ -285,7 +285,7 @@ fn music_content(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                                 .child(div().text_size(px(12.)).text_color(t.accent).child("授权说明")),
                         ),
                 )
-                .child(image(&wave).w_full().h(px(14.)).mt(px(6.))),
+                .child(image(&wave).w_full().h(px(14.)).mt(px(6.)).object_fit(ObjectFit::Fill)),
         );
     }
     div()
@@ -662,7 +662,7 @@ fn music_props(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             .gap(px(10.))
             .text_size(px(12.))
             .child(div().w(px(52.)).flex_none().text_color(t.text3).child(k.to_string()))
-            .child(div().flex_1().child(v.to_string()))
+            .child(div().flex_1().min_w_0().child(v.to_string()))
     };
     let license = if c.licensed {
         div()
@@ -839,7 +839,7 @@ fn timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .text_size(px(12.))
                 .text_color(t.text2)
                 .child(icon("text", 11., t.text3))
-                .child(text),
+                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(text)),
         );
     }
     // main video track
@@ -907,7 +907,7 @@ fn timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .bg(if over { t.amber_soft } else { t.raised })
                 .when(sel, |d| d.border_2().border_color(t.accent))
                 .when(over, |d| d.border_1().border_color(t.amber))
-                .child(image(&format!("wave_v{}_{sfx}.png", i + 1)).w(px(w - 16.)).h(px(18.))),
+                .child(image(&format!("wave_v{}_{sfx}.png", i + 1)).w(px(w - 16.)).h(px(18.)).object_fit(ObjectFit::Fill)),
         );
     }
     // music track
@@ -933,7 +933,7 @@ fn timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             .bg(t.raised)
             .when(music, |d| d.border_2().border_color(t.accent))
             .child(div().text_size(px(12.)).text_color(t.text3).whitespace_nowrap().child(label))
-            .child(image(&format!("wave_music_{sfx}.png")).w(px(15. * PX - 16.)).h(px(16.))),
+            .child(image(&format!("wave_music_{sfx}.png")).w(px(15. * PX - 16.)).h(px(16.)).object_fit(ObjectFit::Fill)),
     );
     let ph = if music { 7.6 } else { SHOTS[e.shot].t0 + 1.2 };
     for d in playhead(x(ph), end, t) {

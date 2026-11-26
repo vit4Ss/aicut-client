@@ -449,7 +449,7 @@ fn compare_timeline(app: &AicutApp, t: &Theme) -> Div {
                 .text_size(px(12.))
                 .text_color(t.text2)
                 .child(icon("text", 11., t.text3))
-                .child(text),
+                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(text)),
         );
     }
     for d in playhead(x(8.4), yv + 30., t) {

@@ -575,7 +575,7 @@ fn timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .items_center()
                 .rounded(px(5.))
                 .bg(t.raised)
-                .child(image(wave).w(px(TL_WIDTH - 14.)).h(px(18.))),
+                .child(image(wave).w(px(TL_WIDTH - 14.)).h(px(18.)).object_fit(ObjectFit::Fill)),
         );
     for d in playhead(x(c.start + 1.4), ya + 36., t) {
         area = area.child(d);
