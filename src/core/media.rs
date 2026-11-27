@@ -342,6 +342,64 @@ pub fn analyze(tools: &Tools, mut asset: Asset, cache: &Path, progress: &dyn Fn(
     Ok(asset)
 }
 
+/// When to take frames of a segment for AI analysis: just after the start, the middle, just before the end,
+/// plus one every 2 s in segments longer than 6 s (at most 8).
+pub fn analysis_times(start: f64, end: f64) -> Vec<f64> {
+    let d = (end - start).max(0.);
+    let pad = (d * 0.1).min(0.3);
+    let mut v = vec![start + pad, start + d / 2., (end - pad).max(start)];
+    if d > 6. {
+        let mut t = start + 2.;
+        while t < end - 1. && v.len() < 8 {
+            if v.iter().all(|x| (x - t).abs() > 0.8) {
+                v.push(t);
+            }
+            t += 2.;
+        }
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    v.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+    v
+}
+
+/// What AI analysis uploads for one file: frames of every segment (JPEG, long side 512 px, base64) and the
+/// sound as 16 kHz mono AAC. Never the whole video. `work` is a scratch folder.
+pub fn analysis_request(tools: &Tools, asset: &Asset, work: &Path, progress: &dyn Fn(f32)) -> Result<crate::ai::types::AnalyzeSegmentsRequest> {
+    use base64::Engine as _;
+    use crate::ai::types::{AnalyzeSegmentsRequest, AssetInfo, SegmentFrames};
+    let b64 = |p: &Path| -> Result<String> { Ok(base64::engine::general_purpose::STANDARD.encode(std::fs::read(p)?)) };
+    std::fs::create_dir_all(work)?;
+    let width = if asset.height > asset.width && asset.height > 0 { (512 * asset.width / asset.height).max(64) / 2 * 2 } else { 512 };
+    let total = asset.segments.len().max(1);
+    let mut segments = Vec::new();
+    for (i, s) in asset.segments.iter().enumerate() {
+        let mut frames = Vec::new();
+        let times = if asset.kind == AssetKind::Image { vec![0.] } else { analysis_times(s.start, s.end) };
+        for (k, at) in times.into_iter().enumerate() {
+            let f = work.join(format!("s{i:03}_{k}.jpg"));
+            if extract_frame(tools, &asset.path, at, width, &f).is_ok() {
+                frames.push(b64(&f)?);
+            }
+        }
+        if frames.is_empty() {
+            bail!("取不到「{}」的画面", s.label);
+        }
+        segments.push(SegmentFrames { id: s.id.clone(), start: s.start, end: s.end, frames });
+        progress(0.8 * (i + 1) as f32 / total as f32);
+    }
+    let mut audio_base64 = None;
+    if asset.has_audio && asset.kind != AssetKind::Image {
+        let out = work.join("audio.m4a");
+        let mut c = command(&tools.ffmpeg);
+        c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(&asset.path).args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "24k"]).arg(&out);
+        if run(c).is_ok() && out.is_file() {
+            audio_base64 = Some(b64(&out)?);
+        }
+    }
+    progress(1.);
+    Ok(AnalyzeSegmentsRequest { asset: AssetInfo { name: asset.name.clone(), duration: asset.duration, width: asset.width, height: asset.height }, segments, audio_base64 })
+}
+
 /// A fresh asset record for a file the user just imported.
 pub fn new_asset(path: &Path) -> Result<Asset> {
     let kind = super::model::kind_for_path(path).ok_or_else(|| anyhow!("不支持这种文件：{}", path.display()))?;
@@ -380,6 +438,35 @@ pub fn waveform(tools: &Tools, input: &Path, out: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_for_analysis() {
+        assert_eq!(analysis_times(0., 2.), vec![0.2, 1.0, 1.8]);
+        let long = analysis_times(10., 20.);
+        assert!(long.len() >= 5 && long.len() <= 8, "{long:?}");
+        assert!(long.windows(2).all(|w| w[0] < w[1]));
+        assert!(long.iter().all(|t| *t >= 10. && *t <= 20.));
+        assert_eq!(analysis_times(5., 5.).len(), 1);
+    }
+
+    #[test]
+    fn analysis_request_has_frames_and_sound() {
+        let Ok(tools) = Tools::locate() else { return };
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("v.mp4");
+        let st = std::process::Command::new(&tools.ffmpeg)
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=25:duration=4", "-f", "lavfi", "-i", "sine=d=4", "-shortest", "-c:v", "mpeg4", "-c:a", "aac"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let a = analyze(&tools, new_asset(&src).unwrap(), &d.path().join("cache"), &|_| {}).unwrap();
+        let req = analysis_request(&tools, &a, &d.path().join("work"), &|_| {}).unwrap();
+        assert_eq!(req.segments.len(), a.segments.len());
+        assert!(req.segments.iter().all(|s| s.frames.len() >= 3));
+        assert!(req.audio_base64.as_ref().is_some_and(|b| b.len() > 1000));
+        assert_eq!((req.asset.width, req.asset.height), (360, 640));
+    }
 
     #[test]
     fn segments_merge_short_and_split_long() {

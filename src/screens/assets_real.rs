@@ -5,7 +5,7 @@ use gpui::{div, img, prelude::*, px, relative, Context, Div, Entity, FontWeight,
 
 use crate::app::{AicutApp, Page, Step};
 use crate::core::model::{fmt_duration, Aspect, Asset, AssetKind, AssetStatus, Project, Segment};
-use crate::screens::panels::{material_tabs, pane_header, playhead, prop_tabs, tool_icon, TRACK_HEAD};
+use crate::screens::panels::{pane_header, playhead, prop_tabs, tool_icon, TRACK_HEAD};
 use crate::theme::Theme;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 use crate::widgets::text_input::TextInput;
@@ -200,8 +200,114 @@ fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .when_some(tools_msg, |d, m| d.child(div().max_w(px(420.)).text_center().text_size(px(12.)).text_color(t.amber).child(m)))
 }
 
+fn asset_tabs(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let mut row = div().h(px(44.)).flex_none().px(px(14.)).flex().items_end().gap(px(20.)).border_b_1().border_color(t.line);
+    for (i, label) in [format!("项目素材 {}", p.assets.len()), format!("提取的片段 {}", p.extracts.len())].into_iter().enumerate() {
+        let on = app.asset_tab == i;
+        row = row.child(
+            div()
+                .id(("asset-tab", i))
+                .pb(px(10.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .border_b_2()
+                .border_color(if on { t.accent } else { gpui::transparent_black().into() })
+                .text_color(if on { t.text } else { t.text3 })
+                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.asset_tab = i;
+                    cx.notify();
+                })),
+        );
+    }
+    row.child(div().flex_1()).child(
+        div()
+            .id("tab-lib")
+            .pb(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_size(px(12.))
+            .text_color(t.accent)
+            .cursor_pointer()
+            .child(icon("search", 13., t.accent))
+            .child("去素材库按提示词找片段")
+            .on_click(cx.listener(|this, _, _, cx| this.go_library(cx))),
+    )
+}
+
+/// 提取的片段: ranges taken from the 素材库, grouped by the prompt they were found with.
+fn extracts_body(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let mut body = div().id("x-list").flex_1().min_h_0().overflow_y_scroll().px(px(14.)).py(px(10.)).flex().flex_col().gap(px(12.));
+    if p.extracts.is_empty() {
+        return div().flex_1().flex().flex_col().items_center().justify_center().gap(px(10.)).child(icon("scissors", 28., t.text3)).child(div().text_size(px(14.)).child("还没有提取的片段")).child(hint("在素材库输入「杯口冒热气的特写，3 秒以内」这样的话，勾选搜到的片段，点「提取到项目」", t)).child(
+            button("x-go-lib", "去素材库", Some("film"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.go_library(cx))),
+        );
+    }
+    let mut prompts: Vec<String> = Vec::new();
+    for x in &p.extracts {
+        if !prompts.contains(&x.prompt) {
+            prompts.push(x.prompt.clone());
+        }
+    }
+    for pr in prompts {
+        let xs: Vec<_> = p.extracts.iter().filter(|x| x.prompt == pr).collect();
+        body = body.child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.text3).child(icon("search", 12., t.text3)).child(if pr.is_empty() { "手动添加".to_string() } else { format!("「{pr}」 · {} 段", xs.len()) }));
+        let mut grid = div().flex().flex_wrap().gap(px(10.));
+        for x in xs {
+            let a = p.assets.iter().find(|a| a.id == x.asset_id);
+            let mid = (x.start + x.end) / 2.;
+            let seg = a.and_then(|a| a.segments.iter().find(|s| s.start <= mid && s.end >= mid));
+            let thumb = seg.and_then(|s| s.thumb.clone()).or_else(|| a.and_then(|a| a.poster.clone()));
+            let unconfirmed = a.and_then(|a| a.lib.as_deref()).and_then(|l| app.lib.get(l)).is_some_and(|it| it.license == crate::core::library::License::Unconfirmed);
+            let sel = seg.is_some_and(|s| app.sel_segment.as_deref() == Some(s.id.as_str()));
+            let mut cover = div().relative().w(px(172.)).h(px(100.)).rounded(px(6.)).overflow_hidden().bg(t.raised2).border_2().border_color(if sel { t.accent } else { gpui::transparent_black().into() });
+            if let Some(th) = thumb {
+                cover = cover.child(img(th).size_full().object_fit(ObjectFit::Cover));
+            }
+            cover = cover.child(badge(format!("{:.1} 秒", x.duration())).absolute().right(px(5.)).bottom(px(5.)));
+            if unconfirmed {
+                cover = cover.child(crate::ui::tag("未确认授权", gpui::rgb(0xffffff), gpui::rgba(0xb87800e6)).absolute().left(px(5.)).bottom(px(5.)));
+            }
+            let (sid, xid) = (seg.map(|s| s.id.clone()), x.id.clone());
+            grid = grid.child(
+                div()
+                    .id(gpui::SharedString::from(format!("x-{}", x.id)))
+                    .w(px(172.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.sel_segment = sid.clone();
+                        cx.notify();
+                    }))
+                    .child(cover)
+                    .child(div().text_size(px(12.)).truncate().child(if x.label.is_empty() { a.map(|a| a.name.clone()).unwrap_or_default() } else { x.label.clone() }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(hint(format!("{} · {}–{}", a.map(|a| short_name(&a.name)).unwrap_or_default(), fmt_sec(x.start), fmt_sec(x.end)), t).truncate())
+                            .child(div().id(gpui::SharedString::from(format!("x-rm-{}", x.id))).cursor_pointer().child(icon("x", 12., t.text3)).on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.remove_extract(&xid, cx)
+                            }))),
+                    ),
+            );
+        }
+        body = body.child(grid);
+    }
+    div().flex_1().min_h_0().flex().flex_col().child(body).child(div().px(px(14.)).pb(px(10.)).child(hint("生成初剪时，提取的片段会优先用上", t)))
+}
+
 fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let base = div().w(px(600.)).flex_none().flex().flex_col().bg(t.panel).border_r_1().border_color(t.line).child(material_tabs(0, t));
+    let base = div().w(px(600.)).flex_none().flex().flex_col().bg(t.panel).border_r_1().border_color(t.line).child(asset_tabs(app, p, t, cx));
+    if app.asset_tab == 1 {
+        return base.child(extracts_body(app, p, t, cx));
+    }
     if p.assets.is_empty() {
         return base.child(empty_state(app, t, cx));
     }

@@ -234,6 +234,7 @@ pub enum Added {
 }
 
 impl Added {
+    #[allow(dead_code)] // tests
     pub fn id(&self) -> &str {
         match self {
             Added::New(id) | Added::Existing(id) => id,

@@ -391,6 +391,71 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
     dialog("find-dialog", "关键词搜索", 960., body, foot, t, cx)
 }
 
+// ---------------------------------------------------------------- AI 分析 confirmation
+
+pub fn analyze_dialog(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let ids = &app.online.analyze_ask;
+    let total = app.analyze_quote(ids);
+    let mut list = div().id("an-list").max_h(px(300.)).overflow_y_scroll().flex().flex_col();
+    for (i, id) in ids.iter().enumerate() {
+        let Some(it) = app.lib.get(id) else { continue };
+        list = list.child(
+            div()
+                .id(("an-row", i))
+                .py(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .border_b_1()
+                .border_color(t.pop_line)
+                .text_size(px(13.))
+                .child(div().flex_1().min_w_0().truncate().child(it.title().to_string()))
+                .child(hint(format!("{} · {} 段", crate::core::model::fmt_duration(it.asset.duration), it.asset.segments.len()), t))
+                .child(div().w(px(70.)).flex().justify_end().text_color(t.text2).child(app.analyze_price(id).map(|c| format!("{c} 积分")).unwrap_or_else(|| "—".into()))),
+        );
+    }
+    let balance = app.online.account.as_ref().map(|a| a.credits);
+    let short = matches!((total, balance), (Some(c), Some(b)) if c > b);
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(div().text_size(px(13.)).text_color(t.text2).child("分析后，每个片段都有画面描述、标签和口播文字，就能按「杯口冒热气的特写」这样的话搜到。结果存在素材库里，所有项目都能用，不用重复分析。"))
+        .child(list)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_size(px(13.))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(match total {
+                    Some(c) => format!("共 {} 条 · 预计 {c} 积分", ids.len()),
+                    None => format!("共 {} 条 · 价格读取中…", ids.len()),
+                }))
+                .when_some(balance, |d, b| d.child(hint(format!("余额 {} 积分", group_digits(b)), t))),
+        )
+        .child(hint("只上传关键帧和压缩后的声音，不上传整条视频。失败自动退回积分。", t));
+    if short {
+        body = body.child(div().text_size(px(12.)).text_color(t.amber).child("积分不够，先少选几条，或者充值后再分析"));
+    }
+    let foot = div()
+        .flex_1()
+        .flex()
+        .justify_end()
+        .gap(px(10.))
+        .child(button("an-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
+        .child(
+            button("an-go", match total { Some(c) => format!("确认分析 · {c} 积分"), None => "确认分析".into() }, Some("sparkles"), BtnKind::Primary, BtnSize::Md, t)
+                .when(short, |b| b.opacity(0.5))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !short {
+                        this.confirm_analyze(cx)
+                    }
+                })),
+        );
+    dialog("analyze-dialog", "AI 分析素材", 560., body, foot, t, cx)
+}
+
 // ---------------------------------------------------------------- 任务中心
 
 pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {

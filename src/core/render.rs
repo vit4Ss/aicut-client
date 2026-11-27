@@ -74,7 +74,7 @@ pub fn encoders(tools: &Tools) -> Vec<String> {
     ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264", "mpeg4"].into_iter().filter(|e| has(e)).map(String::from).collect()
 }
 
-fn encoder_args(enc: &str, w: u32) -> Vec<String> {
+pub(crate) fn encoder_args(enc: &str, w: u32) -> Vec<String> {
     let bitrate = if w * 16 >= 1920 * 9 * 2 { "40M" } else if w >= 1000 || w * 16 > 1080 * 9 { "10M" } else { "6M" };
     let mut a: Vec<String> = vec!["-c:v".into(), enc.into()];
     match enc {
@@ -85,6 +85,32 @@ fn encoder_args(enc: &str, w: u32) -> Vec<String> {
     }
     a.extend(["-pix_fmt", "yuv420p", "-movflags", "+faststart"].map(String::from));
     a
+}
+
+/// 导出为文件: cut `start..end` of a file into its own MP4, re-encoded so it starts exactly there. Tries the
+/// encoders this computer has, best first.
+pub fn cut_clip(tools: &Tools, input: &Path, start: f64, end: f64, width: u32, has_audio: bool, out: &Path) -> Result<()> {
+    if let Some(d) = out.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut last = None;
+    for enc in encoders(tools) {
+        let mut c = command(&tools.ffmpeg);
+        c.args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &format!("{start:.3}"), "-i"]).arg(input).args(["-t", &format!("{:.3}", (end - start).max(0.1))]);
+        c.args(encoder_args(&enc, width));
+        if has_audio {
+            c.args(["-c:a", "aac", "-b:a", "192k"]);
+        } else {
+            c.arg("-an");
+        }
+        c.arg(out);
+        match c.stdout(Stdio::null()).stderr(Stdio::piped()).output() {
+            Ok(o) if o.status.success() && out.is_file() => return Ok(()),
+            Ok(o) => last = Some(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("").to_string()),
+            Err(e) => last = Some(e.to_string()),
+        }
+    }
+    bail!("切不出这一段：{}", last.unwrap_or_else(|| "没有可用的编码器".into()))
 }
 
 /// A CJK font for burnt-in subtitles: Microsoft YaHei on Windows, Noto CJK elsewhere.
@@ -486,6 +512,24 @@ mod tests {
         p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 0.2, text: "周末上山，咖啡也不将就：100%".into(), duration: 1.8, audio: None }];
         p.assets = vec![a, b];
         p
+    }
+
+    #[test]
+    fn cut_clip_is_exact() {
+        let Ok(tools) = Tools::locate() else { return };
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src.mp4");
+        let st = std::process::Command::new(&tools.ffmpeg)
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=6", "-f", "lavfi", "-i", "sine=d=6", "-shortest", "-c:v", "mpeg4", "-c:a", "aac"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let out = d.path().join("片段").join("cut.mp4");
+        cut_clip(&tools, &src, 2.0, 3.5, 320, true, &out).unwrap();
+        let info = crate::core::media::probe(&tools, &out).unwrap();
+        assert!((info.duration - 1.5).abs() < 0.15, "{}", info.duration);
+        assert!(info.has_audio);
     }
 
     #[test]

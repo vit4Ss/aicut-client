@@ -83,6 +83,8 @@ pub enum Overlay {
     LinkImport,
     /// 关键词搜索 (抖音 / 正版素材库).
     Find,
+    /// Confirm AI 分析 and its price.
+    Analyze,
 }
 
 pub struct AicutApp {
@@ -131,6 +133,8 @@ pub struct AicutApp {
     pub lib: crate::library_ops::LibState,
     /// Online footage, downloads, 任务中心, account (online_ops.rs).
     pub online: crate::online_ops::OnlineState,
+    /// Project 素材 page: 0 项目素材, 1 提取的片段.
+    pub asset_tab: usize,
 }
 
 impl AicutApp {
@@ -151,6 +155,7 @@ impl AicutApp {
         let mut app = Self {
             lib: Default::default(),
             online: Default::default(),
+            asset_tab: 0,
             ed: Default::default(),
             xp: Default::default(),
             rf: Default::default(),
@@ -353,6 +358,7 @@ impl Render for AicutApp {
             Overlay::Tasks => Some(crate::screens::online::tasks_drawer(self, &t, cx).into_any_element()),
             Overlay::LinkImport => Some(crate::screens::online::link_dialog(self, window, &t, cx).into_any_element()),
             Overlay::Find => Some(crate::screens::online::find_dialog(self, window, &t, cx).into_any_element()),
+            Overlay::Analyze => Some(crate::screens::online::analyze_dialog(self, &t, cx).into_any_element()),
         };
         let notice = self.notice.clone().map(|n| {
             div()

@@ -56,7 +56,6 @@ impl RemoteAi {
     pub fn account(&self) -> Result<Account, AiError> {
         self.get("account")
     }
-    #[allow(dead_code)] // wired up with cloud analysis
     pub fn analyze_segments(&self, req: &AnalyzeSegmentsRequest) -> Result<AnalyzeSegmentsResponse, AiError> {
         self.post("analyze/segments", req)
     }

@@ -513,6 +513,7 @@ impl AicutApp {
         let remote = ai.is_remote();
         self.generating = true;
         cx.notify();
+        let p = crate::analysis_ops::with_extracts(&p);
         let task = cx.background_executor().spawn(async move { ai.plan_cut(&p) });
         cx.spawn(async move |this, cx| {
             let result = task.await;

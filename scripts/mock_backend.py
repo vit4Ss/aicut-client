@@ -154,6 +154,28 @@ class Handler(BaseHTTPRequestHandler):
                 if i % 3 == 0:
                     it["tags"] = ["低粉爆款"]
             return send_json(self, 200, {"items": items, "credits_used": 0, "cached": False})
+        if self.path == "/v1/analyze/segments":
+            bank = [("远山日出，云海翻涌", "远景", ["日出", "远山", "空镜"], "开场"),
+                    ("营地桌面上的咖啡套装，晨光", "中景", ["咖啡套装", "营地"], "产品特写"),
+                    ("热水沿滤杯绕圈注入，杯口冒热气", "特写", ["注水", "滤杯", "热气"], "使用场景"),
+                    ("杯口冒出的蒸汽特写，逆光", "特写", ["蒸汽", "热气", "咖啡杯"], "产品特写"),
+                    ("咖啡豆倒进手摇磨豆机，手部特写", "特写", ["磨豆", "咖啡豆"], "使用场景"),
+                    ("折叠滤杯挂扣细节", "近景", ["滤杯", "细节"], "产品特写")]
+            asset = req.get("asset", {})
+            base = int(hashlib.md5(asset.get("name", "").encode()).hexdigest()[:4], 16)
+            segs, lines = [], []
+            for i, s in enumerate(req.get("segments", [])):
+                d, shot, tags, use = bank[(base + i) % len(bank)]
+                said = "三分钟，山里也有热咖啡" if (i == 0 and req.get("audio_base64")) else None
+                segs.append({"id": s["id"], "label": d.split("，")[0], "description": d, "tags": tags, "shot": shot,
+                             "camera": "固定", "people": "无", "quality": "清晰", "use": use, "transcript": said})
+                if said:
+                    lines.append({"start": s["start"], "end": min(s["end"], s["start"] + 2.5), "text": said})
+            frames = sum(len(s.get("frames", [])) for s in req.get("segments", []))
+            print(f"mock: analyze {asset.get('name')} segments={len(segs)} frames={frames} audio={'yes' if req.get('audio_base64') else 'no'}", flush=True)
+            used = max(1, -(-int(asset.get("duration", 0)) // 60))
+            return send_json(self, 200, {"segments": segs, "summary": "户外营地手冲咖啡：" + "、".join(x["label"] for x in segs[:4]),
+                                         "transcript": lines, "model": "mock-1", "credits_used": used})
         if self.path == "/v1/cut/plan":
             product = req.get("brief", {}).get("product") or "这套装备"
             return send_json(self, 200, {"clips": [], "voice": [

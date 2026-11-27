@@ -140,5 +140,19 @@ ShotApi 'library-find-douyin-dark' @('--theme', 'dark', '--find', '露营咖啡'
 ShotApi 'library-find-stock-light' @('--theme', 'light', '--find', 'coffee', '--find-stock', '--find-pick', '2') 14
 ShotApi 'library-tasks-dark' @('--theme', 'dark', '--screen', 'tasks') 8
 ShotApi 'library-after-online-dark' @('--theme', 'dark', '--screen', 'library', '--lib-select') 8
+# AI 分析 (confirmation, then everything through the mock), prompt search, extraction, the project's
+# 提取的片段, a first cut led by them, and the 授权检查 that holds the export of 抖音 footage.
+ShotApi 'library-analyze-dialog-dark' @('--theme', 'dark', '--screen', 'analyze') 8
+ShotApi 'library-analyze-run-light' @('--theme', 'light', '--lib-analyze-all', '--screen', 'tasks') 40
+Shot 'library-prompt-search-dark' @('--theme', 'dark', '--lib-search', '杯口冒热气的特写，3 秒以内') 8
+Shot 'library-prompt-search-light' @('--theme', 'light', '--lib-search', '远山日出') 8
+Shot 'library-extract-dark' @('--theme', 'dark', '--lib-search', '杯口冒热气的特写，3 秒以内', '--lib-extract', '3') 8
+Shot 'project-extracts-dark' @('--theme', 'dark', '--open-latest', '--extracts') 8
+Shot 'project-cut-extracts-dark' @('--theme', 'dark', '--open-latest', '--generate') 12
+Shot 'export-check-dark' @('--theme', 'dark', '--open-latest', '--export') 10
+Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
+  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+  if ($p.extracts) { Write-Host "extracts in $($p.name): $($p.extracts.Count)"; foreach ($x in $p.extracts) { Write-Host ("  {0} {1:N1}-{2:N1}" -f $x.label, $x.start, $x.end) } }
+}
 python -c "import sqlite3,json,os,sys; sys.stdout.reconfigure(encoding='utf-8'); c=sqlite3.connect(os.path.join(os.environ['AICUT_HOME'],'素材库','library.db')); [print('task:', json.loads(d)['title'], json.dumps(json.loads(d)['state'], ensure_ascii=False), json.loads(d)['detail']) for (d,) in c.execute('select data from tasks')]; [print('item:', json.loads(d)['asset']['name'], json.loads(d)['source'], json.loads(d)['license']['kind'], json.loads(d)['asset']['path']) for (d,) in c.execute('select data from items')]"
 Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue

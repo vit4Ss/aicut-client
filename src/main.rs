@@ -6,6 +6,7 @@ mod app;
 mod assets;
 mod core;
 mod editor_ops;
+mod analysis_ops;
 mod library_ops;
 mod online_ops;
 mod project_ops;
@@ -42,6 +43,7 @@ fn parse_args() -> (Option<ThemeMode>, Page, Overlay, bool) {
         "settings-ai" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::Ai)),
         "avatar" => (Page::Home(HomeTab::Home), Overlay::AvatarMenu),
         "tasks" => (Page::Home(HomeTab::Library), Overlay::Tasks),
+        "analyze" => (Page::Home(HomeTab::Library), Overlay::None),
         _ => (Page::Home(HomeTab::Home), Overlay::None),
     };
     let adopted = get("--screen") == Some("reference-adopted");
@@ -123,6 +125,14 @@ fn main() {
                         app.inputs().find_query.clone().update(cx, |i, cx| i.set_text(q, cx));
                         app.run_find(false, cx);
                     }
+                    // `--screen analyze`: the AI 分析 confirmation for every item; `--lib-analyze-all`: confirm it right away (CI)
+                    if screen == "analyze" || all.iter().any(|x| x == "--lib-analyze-all") {
+                        let ids: Vec<String> = app.lib.items().iter().map(|i| i.id().to_string()).collect();
+                        app.ask_analyze(ids, cx);
+                        if all.iter().any(|x| x == "--lib-analyze-all") {
+                            app.confirm_analyze(cx);
+                        }
+                    }
                     if all.iter().any(|x| x == "--lib-select") {
                         app.lib.sel = app.lib.items().first().map(|i| i.id().to_string());
                     }
@@ -130,6 +140,12 @@ fn main() {
                         app.go(Page::Home(HomeTab::Library), cx);
                         app.inputs().lib_search.clone().update(cx, |i, cx| i.set_text(q.clone(), cx));
                         app.lib_search_now(q, cx);
+                        // `--lib-extract N`: tick the first N results and extract them into the newest project (CI)
+                        if let Some(n) = all.iter().position(|x| x == "--lib-extract").and_then(|i| all.get(i + 1)).and_then(|n| n.parse::<usize>().ok()) {
+                            let hits: Vec<_> = app.lib.hits.iter().take(n).cloned().collect();
+                            let pid = app.projects.first().map(|p| p.id.clone());
+                            app.extract_hits(hits, pid, cx);
+                        }
                     }
                     // `--open-latest [--generate]`: reopen the most recent project (and plan a first cut) — used by CI.
                     let flags: Vec<String> = std::env::args().collect();
@@ -162,6 +178,9 @@ fn main() {
                                 app.go(Page::Workflow(Step::Reference), cx);
                                 app.ref_select(n.saturating_sub(1), cx);
                                 app.start_ai_fill(cx);
+                            }
+                            if flags.iter().any(|f| f == "--extracts") {
+                                app.asset_tab = 1;
                             }
                             if flags.iter().any(|f| f == "--ref-page") {
                                 app.go(Page::Workflow(Step::Reference), cx);

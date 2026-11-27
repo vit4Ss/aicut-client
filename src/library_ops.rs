@@ -81,6 +81,8 @@ pub enum LibMenu {
     MoveTo,
     /// 加入项目 for the selected item (or the ticked ones).
     AddToProject { bulk: bool },
+    /// 提取到项目 for the selected search result (or the ticked ones).
+    Extract { bulk: bool },
 }
 
 impl LibState {
@@ -671,9 +673,6 @@ impl AicutApp {
     pub fn lib_unanalyzed_in_scope(&self) -> Vec<&LibItem> {
         self.lib.items().iter().filter(|i| self.lib.filter.matches(i) && !i.analyzed() && i.asset.kind != crate::core::model::AssetKind::Audio).collect()
     }
-
-    /// AI 分析 queue (next commit).
-    pub fn kick_ai_analysis(&mut self, _cx: &mut Context<Self>) {}
 
     pub fn go_library(&mut self, cx: &mut Context<Self>) {
         self.go(Page::Home(HomeTab::Library), cx);

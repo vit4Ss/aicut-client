@@ -712,6 +712,38 @@ fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -
                 .child(div().id("reread").cursor_pointer().text_color(t.accent).child("重新读取").on_click(cx.listener(move |this, _, _, cx| this.lib_retry(&rid, cx)))),
         );
     }
+    if it.asset.kind != AssetKind::Audio && it.asset.is_ready() && !it.analyzed() {
+        let aid = it.id().to_string();
+        let mut bx = div().p(px(12.)).rounded(px(8.)).bg(t.raised).flex().flex_col().gap(px(8.)).child(
+            div().flex().items_center().gap(px(6.)).text_size(px(12.)).child(icon("sparkles", 13., t.text2)).child("AI 分析").child(div().flex_1()).child(hint(
+                match &it.ai {
+                    AiState::Queued => "排队中".to_string(),
+                    AiState::Running(p) => format!("分析中 {}%", (p * 100.) as u32),
+                    AiState::Failed(_) => "没有成功".into(),
+                    _ => "未分析".into(),
+                },
+                t,
+            )),
+        );
+        match &it.ai {
+            AiState::Queued | AiState::Running(_) => {
+                let p = if let AiState::Running(p) = it.ai { p } else { 0. };
+                bx = bx.child(div().h(px(3.)).rounded(px(2.)).bg(t.raised2).child(div().h_full().w(relative(p.max(0.02))).rounded(px(2.)).bg(t.accent)));
+            }
+            st => {
+                if let AiState::Failed(e) = st {
+                    bx = bx.child(div().text_size(px(12.)).text_color(t.amber).child(e.clone()));
+                } else {
+                    bx = bx.child(div().text_size(px(12.)).text_color(t.text3).child("分析后能按画面搜到，还会写出每段在拍什么、说了什么"));
+                }
+                bx = bx.child(
+                    button("detail-ai", app.analyze_label(&[aid.clone()]), Some("sparkles"), BtnKind::Outline, BtnSize::Sm, t)
+                        .on_click(cx.listener(move |this, _, _, cx| this.ask_analyze(vec![aid.clone()], cx))),
+                );
+            }
+        }
+        body = body.child(bx);
+    }
     if !it.summary.is_empty() {
         body = body.child(
             div()
@@ -811,7 +843,7 @@ fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -
                             cx.notify();
                         })),
                 )
-                .when(add_open, |d| d.child(deferred(div().absolute().bottom(px(44.)).left_0().right_0().child(project_menu(app, vec![pid.clone()], t, cx))))),
+                .when(add_open, |d| d.child(deferred(div().absolute().bottom(px(44.)).left_0().child(project_menu(app, ProjAction::Add(vec![pid.clone()]), t, cx))))),
         )
         .child(
             button("lib-reveal", "", Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t)
@@ -842,32 +874,54 @@ fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -
         .child(foot)
 }
 
-/// 加入项目: the open project, a new project, or one of the recent ones.
-fn project_menu(app: &AicutApp, ids: Vec<String>, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let mut m = menu_panel(t).max_h(px(320.)).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+/// What picking a project in the menu does.
+#[derive(Clone)]
+enum ProjAction {
+    /// 加入项目: these library items.
+    Add(Vec<String>),
+    /// 提取到项目: these search results.
+    Extract(Vec<Hit>),
+}
+
+fn run_proj_action(this: &mut AicutApp, a: &ProjAction, project: Option<String>, new: bool, cx: &mut Context<AicutApp>) {
+    this.lib.menu = LibMenu::None;
+    if new {
+        let name = this.store.next_untitled_name();
+        match this.store.create_project(&name) {
+            Ok(p) => {
+                this.refresh_projects();
+                match a {
+                    ProjAction::Add(ids) => this.add_to_other_project(&p.id, ids, cx),
+                    ProjAction::Extract(h) => this.extract_hits(h.clone(), Some(p.id.clone()), cx),
+                }
+            }
+            Err(e) => this.notify_user(format!("新建项目失败：{e:#}"), true, cx),
+        }
+        return;
+    }
+    match (a, project) {
+        (ProjAction::Add(ids), None) => this.add_to_project(ids, cx),
+        (ProjAction::Add(ids), Some(pid)) => this.add_to_other_project(&pid, ids, cx),
+        (ProjAction::Extract(h), pid) => this.extract_hits(h.clone(), pid, cx),
+    }
+}
+
+/// The open project, a new project, or one of the recent ones.
+fn project_menu(app: &AicutApp, action: ProjAction, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let mut m = menu_panel(t).w(px(240.)).max_h(px(320.)).on_mouse_down_out(cx.listener(|this, _, _, cx| {
         this.lib.close_menu();
         cx.notify();
     }));
-    let ids_new = ids.clone();
-    m = m.child(menu_item("proj-new", "新建项目并加入", false, t).on_click(cx.listener(move |this, _, _, cx| {
-        this.lib.menu = LibMenu::None;
-        this.project = None;
-        this.add_to_project(&ids_new, cx);
-    })));
+    let a = action.clone();
+    m = m.child(menu_item("proj-new", "新建项目", false, t).on_click(cx.listener(move |this, _, _, cx| run_proj_action(this, &a, None, true, cx))));
     if let Some(p) = &app.project {
-        let ids = ids.clone();
-        m = m.child(menu_item("proj-open", format!("当前项目：{}", p.name), false, t).on_click(cx.listener(move |this, _, _, cx| {
-            this.lib.menu = LibMenu::None;
-            this.add_to_project(&ids, cx);
-        })));
+        let a = action.clone();
+        m = m.child(menu_item("proj-open", format!("当前项目：{}", p.name), false, t).on_click(cx.listener(move |this, _, _, cx| run_proj_action(this, &a, None, false, cx))));
     }
     let mut list = div().id("proj-list").max_h(px(240.)).overflow_y_scroll().flex().flex_col();
     for s in app.projects.iter().filter(|s| app.project.as_ref().is_none_or(|p| p.id != s.id)).take(20) {
-        let (pid, ids) = (s.id.clone(), ids.clone());
-        list = list.child(menu_item(SharedString::from(format!("proj-{}", s.id)), s.name.clone(), false, t).on_click(cx.listener(move |this, _, _, cx| {
-            this.lib.menu = LibMenu::None;
-            this.add_to_other_project(&pid, &ids, cx);
-        })));
+        let (pid, a) = (s.id.clone(), action.clone());
+        list = list.child(menu_item(SharedString::from(format!("proj-{}", s.id)), s.name.clone(), false, t).on_click(cx.listener(move |this, _, _, cx| run_proj_action(this, &a, Some(pid.clone()), false, cx))));
     }
     m.child(list)
 }
@@ -905,7 +959,7 @@ fn bulk_bar(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         Filter::Folder(f) => Some(f.clone()),
         _ => None,
     };
-    let add = menu_at(app.lib.menu == (LibMenu::AddToProject { bulk: true }), project_menu(app, ids.clone(), t, cx)).child(
+    let add = menu_at(app.lib.menu == (LibMenu::AddToProject { bulk: true }), project_menu(app, ProjAction::Add(ids.clone()), t, cx)).child(
         button("bulk-add", format!("加入项目（{n}）"), Some("plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| {
             this.lib.toggle_menu(LibMenu::AddToProject { bulk: true });
             cx.notify();
@@ -913,6 +967,8 @@ fn bulk_bar(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     );
     let del_ids = ids.clone();
     let rm_ids = ids.clone();
+    let can_ai = app.analyzable(&ids);
+    let ai_label = app.analyze_label(&can_ai);
     div()
         .absolute()
         .bottom(px(16.))
@@ -938,6 +994,9 @@ fn bulk_bar(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             d.child(button("bulk-out", "移出文件夹", None, BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(move |this, _, _, cx| this.lib_remove_from_folder(&rm_ids, &f, cx))))
         })
         .child(button("bulk-del", "删除", None, BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(move |this, _, window, cx| this.lib_delete(del_ids.clone(), window, cx))))
+        .when(!can_ai.is_empty(), |d| {
+            d.child(button("bulk-ai", ai_label, Some("sparkles"), BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(move |this, _, _, cx| this.ask_analyze(can_ai.clone(), cx))))
+        })
         .child(lic)
         .child(mv)
         .child(add)
@@ -982,7 +1041,8 @@ fn results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             chips = chips.child(tag(c, t.accent, t.accent_soft));
         }
     }
-    let unanalyzed = app.lib_unanalyzed_in_scope().len();
+    let unanalyzed_ids: Vec<String> = app.analyzable(&app.lib_unanalyzed_in_scope().iter().map(|i| i.id().to_string()).collect::<Vec<_>>());
+    let unanalyzed = unanalyzed_ids.len();
     let mut top = div()
         .flex_none()
         .flex()
@@ -1013,7 +1073,8 @@ fn results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .text_size(px(12.))
                 .text_color(t.text2)
                 .child(icon("info", 14., t.text3))
-                .child(format!("还有 {unanalyzed} 条素材没做 AI 分析，现在只能按文件名、标题找到它们")),
+                .child(div().flex_1().child(format!("还有 {unanalyzed} 条素材没做 AI 分析，分析后才能按画面搜到")))
+                .child(button("hits-ai", app.analyze_label(&unanalyzed_ids), Some("sparkles"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| this.ask_analyze(unanalyzed_ids.clone(), cx)))),
         );
     }
     let mut list = div().id("lib-hits").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(8.)).pb(px(90.));
@@ -1103,7 +1164,48 @@ fn results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             t,
         )));
     }
-    div().flex_1().min_w_0().h_full().flex().flex_col().px(px(20.)).child(top).child(list)
+    let picked = app.picked_hits(false);
+    let mut col = div().flex_1().min_w_0().h_full().relative().flex().flex_col().px(px(20.)).child(top).child(list);
+    if !picked.is_empty() {
+        let secs: f64 = picked.iter().map(|h| h.duration()).sum();
+        let (p1, p2) = (picked.clone(), picked.clone());
+        let open = app.lib.menu == (LibMenu::Extract { bulk: true });
+        col = col.child(
+            div()
+                .absolute()
+                .bottom(px(16.))
+                .left(px(20.))
+                .right(px(20.))
+                .h(px(56.))
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(12.))
+                .bg(t.pop_bg)
+                .border_1()
+                .border_color(t.pop_line)
+                .shadow_lg()
+                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(format!("已选 {} 段", picked.len())))
+                .child(hint(format!("共 {secs:.1} 秒"), t))
+                .child(div().id("hits-clear").cursor_pointer().text_size(px(12.)).text_color(t.text3).child("取消选择").on_click(cx.listener(|this, _, _, cx| {
+                    this.lib.hit_checked.clear();
+                    cx.notify();
+                })))
+                .child(div().flex_1())
+                .child(button("hits-export", "导出为文件", Some("download"), BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(move |this, _, _, cx| this.export_hits(p1.clone(), cx))))
+                .child(
+                    div()
+                        .relative()
+                        .child(button("hits-extract", format!("提取到项目（{} 段）", p2.len()), Some("plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| {
+                            this.lib.toggle_menu(LibMenu::Extract { bulk: true });
+                            cx.notify();
+                        })))
+                        .when(open, |d| d.child(deferred(div().absolute().bottom(px(44.)).right_0().child(project_menu(app, ProjAction::Extract(p2.clone()), t, cx))))),
+                ),
+        );
+    }
+    col
 }
 
 fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
@@ -1133,6 +1235,50 @@ fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) ->
     if it.license == License::Unconfirmed {
         lic = lic.child(div().text_size(px(12.)).text_color(t.text3).child("可以提取和剪辑。导出前需要确认「是我自己的作品 / 已获授权」，或者换掉这一段。"));
     }
+    let nudge = |id: &'static str, label: &'static str, start: bool, d: f64, cx: &mut Context<AicutApp>| {
+        div()
+            .id(id)
+            .h(px(24.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .rounded(px(5.))
+            .bg(t.raised)
+            .text_size(px(12.))
+            .cursor_pointer()
+            .hover(|s| s.bg(t.raised2))
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| this.nudge_hit(start, d, cx)))
+    };
+    let range = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_size(px(12.))
+                .child(div().text_color(t.text3).child("起止"))
+                .child(div().text_color(t.text).child(format!("{}–{} · {:.1} 秒", fmt_secs(h.start), fmt_secs(h.end), h.duration())))
+                .child(div().id("hit-reset").cursor_pointer().text_color(t.accent).child("恢复 AI 建议").on_click(cx.listener(|this, _, _, cx| this.reset_hit(cx)))),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(hint("起点", t))
+                .child(nudge("in-m", "−0.5 秒", true, -0.5, cx))
+                .child(nudge("in-p", "+0.5 秒", true, 0.5, cx))
+                .child(div().flex_1())
+                .child(hint("终点", t))
+                .child(nudge("out-m", "−0.5 秒", false, -0.5, cx))
+                .child(nudge("out-p", "+0.5 秒", false, 0.5, cx)),
+        );
+    let one = h.clone();
+    let extract_open = app.lib.menu == (LibMenu::Extract { bulk: false });
     div()
         .w(px(DETAIL_W))
         .flex_none()
@@ -1144,6 +1290,7 @@ fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) ->
         .border_l_1()
         .border_color(t.line)
         .child(stage)
+        .child(range)
         .child(div().text_size(px(13.)).child(desc))
         .child(div().text_size(px(12.)).text_color(t.text3).child("为什么匹配"))
         .child(div().text_size(px(13.)).text_color(t.text2).child(h.why(&app.lib.q)))
@@ -1157,6 +1304,16 @@ fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) ->
                     this.lib.tab = 0;
                     this.lib_clear_search(cx);
                 })),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .child(button("hit-extract", "只提取这一段", Some("plus"), BtnKind::Secondary, BtnSize::Md, t).w_full().h(px(38.)).on_click(cx.listener(|this, _, _, cx| {
+                        this.lib.toggle_menu(LibMenu::Extract { bulk: false });
+                        cx.notify();
+                    })))
+                    .when(extract_open, |d| d.child(deferred(div().absolute().bottom(px(44.)).right_0().child(project_menu(app, ProjAction::Extract(vec![one.clone()]), t, cx))))),
             ),
         )
 }

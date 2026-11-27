@@ -33,6 +33,8 @@ pub struct OnlineState {
     pub pricing_at: Option<Instant>,
     pub link: LinkModal,
     pub find: FindModal,
+    /// Items waiting for the AI 分析 confirmation.
+    pub analyze_ask: Vec<String>,
 }
 
 #[derive(Default)]

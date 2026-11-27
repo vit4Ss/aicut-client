@@ -82,6 +82,11 @@ impl AicutApp {
 
     pub fn start_export(&mut self, cx: &mut Context<Self>) {
         let Some(p) = self.project.clone() else { return };
+        let unconfirmed = unconfirmed_in_cut(self, &p);
+        if !unconfirmed.is_empty() {
+            self.notify_user(format!("先确认 {} 条网上素材的授权，或者换掉它们", unconfirmed.len()), true, cx);
+            return;
+        }
         let Some(tools) = self.tools.clone() else {
             self.xp.phase = ExportPhase::Failed(self.tools_error.clone().unwrap_or_else(|| "找不到 FFmpeg".into()));
             cx.notify();
@@ -226,6 +231,56 @@ fn cover(app: &AicutApp, w: f32, h: f32, t: &Theme) -> Div {
     c
 }
 
+/// 素材库 items used in the cut whose licence is still 未确认: (item id, title, author, clips using it).
+pub fn unconfirmed_in_cut(app: &AicutApp, p: &crate::core::model::Project) -> Vec<(String, String, String, usize)> {
+    let mut out: Vec<(String, String, String, usize)> = Vec::new();
+    for c in &p.timeline.clips {
+        let Some(lib) = p.assets.iter().find(|a| a.id == c.asset_id).and_then(|a| a.lib.clone()) else { continue };
+        let Some(it) = app.lib.get(&lib).filter(|it| !it.license.cleared()) else { continue };
+        match out.iter_mut().find(|x| x.0 == lib) {
+            Some(x) => x.3 += 1,
+            None => out.push((lib, it.title().to_string(), it.origin.author.clone(), 1)),
+        }
+    }
+    out
+}
+
+/// 授权检查 before exporting (docs/产品设计.md 7.0.6): someone else's footage needs the user's word.
+fn license_check(app: &AicutApp, items: &[(String, String, String, usize)], t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let mut b = div()
+        .mt(px(6.))
+        .p(px(12.))
+        .rounded(px(10.))
+        .bg(t.amber_soft)
+        .border_1()
+        .border_color(t.amber)
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(div().flex().items_center().gap(px(8.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(icon("alert", 15., t.amber)).child(format!("成片里有 {} 条网上的素材还没确认授权", items.len())))
+        .child(hint("确认是你自己的作品或已获授权后才能导出；也可以回到剪辑把这些片段换掉。", t));
+    for (i, (id, title, author, n)) in items.iter().enumerate() {
+        let (a, b2) = (id.clone(), id.clone());
+        let who = if author.is_empty() { String::new() } else { format!(" · @{author}") };
+        b = b.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .child(div().flex_1().min_w_0().truncate().child(format!("{title}{who} · 用在 {n} 个镜头")))
+                .child(button(("lic-mine", i), "是我自己的作品", None, BtnKind::Secondary, BtnSize::Sm, t).bg(t.pop_ctl).on_click(cx.listener(move |this, _, _, cx| {
+                    this.lib_set_license(&[a.clone()], crate::core::library::License::MyWork, cx)
+                })))
+                .child(button(("lic-auth", i), "已获授权", None, BtnKind::Secondary, BtnSize::Sm, t).bg(t.pop_ctl).on_click(cx.listener(move |this, _, _, cx| {
+                    this.lib_set_license(&[b2.clone()], crate::core::library::License::Authorized { note: String::new() }, cx)
+                }))),
+        );
+    }
+    let _ = app;
+    b
+}
+
 fn settings_body(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let p = app.project.as_ref().unwrap();
     let (w, h) = render::frame_size(p, app.xp.resolution);
@@ -236,6 +291,8 @@ fn settings_body(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
     let fps: Vec<(u32, String)> = [24u32, 25, 30, 60].iter().map(|f| (*f, format!("{f}fps"))).collect();
     let dir = app.export_dir();
     let backend = app.ai().is_remote();
+    let unconfirmed = unconfirmed_in_cut(app, p);
+    let blocked = !unconfirmed.is_empty();
     let est_mb = total * match app.xp.resolution {
         Resolution::P720 => 6.,
         Resolution::P1080 => 10.,
@@ -291,19 +348,22 @@ fn settings_body(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                             this.xp.loudnorm = !this.xp.loudnorm;
                             cx.notify();
                         })))
-                        .child(
-                            div()
-                                .mt(px(6.))
-                                .p(px(10.))
-                                .rounded(px(10.))
-                                .border_1()
-                                .border_color(t.pop_line)
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(icon("cloud", 15., t.text3))
-                                .child(hint(if backend { "云备份将在后端支持后提供" } else { "同时备份到云端：需要连接 AICut 后端" }, t)),
-                        ),
+                        .when(blocked, |d| d.child(license_check(app, &unconfirmed, t, cx)))
+                        .when(!blocked, |d| {
+                            d.child(
+                                div()
+                                    .mt(px(6.))
+                                    .p(px(10.))
+                                    .rounded(px(10.))
+                                    .border_1()
+                                    .border_color(t.pop_line)
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(icon("cloud", 15., t.text3))
+                                    .child(hint(if backend { "云备份将在后端支持后提供" } else { "同时备份到云端：需要连接 AICut 后端" }, t)),
+                            )
+                        }),
                 ),
         )
         .child(
@@ -322,7 +382,7 @@ fn settings_body(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                         .flex()
                         .gap(px(8.))
                         .child(button("ex-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).w(px(88.)).on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Editor), cx))))
-                        .child(button("ex-go", "导出", None, BtnKind::Primary, BtnSize::Md, t).w(px(96.)).on_click(cx.listener(|this, _, _, cx| this.start_export(cx)))),
+                        .child(button("ex-go", "导出", None, BtnKind::Primary, BtnSize::Md, t).w(px(96.)).when(blocked, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| this.start_export(cx)))),
                 ),
         )
 }

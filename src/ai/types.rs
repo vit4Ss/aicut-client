@@ -45,15 +45,31 @@ pub struct SegmentFrames {
     pub id: String,
     pub start: f64,
     pub end: f64,
-    /// 1–3 JPEG frames, base64, ≤ 480 px.
+    /// JPEG frames, base64, long side 512 px: start, middle and end, plus one every 2 s in long segments.
     pub frames: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct AnalyzeSegmentsResponse {
     pub segments: Vec<SegmentInsight>,
+    /// One paragraph about the whole file.
+    #[serde(default)]
+    pub summary: String,
+    /// Everything said, with times relative to the file.
+    #[serde(default)]
+    pub transcript: Vec<TranscriptLine>,
+    /// Model version, stored with the results.
+    #[serde(default)]
+    pub model: String,
     #[serde(default)]
     pub credits_used: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct TranscriptLine {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -68,6 +84,27 @@ pub struct SegmentInsight {
     /// What is said in this segment, if anything.
     #[serde(default)]
     pub transcript: Option<String>,
+    /// 景别: 远景 / 全景 / 中景 / 近景 / 特写.
+    #[serde(default)]
+    pub shot: String,
+    /// 运镜: 固定 / 推 / 拉 / 摇 / 跟 …
+    #[serde(default)]
+    pub camera: String,
+    /// 人物: 「无」「1 人，露脸」…
+    #[serde(default)]
+    pub people: String,
+    /// Text seen in the picture.
+    #[serde(default)]
+    pub ocr: String,
+    /// Watermark / logo and where; empty = none.
+    #[serde(default)]
+    pub watermark: String,
+    /// 清晰 / 模糊 / 抖动 / 过暗
+    #[serde(default)]
+    pub quality: String,
+    /// 用途建议: 开场 / 产品特写 / 使用场景 / 空镜 / 收尾
+    #[serde(default, rename = "use")]
+    pub use_hint: String,
 }
 
 // ---------------------------------------------------------------- 初剪规划
