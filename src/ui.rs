@@ -134,7 +134,7 @@ pub fn checkbox(on: bool, size: f32, t: &Theme) -> Div {
     if on {
         d.bg(t.accent).child(icon("check", size - 5., t.on_accent))
     } else {
-        d.border_1().border_color(t.text3).bg(gpui::rgba(0x00000040))
+        d.border_1().border_color(t.text3).bg(soft(t.panel, 0.7))
     }
 }
 

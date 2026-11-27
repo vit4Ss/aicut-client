@@ -187,6 +187,7 @@ fn main() {
                             }
                             if flags.iter().any(|f| f == "--extracts") {
                                 app.asset_tab = 1;
+                                app.go(Page::Workflow(Step::Assets), cx);
                             }
                             if flags.iter().any(|f| f == "--ref-page") {
                                 app.go(Page::Workflow(Step::Reference), cx);
