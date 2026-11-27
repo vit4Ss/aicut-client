@@ -38,6 +38,13 @@ impl fmt::Display for AiError {
             AiError::UnreadableLink(m) if !m.trim().is_empty() => write!(f, "{}，可导入本地参考片", m.trim().trim_end_matches(['。', '.'])),
             AiError::UnreadableLink(_) => write!(f, "暂时无法读取此链接，可导入本地参考片"),
             AiError::Network(m) => write!(f, "连不上后端：{m}"),
+            // the backend's own messages for these are written for users (docs/后端接口.md 错误)
+            AiError::Server { code, message, .. }
+                if !message.trim().is_empty()
+                    && matches!(code.as_str(), "service_unavailable" | "daily_limit" | "feature_disabled" | "account_disabled" | "upstream_error" | "not_implemented" | "no_links" | "too_many_links") =>
+            {
+                write!(f, "{}", message.trim())
+            }
             AiError::Server { status, code, message } => {
                 write!(f, "后端返回错误 {status}")?;
                 if !code.is_empty() {

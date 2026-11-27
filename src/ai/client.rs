@@ -146,6 +146,20 @@ impl RemoteAi {
     pub fn reference(&self, req: &ReferenceRequest) -> Result<ReferenceAnalysis, AiError> {
         self.post("reference/analyze", req)
     }
+
+    pub fn pricing(&self) -> Result<Pricing, AiError> {
+        self.get("pricing")
+    }
+
+    /// 抖音 share text → works with download addresses (docs/后端接口.md 18).
+    pub fn resolve_links(&self, req: &LinkResolveRequest) -> Result<LinkResolveResponse, AiError> {
+        self.post("link/resolve", req)
+    }
+
+    /// 关键词搜索 on 抖音 or the stock library (docs/后端接口.md 9).
+    pub fn search_videos(&self, req: &VideoSearchRequest) -> Result<VideoSearchResponse, AiError> {
+        self.post("videos/search", req)
+    }
 }
 
 fn parse<R: DeserializeOwned>(resp: Result<ureq::Response, ureq::Error>) -> Result<R, AiError> {

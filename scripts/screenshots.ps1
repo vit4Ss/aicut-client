@@ -96,7 +96,7 @@ Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
 
 # 参考片复刻: import screen, local analysis + matching, light theme, then the cut built from it.
 # Backend shots run against scripts/mock_backend.py (same contract as docs/后端接口.md).
-$mockArgs = 'scripts\mock_backend.py --port 8765 --fill "' + (Resolve-Path 'samples\ai_fill.mp4').Path + '" --preview "' + (Resolve-Path 'samples\参考 山野手冲.mp4').Path + '"'
+$mockArgs = 'scripts\mock_backend.py --port 8765 --fill "' + (Resolve-Path 'samples\ai_fill.mp4').Path + '" --preview "' + (Resolve-Path 'samples\参考 山野手冲.mp4').Path + '" --sample "' + (Resolve-Path 'samples\冲煮实拍 B.mp4').Path + '" --cover "' + (Resolve-Path "$img\pour_v.jpg").Path + '"'
 $mock = Start-Process -FilePath python -ArgumentList $mockArgs -PassThru -RedirectStandardOutput 'screenshots\mock.out.log' -RedirectStandardError 'screenshots\mock.err.log'
 Start-Sleep -Seconds 2
 function ShotApi($name, [string[]]$argv, $wait) {
@@ -131,4 +131,14 @@ Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
   Write-Host "reference now: $($p.reference.title) ($($p.reference.platform)) described=$($p.reference.described) voice=$($p.reference.voice.Count)"
   foreach ($a in $p.assets) { if ($a.ai) { Write-Host "  AI asset: $($a.name) $($a.status | ConvertTo-Json -Compress) $($a.duration)s" } }
 }
+
+# 素材库 online: 抖音 links (two readable, one private, one deleted), keyword search, 任务中心.
+$share = '7.43 复制打开抖音，看看【山野慢生活的作品】周末 https://v.douyin.com/iRk3x9Pq/ 3.21 https://v.douyin.com/iRm7Lw2A/ https://v.douyin.com/bad1/ https://www.douyin.com/video/gone7/'
+ShotApi 'library-link-dark' @('--theme', 'dark', '--link-import', $share) 8
+ShotApi 'library-link-import-light' @('--theme', 'light', '--link-import', $share, '--link-import-now') 14
+ShotApi 'library-find-douyin-dark' @('--theme', 'dark', '--find', '露营咖啡') 10
+ShotApi 'library-find-stock-light' @('--theme', 'light', '--find', 'coffee', '--find-stock', '--find-pick', '2') 14
+ShotApi 'library-tasks-dark' @('--theme', 'dark', '--screen', 'tasks') 8
+ShotApi 'library-after-online-dark' @('--theme', 'dark', '--screen', 'library', '--lib-select') 8
+python -c "import sqlite3,json,os,sys; sys.stdout.reconfigure(encoding='utf-8'); c=sqlite3.connect(os.path.join(os.environ['AICUT_HOME'],'素材库','library.db')); [print('task:', json.loads(d)['title'], json.dumps(json.loads(d)['state'], ensure_ascii=False), json.loads(d)['detail']) for (d,) in c.execute('select data from tasks')]; [print('item:', json.loads(d)['asset']['name'], json.loads(d)['source'], json.loads(d)['license']['kind'], json.loads(d)['asset']['path']) for (d,) in c.execute('select data from items')]"
 Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue

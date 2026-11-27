@@ -155,7 +155,9 @@ fn header(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>
                         .child(add_item("add-folder", "folder_open", "整个文件夹", "包括子文件夹里的", t).on_click(cx.listener(|this, _, _, cx| {
                             this.lib.menu = LibMenu::None;
                             this.lib_pick(true, false, cx);
-                        }))),
+                        })))
+                        .child(add_item("add-link", "link", "抖音链接", "粘贴一条或多条分享文本", t).on_click(cx.listener(|this, _, _, cx| this.open_link_import(cx))))
+                        .child(add_item("add-find", "search", "关键词搜索", "搜抖音、搜正版素材库", t).on_click(cx.listener(|this, _, _, cx| this.open_find(false, cx)))),
                 ),
             ))
         });
@@ -514,7 +516,7 @@ fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let entry = |id: &'static str, ic: &'static str, title: &'static str, sub: &'static str| {
         div()
             .id(id)
-            .w(px(200.))
+            .w(px(196.))
             .p(px(16.))
             .flex()
             .flex_col()
@@ -530,7 +532,7 @@ fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let importing = app.lib.importing > 0;
     div().flex_1().flex().items_center().justify_center().p(px(40.)).child(
         div()
-            .w(px(760.))
+            .w(px(920.))
             .py(px(48.))
             .flex()
             .flex_col()
@@ -549,7 +551,9 @@ fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                     .flex()
                     .gap(px(14.))
                     .child(entry("empty-files", "folder_plus", "本地文件", "选几个视频、图片或音频").on_click(cx.listener(|this, _, _, cx| this.lib_pick(false, false, cx))))
-                    .child(entry("empty-folder", "folder_open", "整个文件夹", "包括子文件夹里的").on_click(cx.listener(|this, _, _, cx| this.lib_pick(true, false, cx)))),
+                    .child(entry("empty-folder", "folder_open", "整个文件夹", "包括子文件夹里的").on_click(cx.listener(|this, _, _, cx| this.lib_pick(true, false, cx))))
+                    .child(entry("empty-link", "link", "抖音链接", "粘贴分享文本，下载到本机").on_click(cx.listener(|this, _, _, cx| this.open_link_import(cx))))
+                    .child(entry("empty-find", "search", "关键词搜索", "搜抖音、搜正版素材库").on_click(cx.listener(|this, _, _, cx| this.open_find(false, cx)))),
             ),
     )
 }

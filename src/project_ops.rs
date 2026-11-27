@@ -28,6 +28,9 @@ pub struct Inputs {
     /// 素材库: search box and the folder name being edited.
     pub lib_search: gpui::Entity<TextInput>,
     pub folder_name: gpui::Entity<TextInput>,
+    /// 从抖音链接导入: pasted share text. 关键词搜索: keywords.
+    pub link_text: gpui::Entity<TextInput>,
+    pub find_query: gpui::Entity<TextInput>,
     pub export_name: gpui::Entity<TextInput>,
     /// 参考片复刻: share link of the reference video.
     pub ref_link: gpui::Entity<TextInput>,
@@ -55,6 +58,8 @@ impl AicutApp {
             line: mk(cx, "输入这句旁白"),
             lib_search: mk(cx, "描述你要的画面，比如：杯口冒热气的特写，3 秒以内"),
             folder_name: mk(cx, "文件夹名称"),
+            link_text: mk(cx, "粘贴抖音分享文本，比如：7.43 复制打开抖音，看看【…的作品】… https://v.douyin.com/…/"),
+            find_query: mk(cx, "输入关键词，比如：露营咖啡"),
             export_name: mk(cx, "成片文件名"),
             ref_link: mk(cx, "粘贴抖音 / TikTok 分享链接"),
         };
@@ -140,10 +145,23 @@ impl AicutApp {
             InputEvent::Submit(s) => this.lib_search_now(s.trim().to_string(), cx),
             _ => {}
         }));
+        self.subs.push(cx.subscribe(&inputs.link_text, |this, _, e: &InputEvent, cx| match e {
+            InputEvent::Changed(s) => this.link_text_changed(s.clone(), cx),
+            InputEvent::Submit(_) => this.resolve_links(cx),
+            _ => {}
+        }));
+        self.subs.push(cx.subscribe(&inputs.find_query, |this, _, e: &InputEvent, cx| {
+            if let InputEvent::Submit(_) = e {
+                this.run_find(false, cx);
+            }
+        }));
         self.inputs = Some(inputs);
         self.refresh_projects();
         self.register_old_projects(cx);
         self.kick_lib_analysis(cx);
+        self.kick_downloads(cx);
+        self.kick_ai_analysis(cx);
+        self.refresh_account(cx);
     }
 
     pub fn inputs(&self) -> &Inputs {
@@ -179,7 +197,7 @@ impl AicutApp {
     pub fn retheme_inputs(&mut self, cx: &mut Context<Self>) {
         let t = Theme::of(self.mode);
         if let Some(i) = &self.inputs {
-            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link, &i.lib_search, &i.folder_name] {
+            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link, &i.lib_search, &i.folder_name, &i.link_text, &i.find_query] {
                 e.update(cx, |input, cx| {
                     input.set_theme(&t);
                     cx.notify();

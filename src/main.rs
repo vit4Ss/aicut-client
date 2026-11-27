@@ -7,6 +7,7 @@ mod assets;
 mod core;
 mod editor_ops;
 mod library_ops;
+mod online_ops;
 mod project_ops;
 mod reference_ops;
 mod screens;
@@ -40,6 +41,7 @@ fn parse_args() -> (Option<ThemeMode>, Page, Overlay, bool) {
         "settings" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::General)),
         "settings-ai" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::Ai)),
         "avatar" => (Page::Home(HomeTab::Home), Overlay::AvatarMenu),
+        "tasks" => (Page::Home(HomeTab::Library), Overlay::Tasks),
         _ => (Page::Home(HomeTab::Home), Overlay::None),
     };
     let adopted = get("--screen") == Some("reference-adopted");
@@ -106,12 +108,28 @@ fn main() {
                         app.lib_import(paths, false, cx);
                         app.go(Page::Home(HomeTab::Library), cx);
                     }
+                    // `--link-import <share text> [--link-import-now]`, `--find <keywords> [--find-stock] [--find-pick N]` (CI)
+                    if let Some(text) = all.iter().position(|x| x == "--link-import").and_then(|i| all.get(i + 1)).cloned() {
+                        app.go(Page::Home(HomeTab::Library), cx);
+                        app.open_link_import(cx);
+                        app.online.link.auto = all.iter().any(|x| x == "--link-import-now");
+                        app.inputs().link_text.clone().update(cx, |i, cx| i.set_text(text.clone(), cx));
+                        app.link_text_changed(text, cx);
+                    }
+                    if let Some(q) = all.iter().position(|x| x == "--find").and_then(|i| all.get(i + 1)).cloned() {
+                        app.go(Page::Home(HomeTab::Library), cx);
+                        app.open_find(all.iter().any(|x| x == "--find-stock"), cx);
+                        app.online.find.auto_pick = all.iter().position(|x| x == "--find-pick").and_then(|i| all.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(0);
+                        app.inputs().find_query.clone().update(cx, |i, cx| i.set_text(q, cx));
+                        app.run_find(false, cx);
+                    }
                     if all.iter().any(|x| x == "--lib-select") {
                         app.lib.sel = app.lib.items().first().map(|i| i.id().to_string());
                     }
                     if let Some(q) = all.iter().position(|x| x == "--lib-search").and_then(|i| all.get(i + 1)).cloned() {
                         app.go(Page::Home(HomeTab::Library), cx);
-                        app.inputs().lib_search.clone().update(cx, |i, cx| i.set_text(q, cx));
+                        app.inputs().lib_search.clone().update(cx, |i, cx| i.set_text(q.clone(), cx));
+                        app.lib_search_now(q, cx);
                     }
                     // `--open-latest [--generate]`: reopen the most recent project (and plan a first cut) — used by CI.
                     let flags: Vec<String> = std::env::args().collect();

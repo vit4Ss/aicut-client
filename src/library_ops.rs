@@ -672,6 +672,9 @@ impl AicutApp {
         self.lib.items().iter().filter(|i| self.lib.filter.matches(i) && !i.analyzed() && i.asset.kind != crate::core::model::AssetKind::Audio).collect()
     }
 
+    /// AI 分析 queue (next commit).
+    pub fn kick_ai_analysis(&mut self, _cx: &mut Context<Self>) {}
+
     pub fn go_library(&mut self, cx: &mut Context<Self>) {
         self.go(Page::Home(HomeTab::Library), cx);
     }

@@ -1,21 +1,49 @@
 #!/usr/bin/env python3
 """A stand-in for the AICut backend (docs/后端接口.md), for testing the client without the real service.
 
-    python scripts/mock_backend.py --port 8765 --fill <generated-shot.mp4> --preview <reference.mp4>
+    python scripts/mock_backend.py --port 8765 --fill <generated-shot.mp4> --preview <reference.mp4> \
+        --sample <any.mp4> --cover <any.jpg>
 
 Then point the client at it: 设置 · AI 与云端 → http://127.0.0.1:8765 (any token), or set AICUT_API_BASE.
 Implements: account, reference/analyze (link → shots + voice + preview_url), cut/plan (narration only),
-shots/fill + tasks/{id} (a few polls, then the --fill file). Links containing "bad" are unreadable.
+shots/fill + tasks/{id} (a few polls, then the --fill file), pricing, link/resolve and videos/search
+(downloads serve --sample with the work id appended, so every work is a different file; covers serve --cover).
+Links containing "bad" are private, "gone" deleted.
 """
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ARGS = None
 TASKS = {}
+TITLES = ["周末，带杯好咖啡上山", "一包装下整套咖啡器具", "手冲咖啡的三个误区", "山里的早晨", "露营早餐三件套", "折叠滤杯挂扣细节", "磨豆的声音太治愈了", "营地成品咖啡"]
+AUTHORS = ["山野慢生活", "装备控阿杰", "咖啡研究所", "周末去露营"]
+
+
+def work_id(link):
+    m = re.search(r"/video/(\d+)", link)
+    return m.group(1) if m else str(int(hashlib.md5(link.encode()).hexdigest()[:12], 16))
+
+
+def video(base, vid, n, source="douyin", download=False):
+    v = {"source": source, "id": vid, "title": TITLES[n % len(TITLES)], "duration": 15.0 + n % 4 * 7,
+         "width": 1080, "height": 1920, "author": {"name": AUTHORS[n % len(AUTHORS)], "followers": 800 + n * 1000},
+         "cover_url": f"{base}/files/cover.jpg?{vid}", "link": f"https://www.douyin.com/video/{vid}",
+         "stats": {"plays": 50000 + n * 7000, "likes": 3000 + n * 500, "comments": 40, "shares": 90}}
+    if source == "pexels":
+        v.update({"title": ["woman pouring coffee", "steaming cup of coffee", "mountain sunrise", "coffee beans close up"][n % 4],
+                  "width": 2160, "height": 3840, "link": f"https://www.pexels.com/video/{vid}/",
+                  "license": {"name": "Pexels 许可（可商用，无需署名）", "url": "https://www.pexels.com/zh-cn/license/"}})
+        v["author"] = {"name": ["Anna", "Taryn", "Pressmaster"][n % 3], "url": "https://www.pexels.com/@x"}
+    if download or source == "pexels":
+        v["download"] = {"url": f"{base}/files/dl/{vid}.mp4", "quality": "default", "width": 1080, "height": 1920,
+                         "expires_at": "2030-01-01T00:00:00Z", "headers": {"Referer": "https://www.douyin.com/"}}
+    return v
 
 
 def send_json(h, status, body):
@@ -41,6 +69,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/v1/account":
             return send_json(self, 200, {"name": "测试账号", "plan": "试用版", "credits": 980})
+        if self.path == "/v1/pricing":
+            return send_json(self, 200, {"credit_yuan": 0.1, "items": [
+                {"code": "analyze", "name": "AI 分析素材", "unit": "分钟", "price": 1, "min_charge": 1, "round_up": True, "enabled": True},
+                {"code": "video_search", "name": "关键词搜索", "unit": "次", "price": 0, "free_daily": 50, "free_left": 48, "enabled": True},
+                {"code": "link_resolve", "name": "抖音链接解析", "unit": "条", "price": 0, "free_daily": 100, "free_left": 96, "enabled": True},
+                {"code": "original_quality", "name": "抖音原画质", "unit": "条", "price": 1, "min_charge": 1, "enabled": True}]})
+        if self.path.startswith("/files/dl/") or self.path.startswith("/files/cover.jpg"):
+            path = ARGS.sample if self.path.startswith("/files/dl/") else ARGS.cover
+            if not path or not os.path.isfile(path):
+                return send_json(self, 404, {})
+            data = open(path, "rb").read()
+            if self.path.startswith("/files/dl/"):
+                data += b"\0" * 64 + self.path.encode()  # a different file per work
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4" if self.path.startswith("/files/dl/") else "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path.startswith("/v1/tasks/"):
             tid = self.path.rsplit("/", 1)[-1]
             n = TASKS.get(tid)
@@ -81,6 +128,32 @@ class Handler(BaseHTTPRequestHandler):
                 "voice": [{"text": "周末，带杯好咖啡", "start": 0.3}, {"text": "三分钟，山里也有热咖啡", "start": 7.3}],
                 "preview_url": f"{self.base()}/files/preview.mp4" if ARGS.preview else None,
             })
+        if self.path == "/v1/link/resolve":
+            links = req.get("links") or re.findall(r"https?://[\x21-\x7e]*douyin\.com[\x21-\x7e]*", req.get("text", ""))
+            if not links:
+                return send_json(self, 400, {"error": {"code": "no_links", "message": "没找到抖音链接"}})
+            items = []
+            for i, link in enumerate(dict.fromkeys(links)):
+                if "bad" in link:
+                    items.append({"input": link, "ok": False, "error": {"code": "private", "message": "作者设为私密，无法导入"}})
+                elif "gone" in link:
+                    items.append({"input": link, "ok": False, "error": {"code": "gone", "message": "作品不存在、已删除，或因版权限制无法观看"}})
+                else:
+                    vid = work_id(link)
+                    items.append({"input": link, "ok": True, "video": video(self.base(), vid, int(vid) % 8, download=True)})
+            return send_json(self, 200, {"items": items, "credits_used": 0})
+        if self.path == "/v1/videos/search":
+            src = req.get("source", "douyin")
+            page = req.get("page") or 1
+            seed = int(hashlib.md5((req.get("query", "") + src).encode()).hexdigest()[:6], 16)
+            if src == "stock":
+                items = [video(self.base(), str(seed + page * 100 + i), i, "pexels") for i in range(8)]
+                return send_json(self, 200, {"items": items, "next_page": page + 1 if page < 3 else None, "credits_used": 0, "cached": False})
+            items = [video(self.base(), str(7400000000000000000 + seed * 10 + i), i) for i in range(8)]
+            for i, it in enumerate(items):
+                if i % 3 == 0:
+                    it["tags"] = ["低粉爆款"]
+            return send_json(self, 200, {"items": items, "credits_used": 0, "cached": False})
         if self.path == "/v1/cut/plan":
             product = req.get("brief", {}).get("product") or "这套装备"
             return send_json(self, 200, {"clips": [], "voice": [
@@ -103,6 +176,8 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--fill", help="video returned by AI 补镜")
     ap.add_argument("--preview", help="video returned as the reference preview")
+    ap.add_argument("--sample", help="video served for every online download")
+    ap.add_argument("--cover", help="image served as every cover")
     ARGS = ap.parse_args()
     ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler).serve_forever()
 

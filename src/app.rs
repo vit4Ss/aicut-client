@@ -77,6 +77,12 @@ pub enum Overlay {
     None,
     AvatarMenu,
     Settings(SettingsCat),
+    /// 任务中心 drawer.
+    Tasks,
+    /// 从抖音链接导入.
+    LinkImport,
+    /// 关键词搜索 (抖音 / 正版素材库).
+    Find,
 }
 
 pub struct AicutApp {
@@ -123,6 +129,8 @@ pub struct AicutApp {
     pub rf: crate::reference_ops::RefState,
     /// 素材库 (library_ops.rs).
     pub lib: crate::library_ops::LibState,
+    /// Online footage, downloads, 任务中心, account (online_ops.rs).
+    pub online: crate::online_ops::OnlineState,
 }
 
 impl AicutApp {
@@ -142,6 +150,7 @@ impl AicutApp {
         }
         let mut app = Self {
             lib: Default::default(),
+            online: Default::default(),
             ed: Default::default(),
             xp: Default::default(),
             rf: Default::default(),
@@ -173,6 +182,7 @@ impl AicutApp {
             subs: Vec::new(),
         };
         app.open_library();
+        app.restore_tasks();
         app
     }
 
@@ -254,10 +264,11 @@ impl AicutApp {
             }
         }
 
-        let mut right = div().w(px(420.)).h_full().flex().items_center().justify_end().gap(px(16.));
+        let mut right = div().w(px(480.)).h_full().flex().items_center().justify_end().gap(px(12.));
         if matches!(self.page, Page::Workflow(_)) {
             right = right.child(div().text_size(px(12.)).text_color(t.text3).child("已自动保存"));
         }
+        right = right.child(crate::screens::online::titlebar_items(self, t, cx));
         if self.page == Page::Workflow(Step::Editor) {
             right = right.child(
                 crate::ui::button("tb-export", "导出", Some("download"), crate::ui::BtnKind::Primary, crate::ui::BtnSize::Sm, t)
@@ -339,6 +350,9 @@ impl Render for AicutApp {
             Overlay::None => None,
             Overlay::AvatarMenu => Some(home::avatar_menu(self, &t, cx).into_any_element()),
             Overlay::Settings(cat) => Some(settings::render(self, cat, window, &t, cx).into_any_element()),
+            Overlay::Tasks => Some(crate::screens::online::tasks_drawer(self, &t, cx).into_any_element()),
+            Overlay::LinkImport => Some(crate::screens::online::link_dialog(self, window, &t, cx).into_any_element()),
+            Overlay::Find => Some(crate::screens::online::find_dialog(self, window, &t, cx).into_any_element()),
         };
         let notice = self.notice.clone().map(|n| {
             div()

@@ -15,6 +15,9 @@ pub struct Account {
     pub plan_expires: Option<String>,
     #[serde(default)]
     pub credits: i64,
+    /// Credits held by unfinished long tasks.
+    #[serde(default)]
+    pub frozen: i64,
 }
 
 // ---------------------------------------------------------------- 素材理解
@@ -290,6 +293,204 @@ pub struct ReferenceShot {
     pub description: String,
 }
 
+// ---------------------------------------------------------------- 价格 (13)
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Pricing {
+    #[serde(default)]
+    pub credit_yuan: f64,
+    #[serde(default)]
+    pub items: Vec<PriceItem>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct PriceItem {
+    pub code: String,
+    #[serde(default)]
+    pub name: String,
+    /// 「分钟」「次」「条」…
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub price: f64,
+    #[serde(default)]
+    pub min_charge: f64,
+    #[serde(default)]
+    pub free_daily: i64,
+    #[serde(default)]
+    pub round_up: bool,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Free uses left today (when there is a daily allowance).
+    #[serde(default)]
+    pub free_left: Option<i64>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Pricing {
+    pub fn item(&self, code: &str) -> Option<&PriceItem> {
+        self.items.iter().find(|i| i.code == code)
+    }
+    /// Credits for `qty` units (docs/后端接口.md 13): free allowance first, whole units when `round_up`,
+    /// rounded up to whole credits, at least `min_charge`. None = the item is switched off.
+    pub fn quote(&self, code: &str, qty: f64) -> Option<i64> {
+        let it = self.item(code)?;
+        if !it.enabled {
+            return None;
+        }
+        let qty = if it.round_up { qty.ceil() } else { qty };
+        let free = it.free_left.unwrap_or(0).max(0) as f64;
+        let paid = (qty - free).max(0.);
+        if paid <= 0. {
+            return Some(0);
+        }
+        Some(((paid * it.price).ceil()).max(it.min_charge.ceil()) as i64)
+    }
+}
+
+// ---------------------------------------------------------------- 网上视频 (9 关键词搜索, 18 链接解析)
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct VideoAuthor {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub followers: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct VideoStats {
+    #[serde(default)]
+    pub plays: i64,
+    #[serde(default)]
+    pub likes: i64,
+    #[serde(default)]
+    pub comments: i64,
+    #[serde(default)]
+    pub shares: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct VideoLicense {
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+}
+
+/// Where to fetch the file: straight from the platform's CDN with these headers, until `expires_at`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct VideoDownload {
+    pub url: String,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub quality: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub size_bytes: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct OnlineVideo {
+    /// "douyin" | "pexels"
+    pub source: String,
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub author: VideoAuthor,
+    #[serde(default)]
+    pub duration: f64,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub cover_url: String,
+    #[serde(default)]
+    pub stats: Option<VideoStats>,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub link: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub license: Option<VideoLicense>,
+    #[serde(default)]
+    pub download: Option<VideoDownload>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LinkResolveRequest {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
+    /// "default" | "original"
+    pub quality: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ResolvedLink {
+    pub input: String,
+    pub ok: bool,
+    #[serde(default)]
+    pub video: Option<OnlineVideo>,
+    #[serde(default)]
+    pub error: Option<ErrorDetail>,
+    /// e.g. 原画质拿不到，已改用默认画质
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LinkResolveResponse {
+    pub items: Vec<ResolvedLink>,
+    #[serde(default)]
+    pub credits_used: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct VideoSearchRequest {
+    /// "douyin" | "stock"
+    pub source: String,
+    pub query: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub duration: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub orientation: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct VideoSearchResponse {
+    pub items: Vec<OnlineVideo>,
+    #[serde(default)]
+    pub next_page: Option<u32>,
+    #[serde(default)]
+    pub credits_used: i64,
+    #[serde(default)]
+    pub cached: bool,
+}
+
 // ---------------------------------------------------------------- errors
 
 /// Error body the backend returns with a non-2xx status: `{"error": {"code": "...", "message": "..."}}`.
@@ -298,7 +499,7 @@ pub struct ErrorBody {
     pub error: ErrorDetail,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct ErrorDetail {
     /// e.g. "unauthorized", "insufficient_credits", "unreadable_link", "rate_limited"
     pub code: String,
