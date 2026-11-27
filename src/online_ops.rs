@@ -197,7 +197,8 @@ impl AicutApp {
                     Ok(p) => app.online.pricing = Some(p),
                     Err(e) => {
                         log::info!("pricing: {e}");
-                        app.online.pricing_at = None;
+                        // try again in about a minute, not on every redraw
+                        app.online.pricing_at = Instant::now().checked_sub(Duration::from_secs(240));
                     }
                 }
                 cx.notify();

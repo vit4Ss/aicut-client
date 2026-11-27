@@ -162,6 +162,7 @@ impl AicutApp {
         self.kick_downloads(cx);
         self.kick_ai_analysis(cx);
         self.refresh_account(cx);
+        self.ensure_pricing(cx);
     }
 
     pub fn inputs(&self) -> &Inputs {

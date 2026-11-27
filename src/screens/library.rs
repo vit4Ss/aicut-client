@@ -1392,6 +1392,10 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     };
     let empty = app.lib.items().is_empty();
     let searching = app.lib.searching();
+    // prices on the AI 分析 buttons (refreshed at most every 5 minutes)
+    if app.online.pricing.is_none() && app.online.pricing_at.is_none() && app.ai().is_remote() {
+        cx.defer_in(window, |this, _, cx| this.ensure_pricing(cx));
+    }
     let vw = f32::from(window.viewport_size().width);
     let sel_item = app.lib.sel.as_deref().and_then(|id| app.lib.get(id));
     let sel_hit = app.lib.sel_hit.and_then(|i| app.lib.hits.get(i));
