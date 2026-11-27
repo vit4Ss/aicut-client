@@ -1,0 +1,17 @@
+{$AICUT_DOMAIN} {
+	encode gzip
+	# Key frames for AI 分析 are uploaded in one request.
+	request_body {
+		max_size 200MB
+	}
+	reverse_proxy server:8080 {
+		transport http {
+			read_timeout 5m
+			write_timeout 5m
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

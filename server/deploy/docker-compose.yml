@@ -1,0 +1,62 @@
+# AICut backend: server + PostgreSQL + Caddy (automatic HTTPS).
+#   cp .env.example .env    # fill in the values
+#   docker compose up -d --build
+#   docker compose run --rm server admin-create -username admin   # first admin (asks for the password)
+name: aicut
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aicut
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: aicut
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aicut -d aicut"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # not published to the host: only the server reaches it
+
+  server:
+    build:
+      context: ..
+      args:
+        VERSION: ${AICUT_VERSION:-dev}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      AICUT_DATABASE_URL: postgres://aicut:${POSTGRES_PASSWORD}@db:5432/aicut?sslmode=disable
+      AICUT_LISTEN: ":8080"
+      AICUT_PUBLIC_URL: https://${AICUT_DOMAIN:?set AICUT_DOMAIN in .env}
+      TIKHUB_API_KEY: ${TIKHUB_API_KEY:-}
+      TIKHUB_BASE_URL: ${TIKHUB_BASE_URL:-https://api.tikhub.io}
+      PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      AICUT_LOG_LEVEL: ${AICUT_LOG_LEVEL:-info}
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5" }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [server]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      AICUT_DOMAIN: ${AICUT_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  db:
+  caddy_data:
+  caddy_config:
