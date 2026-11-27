@@ -1,2 +1,5 @@
 /target
 *.log
+
+# Server secrets (provider keys, database password) stay on the server
+server/deploy/.env
