@@ -31,10 +31,10 @@ import (
 	"aicut/server/internal/billing"
 	"aicut/server/internal/config"
 	"aicut/server/internal/db"
-	"aicut/server/internal/pexels"
 	"aicut/server/internal/providers"
+	"aicut/server/internal/secrets"
 	"aicut/server/internal/tasks"
-	"aicut/server/internal/tikhub"
+	"aicut/server/internal/vendors"
 )
 
 var version = "dev"
@@ -108,12 +108,25 @@ func serve(cfg config.Config, log *slog.Logger) error {
 	bill := billing.New(pool)
 	queue := tasks.New(pool, bill, log)
 	// Task kinds (AI 分析, AI 生成) are registered here as they are built.
-	tik := tikhub.New(cfg.TikHubBase, cfg.TikHubKey, rec)
-	pex := pexels.New(cfg.PexelsBase, cfg.PexelsKey, rec)
+	var box *secrets.Box
+	if cfg.SecretKey == "" {
+		log.Warn("AICUT_SECRET_KEY is not set: provider keys can't be saved or used (generate one with: openssl rand -base64 32)")
+	} else {
+		key, err := secrets.ParseKey(cfg.SecretKey)
+		if err != nil {
+			return err
+		}
+		if box, err = secrets.New(key); err != nil {
+			return err
+		}
+	}
+	if ignored := config.Ignored(); len(ignored) > 0 {
+		log.Warn("ignored: provider keys and addresses are set in the admin console (服务商) now", "env", ignored)
+	}
+	vend := vendors.New(pool, box, rec)
 
-	apiSrv := api.New(pool, bill, queue, tik, pex, log)
-	adm := &admin.Admin{DB: pool, Bill: bill, Queue: queue, Log: log, Secure: cfg.SecureCookies(),
-		Providers: map[string]bool{"TikHub": tik.Configured(), "Pexels": pex.Configured()}}
+	apiSrv := api.New(pool, bill, queue, vend, log)
+	adm := &admin.Admin{DB: pool, Bill: bill, Queue: queue, Log: log, Secure: cfg.SecureCookies(), Vendors: vend}
 
 	mux := http.NewServeMux()
 	mux.Handle("/admin", adm.Handler())
@@ -135,7 +148,13 @@ func serve(cfg config.Config, log *slog.Logger) error {
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
-	log.Info("listening", "addr", cfg.Listen, "version", version, "tikhub", tik.Configured(), "pexels", pex.Configured())
+	status := []any{"addr", cfg.Listen, "version", version}
+	if list, err := vend.List(ctx); err == nil {
+		for _, v := range list {
+			status = append(status, v.Name, v.Status())
+		}
+	}
+	log.Info("listening", status...)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

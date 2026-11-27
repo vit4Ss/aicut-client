@@ -2,6 +2,7 @@
 # Daily database backup, keeps 14 days. Run from the host's crontab, e.g.
 #   15 4 * * * /opt/aicut/deploy/backup.sh >> /var/log/aicut-backup.log 2>&1
 set -eu
+umask 077
 cd "$(dirname "$0")"
 DIR=${AICUT_BACKUP_DIR:-/var/backups/aicut}
 mkdir -p "$DIR"

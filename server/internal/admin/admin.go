@@ -28,6 +28,7 @@ import (
 	"aicut/server/internal/accounts"
 	"aicut/server/internal/billing"
 	"aicut/server/internal/tasks"
+	"aicut/server/internal/vendors"
 )
 
 const cookieName = "aicut_admin"
@@ -40,8 +41,8 @@ type Admin struct {
 	Queue  *tasks.Queue
 	Log    *slog.Logger
 	Secure bool // Secure cookie (served over HTTPS)
-	// Which providers have a key configured (shown, never the key itself).
-	Providers map[string]bool
+	// Provider keys and addresses (「服务商」 page). Keys are write-only here: the page shows the last 4 characters.
+	Vendors *vendors.Store
 
 	fails sync.Map // ip → *failures
 }
@@ -101,6 +102,9 @@ func (a *Admin) Handler() http.Handler {
 	mux.Handle("POST /admin/tasks/{id}/cancel", a.require(a.taskCancel))
 	mux.Handle("GET /admin/costs", a.require(a.costsPage))
 	mux.Handle("GET /admin/logs", a.require(a.logsPage))
+	mux.Handle("GET /admin/vendors", a.require(a.vendorsPage))
+	mux.Handle("POST /admin/vendors/{name}", a.require(a.vendorSave))
+	mux.Handle("POST /admin/vendors/{name}/test", a.require(a.vendorTest))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Frame-Options", "DENY")
@@ -667,8 +671,53 @@ func (a *Admin) costsPage(w http.ResponseWriter, r *http.Request, s session) {
 			days = append(days, *t)
 		}
 	}
+	vend, _ := a.Vendors.List(ctx)
 	a.render(w, "costs", s, map[string]any{"Costs": costs, "Usage": usage, "Days": days, "Rate": rate, "Yuan": yuan,
-		"Providers": a.Providers})
+		"Vendors": vend})
+}
+
+// ---- providers (服务商)
+
+func (a *Admin) vendorsPage(w http.ResponseWriter, r *http.Request, s session) {
+	list, err := a.Vendors.List(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.render(w, "vendors", s, map[string]any{"Vendors": list, "HasBox": a.Vendors.Box != nil, "Msg": r.URL.Query().Get("msg")})
+}
+
+func (a *Admin) vendorSave(w http.ResponseWriter, r *http.Request, s session) {
+	name := r.PathValue("name")
+	e := vendors.Edit{
+		Enabled:  r.PostFormValue("enabled") == "1",
+		Base:     r.PostFormValue("base"),
+		NewKey:   r.PostFormValue("key"),
+		ClearKey: r.PostFormValue("clear") == "1",
+	}
+	what, err := a.Vendors.Update(r.Context(), name, s.Username, e)
+	if err != nil {
+		back(w, r, "/admin/vendors", err.Error())
+		return
+	}
+	if what == "" {
+		back(w, r, "/admin/vendors", "没有改动")
+		return
+	}
+	a.audit(r.Context(), s.AdminID, "改服务商", name, map[string]string{"改动": what})
+	back(w, r, "/admin/vendors", "已保存："+what+"。马上生效")
+}
+
+func (a *Admin) vendorTest(w http.ResponseWriter, r *http.Request, s session) {
+	name := r.PathValue("name")
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	msg, err := a.Vendors.Check(ctx, name)
+	if err != nil {
+		msg = "测试没通过：" + err.Error()
+	}
+	a.audit(r.Context(), s.AdminID, "测试服务商", name, map[string]string{"结果": msg})
+	back(w, r, "/admin/vendors", msg)
 }
 
 // ---- change log

@@ -1,5 +1,6 @@
-// Package config reads the server settings from environment variables.
-// Provider keys live only here (the server's environment), never in the client or the repository.
+// Package config reads the server settings from environment variables. The environment holds only what
+// the server needs to start: the database address and the master key. Provider keys (TikHub, Pexels…) are
+// entered in the admin console and stored encrypted with that master key (packages vendors, secrets).
 package config
 
 import (
@@ -15,10 +16,8 @@ type Config struct {
 	// Secure cookies for the admin console.
 	PublicURL string
 
-	TikHubKey  string
-	TikHubBase string
-	PexelsKey  string
-	PexelsBase string
+	// SecretKey (AICUT_SECRET_KEY, base64 of 32 bytes) seals the provider keys stored in the database.
+	SecretKey string
 
 	LogLevel string
 }
@@ -28,16 +27,24 @@ func FromEnv() (Config, error) {
 		DatabaseURL: os.Getenv("AICUT_DATABASE_URL"),
 		Listen:      env("AICUT_LISTEN", ":8080"),
 		PublicURL:   strings.TrimRight(os.Getenv("AICUT_PUBLIC_URL"), "/"),
-		TikHubKey:   os.Getenv("TIKHUB_API_KEY"),
-		TikHubBase:  strings.TrimRight(env("TIKHUB_BASE_URL", "https://api.tikhub.io"), "/"),
-		PexelsKey:   os.Getenv("PEXELS_API_KEY"),
-		PexelsBase:  strings.TrimRight(env("PEXELS_BASE_URL", "https://api.pexels.com"), "/"),
+		SecretKey:   os.Getenv("AICUT_SECRET_KEY"),
 		LogLevel:    env("AICUT_LOG_LEVEL", "info"),
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("AICUT_DATABASE_URL is not set")
 	}
 	return c, nil
+}
+
+// Ignored lists provider settings still set in the environment: they now live in the admin console.
+func Ignored() []string {
+	var out []string
+	for _, k := range []string{"TIKHUB_API_KEY", "TIKHUB_BASE_URL", "PEXELS_API_KEY", "PEXELS_BASE_URL"} {
+		if os.Getenv(k) != "" {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // SecureCookies reports whether the admin session cookie must be HTTPS-only.

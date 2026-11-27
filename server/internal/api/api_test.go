@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -17,9 +18,9 @@ import (
 	"aicut/server/internal/api"
 	"aicut/server/internal/billing"
 	"aicut/server/internal/dbtest"
-	"aicut/server/internal/pexels"
+	"aicut/server/internal/secrets"
 	"aicut/server/internal/tasks"
-	"aicut/server/internal/tikhub"
+	"aicut/server/internal/vendors"
 )
 
 const work = `{"aweme_detail": {"aweme_id": "7438291034567890123", "desc": "露营必备", "duration": 15000,
@@ -85,7 +86,17 @@ func setup(t *testing.T, tikKey string) *env {
 	t.Cleanup(th.Close)
 	t.Cleanup(px.Close)
 	bill := billing.New(pool)
-	s := api.New(pool, bill, tasks.New(pool, bill, log), tikhub.New(th.URL, tikKey, nil), pexels.New(px.URL, "pk", nil), log)
+	key := make([]byte, 32)
+	rand.Read(key)
+	box, _ := secrets.New(key)
+	vend := vendors.New(pool, box, nil)
+	if _, err := vend.Update(ctx, vendors.TikHub, "test", vendors.Edit{Enabled: true, Base: th.URL, NewKey: tikKey}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vend.Update(ctx, vendors.Pexels, "test", vendors.Edit{Enabled: true, Base: px.URL, NewKey: "pk-test-key"}); err != nil {
+		t.Fatal(err)
+	}
+	s := api.New(pool, bill, tasks.New(pool, bill, log), vend, log)
 	srv := httptest.NewServer(api.Logged(log, s.Handler()))
 	t.Cleanup(srv.Close)
 	u, err := accounts.Create(ctx, pool, "测试店铺", 5, "")

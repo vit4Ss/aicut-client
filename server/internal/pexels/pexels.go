@@ -104,7 +104,7 @@ func (c *Client) Search(ctx context.Context, p SearchParams) ([]media.Video, int
 		return nil, 0, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("pexels %d: %.200s", resp.StatusCode, raw)
+		return nil, 0, &statusErr{Status: resp.StatusCode, Body: string(raw)}
 	}
 	var r apiResult
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -181,3 +181,23 @@ func titleFromURL(u string) string {
 	}
 	return strings.Join(words, " ")
 }
+
+// Check runs a one-result search with the key and says whether it works.
+func (c *Client) Check(ctx context.Context) (string, error) {
+	_, _, err := c.Search(ctx, SearchParams{Query: "coffee", PerPage: 1})
+	if err == nil {
+		return "Key 可用", nil
+	}
+	var se *statusErr
+	if errors.As(err, &se) && (se.Status == http.StatusUnauthorized || se.Status == http.StatusForbidden) {
+		return "", errors.New("Pexels 不认这个 Key（无效或已停用）")
+	}
+	return "", fmt.Errorf("Pexels 没有正常回应：%v", err)
+}
+
+type statusErr struct {
+	Status int
+	Body   string
+}
+
+func (e *statusErr) Error() string { return fmt.Sprintf("pexels %d: %.200s", e.Status, e.Body) }

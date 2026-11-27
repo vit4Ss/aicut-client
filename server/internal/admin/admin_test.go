@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"context"
+	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,7 +18,9 @@ import (
 	"aicut/server/internal/admin"
 	"aicut/server/internal/billing"
 	"aicut/server/internal/dbtest"
+	"aicut/server/internal/secrets"
 	"aicut/server/internal/tasks"
+	"aicut/server/internal/vendors"
 )
 
 var csrfRe = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
@@ -28,7 +31,19 @@ func TestAdminFlow(t *testing.T) {
 	ctx := context.Background()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	bill := billing.New(pool)
-	a := &admin.Admin{DB: pool, Bill: bill, Queue: tasks.New(pool, bill, log), Log: log, Providers: map[string]bool{"TikHub": true}}
+	key := make([]byte, 32)
+	rand.Read(key)
+	box, _ := secrets.New(key)
+	a := &admin.Admin{DB: pool, Bill: bill, Queue: tasks.New(pool, bill, log), Log: log, Vendors: vendors.New(pool, box, nil)}
+	const pexKey = "pexels-secret-abcd1234"
+	px := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != pexKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"page": 1, "videos": []}`))
+	}))
+	defer px.Close()
 	srv := httptest.NewServer(a.Handler())
 	defer srv.Close()
 	if err := admin.CreateAdmin(ctx, pool, "boss", "short"); err == nil {
@@ -103,8 +118,39 @@ func TestAdminFlow(t *testing.T) {
 	if page := get("/admin/logs"); !strings.Contains(page, "调整积分") || !strings.Contains(page, "改价格") {
 		t.Fatal("audit log missing entries")
 	}
-	if page := get("/admin/costs"); !strings.Contains(page, "已配置") {
+	if page := get("/admin/costs"); !strings.Contains(page, "未配置") {
 		t.Fatal("costs page")
+	}
+
+	// 服务商: the key goes in encrypted, the page only ever shows the last 4 characters.
+	if page := get("/admin/vendors"); !strings.Contains(page, "TikHub") || !strings.Contains(page, "未配置") {
+		t.Fatalf("vendors page: %.300s", page)
+	}
+	if _, page := post("/admin/vendors/pexels", url.Values{"csrf": {csrf}, "base": {"ftp://x"}, "key": {pexKey}, "enabled": {"1"}}); !strings.Contains(page, "接口地址要填完整的网址") {
+		t.Fatalf("bad base accepted: %.300s", page)
+	}
+	_, page = post("/admin/vendors/pexels", url.Values{"csrf": {csrf}, "base": {px.URL}, "key": {" " + pexKey + " "}, "enabled": {"1"}})
+	if !strings.Contains(page, "已保存") || !strings.Contains(page, "尾号 1234") || strings.Contains(page, pexKey) {
+		t.Fatalf("save key: %.500s", page)
+	}
+	var sealed []byte
+	if err := pool.QueryRow(ctx, `select api_key from vendor_settings where name = 'pexels'`).Scan(&sealed); err != nil || strings.Contains(string(sealed), "secret") {
+		t.Fatalf("stored in clear: %v", err)
+	}
+	if _, page := post("/admin/vendors/pexels/test", url.Values{"csrf": {csrf}}); !strings.Contains(page, "Key 可用") {
+		t.Fatalf("test: %.300s", page)
+	}
+	if _, page := post("/admin/vendors/pexels", url.Values{"csrf": {csrf}, "base": {px.URL}, "key": {"wrong-key-9999"}, "enabled": {"1"}}); !strings.Contains(page, "尾号 9999") {
+		t.Fatalf("replace key: %.300s", page)
+	}
+	if _, page := post("/admin/vendors/pexels/test", url.Values{"csrf": {csrf}}); !strings.Contains(page, "不认这个 Key") {
+		t.Fatalf("bad key test: %.300s", page)
+	}
+	if page := get("/admin/logs"); !strings.Contains(page, "改服务商") || strings.Contains(page, pexKey) || strings.Contains(page, "wrong-key") {
+		t.Fatal("vendor audit log")
+	}
+	if page := get("/admin/costs"); !strings.Contains(page, "Pexels <span class=\"pos\">可用") {
+		t.Fatalf("costs vendor status: %.2000s", page)
 	}
 	if page := get("/admin/tasks"); !strings.Contains(page, "没有任务") {
 		t.Fatal("tasks page")

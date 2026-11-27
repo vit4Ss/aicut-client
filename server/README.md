@@ -2,7 +2,8 @@
 
 Go + PostgreSQL。给客户端提供 `/v1` 接口（约定见 `../docs/后端接口.md`），自带管理后台 `/admin`（价格、积分规则、用户、任务、成本和收入、操作日志）。设计说明见 `../docs/产品设计.md` 第 9 章。
 
-服务商的 Key（TikHub、Pexels……）只放在服务器的 `.env` 里，不进代码仓库，也不进客户端。
+服务商的 Key（TikHub、Pexels……）在管理后台「服务商」页填，加密后存在数据库里，不进代码仓库、不进客户端，也不写在 `.env` 里。
+`.env` 只放三项：域名、数据库密码、主密钥 `AICUT_SECRET_KEY`（加密服务商 Key 用）。数据库或备份泄露，没有主密钥也解不开 Key。
 
 ## 已经做了的
 
@@ -22,7 +23,8 @@ AI 分析、提示词搜索、配音等接口先返回 `501 not_implemented`，�
 export AICUT_DATABASE_URL=postgres://aicut@127.0.0.1:5432/aicut?sslmode=disable
 go run ./cmd/aicut-server admin-create -username admin        # 输入密码（至少 10 位）
 go run ./cmd/aicut-server user-create -name "测试店铺"         # 打印访问令牌，填进客户端「设置 · AI 与云端」
-TIKHUB_API_KEY=... PEXELS_API_KEY=... go run ./cmd/aicut-server   # 默认监听 :8080
+export AICUT_SECRET_KEY=$(openssl rand -base64 32)            # 本地开发随便生成一个
+go run ./cmd/aicut-server                                     # 默认监听 :8080，然后在后台「服务商」页填 Key
 ```
 
 管理后台：<http://127.0.0.1:8080/admin>
@@ -41,10 +43,15 @@ AICUT_TEST_DATABASE_URL=postgres://aicut@127.0.0.1:5432/aicut_test?sslmode=disab
 
 ```sh
 cd server/deploy
-cp .env.example .env          # 填域名、数据库密码、TikHub / Pexels 的 Key
+cp .env.example .env          # 填域名、数据库密码、主密钥（三项都用 openssl 生成）
+chmod 600 .env
 docker compose up -d --build
 docker compose run --rm server admin-create -username admin
 ```
+
+然后登录 `https://域名/admin` →「服务商」，填 TikHub、Pexels 的 Key，点「测试」确认能用。改 Key 马上生效，不用重启。
+
+主密钥 `AICUT_SECRET_KEY` 另外存一份。丢了或者换了：数据库不受影响，只是「服务商」页会显示「主密钥对不上」，把 Key 重新填一遍即可。
 
 升级：`git pull && docker compose up -d --build`（数据库结构自动升级）。
 

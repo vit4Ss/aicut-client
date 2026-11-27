@@ -26,6 +26,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}bu
 <a href="/admin/users" {{if or (eq .Page "users") (eq .Page "user") (eq .Page "token")}}class="on"{{end}}>用户</a>
 <a href="/admin/tasks" {{if eq .Page "tasks"}}class="on"{{end}}>任务</a>
 <a href="/admin/costs" {{if eq .Page "costs"}}class="on"{{end}}>成本和收入</a>
+<a href="/admin/vendors" {{if eq .Page "vendors"}}class="on"{{end}}>服务商</a>
 <a href="/admin/logs" {{if eq .Page "logs"}}class="on"{{end}}>操作日志</a>
 <span class="sp"></span><span>{{.S.Username}}</span>
 <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{.S.CSRF}}"><button>退出</button></form>
@@ -142,8 +143,8 @@ var pageSrc = map[string]string{
 {{else}}<tr><td colspan="12" class="note">没有任务</td></tr>{{end}}</table></div>{{end}}`,
 
 	"costs": `{{define "content"}}<h1>成本和收入（最近 14 天）</h1>
-<div class="card row"><span>服务商：</span>{{range $k, $v := .Providers}}<span>{{$k}} {{if $v}}<span class="pos">已配置</span>{{else}}<span class="neg">未配置</span>{{end}}</span>{{end}}
-<span class="note">（只显示有没有配置 Key，不显示内容）</span></div>
+<div class="card row"><span>服务商：</span>{{range .Vendors}}<span>{{.Title}} {{if .Ready}}<span class="pos">可用</span>{{else}}<span class="neg">{{.Status}}</span>{{end}}</span>{{end}}
+<a href="/admin/vendors">去设置</a></div>
 <p class="note">收入按 1 积分 = {{.Yuan}} 元折算；成本按 1 美元 = {{.Rate}} 元折算。TikHub 等单次成本是估算值，以服务商账单为准。</p>
 <h2>每天汇总</h2>
 <div class="card"><table><tr><th>日期</th><th>服务商成本（元）</th><th>积分收入（元）</th><th>毛利（元）</th></tr>
@@ -162,4 +163,24 @@ var pageSrc = map[string]string{
 <div class="card"><table><tr><th>时间</th><th>管理员</th><th>操作</th><th>对象</th><th>内容</th></tr>
 {{range .Logs}}<tr><td>{{time .CreatedAt}}</td><td>{{.Admin}}</td><td>{{.Action}}</td><td>{{.Target}}</td><td class="wrap note">{{.Detail}}</td></tr>
 {{else}}<tr><td colspan="5" class="note">没有记录</td></tr>{{end}}</table></div>{{end}}`,
+	"vendors": `{{define "content"}}<h1>服务商</h1>
+{{if not .HasBox}}<div class="msg" style="background:#fdecea;border-color:#f5c2c0">服务器没有设置主密钥 AICUT_SECRET_KEY，Key 存不进去，也用不了。在服务器的 .env 里加一行 AICUT_SECRET_KEY=（用 openssl rand -base64 32 生成），重启后再来填。</div>{{end}}
+<div class="card">
+<p class="note">Key 加密后存在数据库里（AES-256-GCM），解密用的主密钥只在服务器的 .env 里：数据库或备份泄露，Key 也不会泄露。<br>
+这里只能填、不能看：保存后只显示最后 4 位。改了马上生效，不用重启。接口地址留空就用默认地址。每次修改都记在操作日志里（不记 Key）。</p>
+<table><tr><th>服务商</th><th>用途</th><th>状态</th><th>接口地址</th><th>Key</th><th>启用</th><th></th></tr>
+{{range .Vendors}}<tr>
+<td><b>{{.Title}}</b></td><td class="wrap">{{.Use}}</td>
+<td>{{if .Ready}}<span class="pos">可用</span>{{else}}<span class="neg">{{.Status}}</span>{{end}}{{if .KeyHint}} · 尾号 {{.KeyHint}}{{end}}
+{{if .UpdatedAt}}<div class="note">{{time .UpdatedAt}} {{.UpdatedBy}}</div>{{end}}</td>
+<td><input form="v-{{.Name}}" type="text" name="base" value="{{.Base}}" placeholder="{{.DefaultBase}}" style="width:210px"></td>
+<td><input form="v-{{.Name}}" type="password" name="key" placeholder="{{if .KeyHint}}不换就留空{{else}}粘贴 Key{{end}}" autocomplete="new-password" style="width:210px">
+{{if .KeyHint}}<br><label class="note"><input form="v-{{.Name}}" type="checkbox" name="clear" value="1"> 删除 Key</label>{{end}}</td>
+<td><input form="v-{{.Name}}" type="checkbox" name="enabled" value="1" {{if .Enabled}}checked{{end}}></td>
+<td><div class="row"><form id="v-{{.Name}}" method="post" action="/admin/vendors/{{.Name}}"><input type="hidden" name="csrf" value="{{$.S.CSRF}}"><button class="primary">保存</button></form>
+<form method="post" action="/admin/vendors/{{.Name}}/test"><input type="hidden" name="csrf" value="{{$.S.CSRF}}"><button {{if not .KeyHint}}disabled{{end}}>测试</button></form></div></td>
+</tr>{{end}}</table></div>
+<p class="note">在哪里拿 Key：{{range .Vendors}}{{.Title}} <a href="{{.KeyURL}}" target="_blank" rel="noreferrer">{{.KeyURL}}</a>　{{end}}<br>
+主密钥丢了或换了：这里的状态会变成「主密钥对不上」，把 Key 重新填一遍就行，别的数据不受影响。</p>
+{{end}}`,
 }

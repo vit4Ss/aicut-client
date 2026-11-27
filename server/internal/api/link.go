@@ -31,7 +31,12 @@ type resolveItem struct {
 // POST /v1/link/resolve — 抖音 share links → work info + a download address the client fetches itself
 // (docs/产品设计.md 7.0.2a). Only resolved works are counted; refreshing an address within 24 h is free.
 func (s *Server) linkResolve(w http.ResponseWriter, r *http.Request, u accounts.User) {
-	if !s.TikHub.Configured() {
+	tik, err := s.Vendors.TikHubClient(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if tik == nil {
 		writeErr(w, http.StatusServiceUnavailable, "service_unavailable", "抖音链接解析暂时不可用")
 		return
 	}
@@ -80,9 +85,9 @@ func (s *Server) linkResolve(w http.ResponseWriter, r *http.Request, u accounts.
 		var v media.Video
 		var err error
 		if id := tikhub.AwemeID(l); id != "" {
-			v, err = s.TikHub.VideoByID(ctx, id)
+			v, err = tik.VideoByID(ctx, id)
 		} else {
-			v, err = s.TikHub.VideoByShareURL(ctx, l)
+			v, err = tik.VideoByShareURL(ctx, l)
 		}
 		items[i].Input = l
 		if err != nil {
@@ -105,7 +110,7 @@ func (s *Server) linkResolve(w http.ResponseWriter, r *http.Request, u accounts.
 			if !it.OK {
 				return
 			}
-			d, err := s.TikHub.OriginalURL(ctx, it.Video.ID)
+			d, err := tik.OriginalURL(ctx, it.Video.ID)
 			if err != nil {
 				it.Note = "拿不到原画质（蓝V账号和投流作品不提供），已用默认画质"
 				return

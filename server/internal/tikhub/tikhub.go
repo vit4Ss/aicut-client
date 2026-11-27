@@ -222,3 +222,51 @@ func (c *Client) Search(ctx context.Context, p SearchParams) ([]media.Video, err
 	}
 	return ParseSearch(data), nil
 }
+
+// Check asks TikHub for the account behind the key (an account endpoint, not a paid data call)
+// and says whether the key works, with the balance when TikHub reports one.
+func (c *Client) Check(ctx context.Context) (string, error) {
+	data, err := c.call(ctx, http.MethodGet, "/api/v1/tikhub/user/get_user_info", nil, nil, 0)
+	if err != nil {
+		var ue *UpstreamError
+		var se *statusError
+		switch {
+		case errors.As(err, &ue) && ue.Status == http.StatusUnauthorized, errors.As(err, &se) && se.Status == http.StatusForbidden:
+			return "", errors.New("TikHub 不认这个 Key（无效、过期或没有权限）")
+		case errors.As(err, &ue) && ue.Status == http.StatusPaymentRequired:
+			return "", errors.New("Key 有效，但 TikHub 账户余额不足")
+		}
+		return "", fmt.Errorf("TikHub 没有正常回应：%v", err)
+	}
+	if b, ok := findBalance(decode(data), 0); ok {
+		return "Key 可用，TikHub 余额 " + b, nil
+	}
+	return "Key 可用", nil
+}
+
+// findBalance looks for a "balance" field anywhere in the reply (the account payload is nested).
+func findBalance(v any, depth int) (string, bool) {
+	if depth > 4 {
+		return "", false
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		if b, ok := x["balance"]; ok {
+			if s := str(b); s != "" {
+				return s, true
+			}
+		}
+		for _, child := range x {
+			if s, ok := findBalance(child, depth+1); ok {
+				return s, true
+			}
+		}
+	case []any:
+		for _, child := range x {
+			if s, ok := findBalance(child, depth+1); ok {
+				return s, true
+			}
+		}
+	}
+	return "", false
+}

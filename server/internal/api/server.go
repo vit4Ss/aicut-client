@@ -17,26 +17,26 @@ import (
 
 	"aicut/server/internal/accounts"
 	"aicut/server/internal/billing"
-	"aicut/server/internal/pexels"
 	"aicut/server/internal/providers"
 	"aicut/server/internal/tasks"
-	"aicut/server/internal/tikhub"
+	"aicut/server/internal/vendors"
 )
 
 type Server struct {
-	DB     *pgxpool.Pool
-	Bill   *billing.Service
-	Queue  *tasks.Queue
-	TikHub *tikhub.Client
-	Pexels *pexels.Client
-	Log    *slog.Logger
+	DB    *pgxpool.Pool
+	Bill  *billing.Service
+	Queue *tasks.Queue
+	// Vendors holds the TikHub / Pexels keys and addresses (admin console 「服务商」); read per request,
+	// so a changed key works at once.
+	Vendors *vendors.Store
+	Log     *slog.Logger
 
 	searchCache *ttlCache // search results, 1 h
 	resolved    *ttlCache // user + 抖音 work resolved in the last 24 h: refreshing an expired address is free
 }
 
-func New(pool *pgxpool.Pool, bill *billing.Service, queue *tasks.Queue, tik *tikhub.Client, pex *pexels.Client, log *slog.Logger) *Server {
-	return &Server{DB: pool, Bill: bill, Queue: queue, TikHub: tik, Pexels: pex, Log: log,
+func New(pool *pgxpool.Pool, bill *billing.Service, queue *tasks.Queue, vend *vendors.Store, log *slog.Logger) *Server {
+	return &Server{DB: pool, Bill: bill, Queue: queue, Vendors: vend, Log: log,
 		searchCache: newCache(2000), resolved: newCache(200000)}
 }
 

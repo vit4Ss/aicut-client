@@ -182,3 +182,30 @@ func TestClientFallsBackToWeb(t *testing.T) {
 		t.Fatalf("bad key: %v", err)
 	}
 }
+
+func TestCheck(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/tikhub/user/get_user_info" {
+			w.WriteHeader(404)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer good":
+			w.Write([]byte(`{"code": 200, "data": {"user_data": {"email": "x@example.com", "balance": 12.5}}}`))
+		case "Bearer broke":
+			w.WriteHeader(http.StatusPaymentRequired)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	if msg, err := New(srv.URL, "good", nil).Check(context.Background()); err != nil || msg != "Key 可用，TikHub 余额 12.5" {
+		t.Fatalf("good: %q %v", msg, err)
+	}
+	if _, err := New(srv.URL, "bad", nil).Check(context.Background()); err == nil || !strings.Contains(err.Error(), "不认这个 Key") {
+		t.Fatalf("bad: %v", err)
+	}
+	if _, err := New(srv.URL, "broke", nil).Check(context.Background()); err == nil || !strings.Contains(err.Error(), "余额不足") {
+		t.Fatalf("broke: %v", err)
+	}
+}

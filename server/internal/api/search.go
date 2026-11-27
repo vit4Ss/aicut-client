@@ -74,14 +74,17 @@ func (s *Server) videosSearch(w http.ResponseWriter, r *http.Request, u accounts
 		writeErr(w, http.StatusBadRequest, "invalid_filter", "筛选条件不对")
 		return
 	}
+	var tik *tikhub.Client
+	var pex *pexels.Client
+	var verr error
 	switch req.Source {
 	case "douyin":
-		if !s.TikHub.Configured() {
+		if tik, verr = s.Vendors.TikHubClient(r.Context()); verr == nil && tik == nil {
 			writeErr(w, http.StatusServiceUnavailable, "service_unavailable", "热门搜索暂时不可用，可以粘贴链接或导入本地视频")
 			return
 		}
 	case "stock":
-		if !s.Pexels.Configured() {
+		if pex, verr = s.Vendors.PexelsClient(r.Context()); verr == nil && pex == nil {
 			writeErr(w, http.StatusServiceUnavailable, "service_unavailable", "正版素材库暂时不可用")
 			return
 		}
@@ -90,6 +93,10 @@ func (s *Server) videosSearch(w http.ResponseWriter, r *http.Request, u accounts
 		}
 	default:
 		writeErr(w, http.StatusBadRequest, "invalid_source", "来源只能是 douyin 或 stock")
+		return
+	}
+	if verr != nil {
+		s.internal(w, verr)
 		return
 	}
 
@@ -111,14 +118,14 @@ func (s *Server) videosSearch(w http.ResponseWriter, r *http.Request, u accounts
 	var res searchResp
 	var err error
 	if req.Source == "douyin" {
-		res.Items, err = s.TikHub.Search(ctx, tikhub.SearchParams{Query: req.Query, Days: req.Days, Label: lab.code, Duration: dur.code})
+		res.Items, err = tik.Search(ctx, tikhub.SearchParams{Query: req.Query, Days: req.Days, Label: lab.code, Duration: dur.code})
 		if lab.tag != "" {
 			for i := range res.Items {
 				res.Items[i].Tags = append(res.Items[i].Tags, lab.tag)
 			}
 		}
 	} else {
-		res.Items, res.NextPage, err = s.Pexels.Search(ctx, pexels.SearchParams{Query: req.Query, Orientation: req.Orientation,
+		res.Items, res.NextPage, err = pex.Search(ctx, pexels.SearchParams{Query: req.Query, Orientation: req.Orientation,
 			Page: req.Page, MinDur: dur.min, MaxDur: dur.max})
 	}
 	if err != nil {
