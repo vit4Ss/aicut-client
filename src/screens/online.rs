@@ -302,7 +302,7 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
     }
     // results
     let gap: f32 = 10.;
-    let w: f32 = ((960.0_f32 - 44. - gap * 4.) / 5.).floor();
+    let w: f32 = ((960.0_f32 - 44. - 12. - gap * 4.) / 5.).floor();
     let mut grid = div().flex().flex_wrap().gap(px(gap));
     for (i, v) in f.items.iter().enumerate() {
         let picked = f.picked.contains(&v.id);

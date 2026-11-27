@@ -141,6 +141,7 @@ ShotApi 'library-find-douyin-dark' @('--theme', 'dark', '--find', '露营咖啡'
 ShotApi 'library-find-stock-light' @('--theme', 'light', '--find', 'coffee', '--find-stock', '--find-pick', '2') 14
 ShotApi 'library-tasks-dark' @('--theme', 'dark', '--screen', 'tasks') 8
 ShotApi 'library-after-online-dark' @('--theme', 'dark', '--screen', 'library', '--lib-select') 8
+Shot 'library-playing-dark' @('--theme', 'dark', '--screen', 'library', '--lib-select', '--lib-play') 5
 # AI 分析 (confirmation, then everything through the mock), prompt search, extraction, the project's
 # 提取的片段, a first cut led by them, and the 授权检查 that holds the export of 抖音 footage.
 ShotApi 'library-analyze-dialog-dark' @('--theme', 'dark', '--screen', 'analyze') 8

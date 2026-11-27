@@ -219,7 +219,7 @@ impl Filter {
             Filter::All => true,
             Filter::Source(s) => it.source == *s,
             Filter::Folder(f) => it.folders.iter().any(|x| x == f),
-            Filter::Unanalyzed => matches!(it.ai, AiState::None | AiState::Failed(_)),
+            Filter::Unanalyzed => it.asset.kind != super::model::AssetKind::Audio && matches!(it.ai, AiState::None | AiState::Failed(_)),
             Filter::Analyzing => matches!(it.ai, AiState::Queued | AiState::Running(_)),
             Filter::Unconfirmed => it.license == License::Unconfirmed,
             Filter::Missing => it.missing,

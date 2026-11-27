@@ -558,6 +558,55 @@ fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     )
 }
 
+// ---------------------------------------------------------------- preview
+
+/// The detail panel's picture: the live preview while this range plays, else `still`, with a play button and
+/// the time.
+fn stage_view(app: &AicutApp, id: &str, start: f64, end: f64, still: Option<PathBuf>, h: f32, label: Option<String>, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let playing_here = app.lib.play_range.as_ref().is_some_and(|(i, a, b)| i == id && (*a - start).abs() < 1e-6 && (*b - end).abs() < 1e-6);
+    let live = app.lib.playing.is_some() && playing_here;
+    let mut stage = div().relative().w_full().h(px(h)).flex_none().rounded(px(10.)).overflow_hidden().bg(t.stage);
+    match (&app.lib.play_frame, still) {
+        (Some(f), _) if playing_here => stage = stage.child(img(f.clone()).size_full().object_fit(ObjectFit::Contain)),
+        (_, Some(p)) => stage = stage.child(img(p).size_full().object_fit(ObjectFit::Contain)),
+        _ => stage = stage.flex().items_center().justify_center().child(icon("film", 30., t.text3)),
+    }
+    if let Some(l) = label {
+        stage = stage.child(badge(l).absolute().top(px(8.)).left(px(8.)));
+    }
+    let pos = if playing_here { app.lib.play_pos } else { start };
+    let frac = if end > start { ((pos - start) / (end - start)).clamp(0., 1.) as f32 } else { 0. };
+    let (pid, a, b) = (id.to_string(), start, end);
+    stage.child(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(34.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .bg(gpui::rgba(0x00000080))
+            .child(
+                div()
+                    .id("lib-play")
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(gpui::rgba(0xffffff26)))
+                    .child(icon(if live { "pause" } else { "play" }, 14., gpui::rgb(0xffffff)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.lib_play(&pid, a, b, cx))),
+            )
+            .child(div().text_size(px(12.)).text_color(gpui::rgb(0xffffff)).child(format!("{} / {}", fmt_secs(pos), fmt_secs(end))))
+            .child(div().flex_1().h(px(3.)).rounded(px(2.)).bg(gpui::rgba(0xffffff40)).child(div().h_full().w(relative(frac)).rounded(px(2.)).bg(gpui::rgb(0xffffff)))),
+    )
+}
+
 // ---------------------------------------------------------------- detail panel
 
 fn info_row(k: &'static str, v: impl Into<SharedString>, t: &Theme) -> Div {
@@ -592,6 +641,7 @@ fn seg_row(app: &AicutApp, it: &LibItem, s: &Segment, t: &Theme, cx: &mut Contex
         .when(on, |d| d.bg(t.raised))
         .hover(|d| d.bg(t.raised))
         .on_click(cx.listener(move |this, _, _, cx| {
+            this.lib_stop(cx);
             this.lib.sel_seg = Some(sid.clone());
             cx.notify();
         }))
@@ -632,17 +682,22 @@ fn license_menu(app: &AicutApp, bulk: bool, current: Option<&License>, t: &Theme
 fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let used = usage(app).get(it.id()).copied().unwrap_or(0);
     let seg = app.lib.sel_seg.as_deref().and_then(|s| it.asset.segments.iter().find(|x| x.id == s));
-    // preview: the selected segment's frame, else the poster
+    // preview: the selected segment (or the whole file), its frame until it plays
     let pic = seg.and_then(|s| s.thumb.clone()).or_else(|| it.asset.poster.clone());
-    let mut stage = div().relative().w_full().h(px(190.)).flex_none().rounded(px(10.)).overflow_hidden().bg(t.stage);
-    stage = match pic {
-        Some(p) => stage.child(img(p).size_full().object_fit(ObjectFit::Contain)),
-        None => stage.flex().items_center().justify_center().child(icon("film", 30., t.text3)),
-    };
-    if let Some(s) = seg {
+    let (a0, b0) = seg.map(|s| (s.start, s.end)).unwrap_or((0., it.asset.duration));
+    let label = seg.map(|s| {
         let n = it.asset.segments.iter().position(|x| x.id == s.id).unwrap_or(0) + 1;
-        stage = stage.child(badge(format!("片段 {n} · {}–{}", fmt_secs(s.start), fmt_secs(s.end))).absolute().top(px(8.)).left(px(8.)));
-    }
+        format!("片段 {n} · {}–{}", fmt_secs(s.start), fmt_secs(s.end))
+    });
+    let stage = if it.asset.kind == AssetKind::Image {
+        let mut s = div().relative().w_full().h(px(190.)).flex_none().rounded(px(10.)).overflow_hidden().bg(t.stage);
+        if let Some(p) = pic {
+            s = s.child(img(p).size_full().object_fit(ObjectFit::Contain));
+        }
+        s
+    } else {
+        stage_view(app, it.id(), a0, b0, pic, 190., label, t, cx)
+    };
 
     let a = &it.asset;
     let mut meta = vec![fmt_duration(a.duration)];
@@ -1123,6 +1178,9 @@ fn results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .cursor_pointer()
                 .hover(|d| d.bg(t.raised))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.lib.sel_hit != Some(i) {
+                        this.lib_stop(cx);
+                    }
                     this.lib.sel_hit = Some(i);
                     cx.notify();
                 }))
@@ -1215,11 +1273,7 @@ fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) ->
     let Some(it) = app.lib.get(&h.id) else { return div() };
     let seg = it.asset.segments.iter().find(|s| s.id == h.seg);
     let pic = seg.and_then(|s| s.thumb.clone()).or_else(|| it.asset.poster.clone());
-    let mut stage = div().relative().w_full().h(px(260.)).flex_none().rounded(px(10.)).overflow_hidden().bg(t.stage);
-    if let Some(p) = pic {
-        stage = stage.child(img(p).size_full().object_fit(ObjectFit::Contain));
-    }
-    stage = stage.child(badge(format!("{}–{}", fmt_secs(h.start), fmt_secs(h.end))).absolute().top(px(8.)).left(px(8.)));
+    let stage = stage_view(app, &h.id, h.start, h.end, pic, 260., Some("只播这一段".into()), t, cx);
     let desc = seg.map(|s| if s.described() { s.description.clone() } else { s.label.clone() }).unwrap_or_default();
     let open_id = h.id.clone();
     let seg_id = h.seg.clone();

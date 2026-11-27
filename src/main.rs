@@ -134,7 +134,13 @@ fn main() {
                         }
                     }
                     if all.iter().any(|x| x == "--lib-select") {
-                        app.lib.sel = app.lib.items().first().map(|i| i.id().to_string());
+                        // the newest video (so `--lib-play` has something to play)
+                        let it = app.lib.items().iter().find(|i| i.asset.kind == crate::core::model::AssetKind::Video && i.asset.is_ready()).or(app.lib.items().first());
+                        let pick = it.map(|i| (i.id().to_string(), i.asset.duration));
+                        app.lib.sel = pick.as_ref().map(|p| p.0.clone());
+                        if let Some((id, d)) = pick.filter(|_| all.iter().any(|x| x == "--lib-play")) {
+                            app.lib_play(&id, 0., d, cx);
+                        }
                     }
                     if let Some(q) = all.iter().position(|x| x == "--lib-search").and_then(|i| all.get(i + 1)).cloned() {
                         app.go(Page::Home(HomeTab::Library), cx);

@@ -47,6 +47,14 @@ pub struct LibState {
     pub sel_hit: Option<usize>,
     /// When a menu closed by a click outside it (so the same click on its button does not reopen it).
     pub menu_closed: Option<(LibMenu, std::time::Instant)>,
+    // ---- preview of an item, a segment or a search result
+    pub playing: Option<crate::core::preview::Playback>,
+    /// (item id, start, end) being played.
+    pub play_range: Option<(String, f64, f64)>,
+    pub play_frame: Option<std::sync::Arc<gpui::RenderImage>>,
+    /// Position inside the file, seconds.
+    pub play_pos: f64,
+    pub play_gen: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -601,8 +609,115 @@ impl AicutApp {
         .detach();
     }
 
+    // ------------------------------------------------------------------ preview
+
+    /// Play `start..end` of an item in the detail panel (with sound). Playing again stops.
+    pub fn lib_play(&mut self, id: &str, start: f64, end: f64, cx: &mut Context<Self>) {
+        if self.lib.playing.is_some() {
+            return self.lib_stop(cx);
+        }
+        let Some(it) = self.lib.get(id) else { return };
+        let Some(tools) = self.tools.clone() else {
+            return self.notify_user("找不到 FFmpeg，无法播放", true, cx);
+        };
+        if it.missing {
+            return self.notify_user("文件找不到了，先重新定位", true, cx);
+        }
+        let a = &it.asset;
+        let mut p = self.store_free_project(a);
+        let (start, end) = (start.max(0.), if end > start { end } else { a.duration.max(start + 0.5) });
+        p.timeline.clips = vec![crate::core::model::Clip { id: "c".into(), asset_id: a.id.clone(), src_in: start, src_out: end, locked: false, ai: false }];
+        match crate::core::preview::Playback::start(&tools, &p, 0., 640, 30, true) {
+            Ok(pb) => {
+                self.lib.playing = Some(pb);
+                self.lib.play_range = Some((id.to_string(), start, end));
+                self.lib.play_pos = start;
+                self.lib.play_gen += 1;
+                let gen = self.lib.play_gen;
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(Duration::from_millis(15)).await;
+                    if !this.update(cx, |app, cx| app.lib_play_tick(gen, cx)).unwrap_or(false) {
+                        break;
+                    }
+                })
+                .detach();
+                cx.notify();
+            }
+            Err(e) => self.notify_user(format!("{e:#}"), true, cx),
+        }
+    }
+
+    /// A throwaway project holding one asset, shaped like it (for previews).
+    fn store_free_project(&self, a: &Asset) -> Project {
+        use crate::core::model::Aspect;
+        let aspect = if a.width > a.height { Aspect::Landscape } else if a.width < a.height { Aspect::Portrait } else { Aspect::Square };
+        Project {
+            version: crate::core::model::PROJECT_VERSION,
+            id: "preview".into(),
+            name: String::new(),
+            created: chrono::Local::now(),
+            modified: chrono::Local::now(),
+            brief: crate::core::model::Brief { aspect, ..Default::default() },
+            assets: vec![a.clone()],
+            pinned: Vec::new(),
+            timeline: Default::default(),
+            exports: Vec::new(),
+            reference: None,
+            extracts: Vec::new(),
+        }
+    }
+
+    pub fn lib_stop(&mut self, cx: &mut Context<Self>) {
+        if self.lib.playing.take().is_some() {
+            self.lib.play_gen += 1;
+        }
+        self.lib.play_range = None;
+        if let Some(old) = self.lib.play_frame.take() {
+            cx.defer(move |cx| cx.drop_image(old, None));
+        }
+        cx.notify();
+    }
+
+    fn lib_play_tick(&mut self, gen: u64, cx: &mut Context<Self>) -> bool {
+        use crate::core::preview::Tick;
+        if self.lib.play_gen != gen {
+            return false;
+        }
+        let here = self.page == Page::Home(HomeTab::Library) && matches!(self.overlay, crate::app::Overlay::None | crate::app::Overlay::Tasks);
+        let Some(pb) = self.lib.playing.as_mut().filter(|_| here) else {
+            self.lib_stop(cx);
+            return false;
+        };
+        let size = pb.size;
+        match pb.tick() {
+            Tick::Waiting => true,
+            Tick::Frame { time, frame } => {
+                if let Some(img) = frame.and_then(|f| crate::editor_ops::render_image(size, f)) {
+                    if let Some(old) = self.lib.play_frame.replace(img) {
+                        cx.defer(move |cx| cx.drop_image(old, None));
+                    }
+                }
+                self.lib.play_pos = self.lib.play_range.as_ref().map(|r| r.1).unwrap_or(0.) + time;
+                cx.notify();
+                true
+            }
+            Tick::Ended => {
+                self.lib.playing = None;
+                self.lib.play_gen += 1;
+                cx.notify();
+                false
+            }
+            Tick::Failed(e) => {
+                self.lib_stop(cx);
+                self.notify_user(format!("播放失败：{e}"), true, cx);
+                false
+            }
+        }
+    }
+
     pub fn lib_select(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.lib.sel.as_deref() != Some(id) {
+            self.lib_stop(cx);
             self.lib.sel = Some(id.to_string());
             self.lib.sel_seg = None;
             self.lib.menu = LibMenu::None;

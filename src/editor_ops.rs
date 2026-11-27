@@ -64,7 +64,7 @@ impl Default for EditState {
 }
 
 /// Wrap a BGRA frame from the preview decoder as an image GPUI can draw.
-fn render_image(size: (u32, u32), bgra: Vec<u8>) -> Option<Arc<RenderImage>> {
+pub(crate) fn render_image(size: (u32, u32), bgra: Vec<u8>) -> Option<Arc<RenderImage>> {
     let buf = image::RgbaImage::from_raw(size.0, size.1, bgra)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }

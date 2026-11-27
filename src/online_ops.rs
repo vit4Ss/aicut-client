@@ -282,6 +282,7 @@ impl AicutApp {
                     }
                     Err(e) => m.error = Some(e.to_string()),
                 }
+                app.fetch_covers(cx);
                 if app.online.link.auto && !app.online.link.rows.is_empty() {
                     app.online.link.auto = false;
                     app.import_links(cx);
@@ -412,11 +413,9 @@ impl AicutApp {
     /// Download the result covers into the cache (the window shows local files only).
     fn fetch_covers(&mut self, cx: &mut Context<Self>) {
         let dir = self.store.cache_dir.join("covers");
-        let want: Vec<(String, PathBuf)> = self
-            .online
-            .find
-            .items
-            .iter()
+        let videos: Vec<&OnlineVideo> = self.online.find.items.iter().chain(self.online.link.rows.iter().filter_map(|r| r.video.as_ref())).collect();
+        let want: Vec<(String, PathBuf)> = videos
+            .into_iter()
             .filter(|v| !v.cover_url.is_empty() && !self.online.find.covers.contains_key(&v.cover_url))
             .map(|v| {
                 use sha2::Digest;
