@@ -56,8 +56,21 @@ Shot 'real-projects-light' @('--theme', 'light', '--screen', 'projects') 8
 Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
   $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
   Write-Host "project: $($p.name)"
-  foreach ($a in $p.assets) { Write-Host "  asset $($a.name): $($a.status | ConvertTo-Json -Compress) segments=$($a.segments.Count)" }
+  foreach ($a in $p.assets) { Write-Host "  asset $($a.name): $($a.status | ConvertTo-Json -Compress) segments=$($a.segments.Count) lib=$($a.lib)" }
 }
+
+# 素材库: what the project import put there, then a whole folder (with a subfolder and a duplicate) imported
+# into the library only, the detail panel, and a search.
+New-Item -ItemType Directory -Force -Path 'samples\拍摄\第二天' | Out-Null
+Copy-Item 'samples\冲煮实拍 B.mp4' 'samples\拍摄\冲煮实拍 B 副本.mp4'
+Copy-Item "$imgeans_h.jpg" 'samples\拍摄\第二天\磨豆.jpg'
+Copy-Item 'samples\配乐.wav' 'samples\拍摄\第二天\配乐.wav'
+Set-Content 'samples\拍摄\说明.txt' 'not media'
+Shot 'library-dark' @('--theme', 'dark', '--screen', 'library') 8
+Shot 'library-import-light' @('--theme', 'light', '--lib-import', (Resolve-Path 'samples\拍摄').Path) 20
+Shot 'library-detail-dark' @('--theme', 'dark', '--screen', 'library', '--lib-select') 8
+Shot 'library-search-dark' @('--theme', 'dark', '--lib-search', '冲煮 3 秒以内') 8
+python -c "import sqlite3,json,os,sys; sys.stdout.reconfigure(encoding='utf-8'); c=sqlite3.connect(os.path.join(os.environ['AICUT_HOME'],'素材库','library.db')); [print('library:', json.loads(d)['asset']['name'], json.dumps(json.loads(d)['asset']['status']), len(json.loads(d)['asset'].get('segments',[])), json.loads(d)['source'], json.loads(d)['license']['kind']) for (d,) in c.execute('select data from items')]"
 
 Shot 'real-editor-dark' @('--theme', 'dark', '--open-latest', '--generate') 12
 Shot 'real-editor-light' @('--theme', 'light', '--open-latest') 10

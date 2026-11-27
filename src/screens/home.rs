@@ -80,10 +80,10 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
         .child(icon("chev_down", 14., t.text3));
 
     let items = [
-        ("nav-home", "film", HomeTab::Home),
+        ("nav-home", "grid", HomeTab::Home),
         ("nav-projects", "folder_open", HomeTab::Projects),
+        ("nav-library", "film", HomeTab::Library),
         ("nav-refs", "link", HomeTab::Refs),
-        ("nav-cloud", "cloud", HomeTab::Cloud),
         ("nav-brand", "shield", HomeTab::Brand),
     ];
     let mut nav = div().flex().flex_col().gap(px(4.));
@@ -382,6 +382,7 @@ pub fn render(app: &AicutApp, tab: HomeTab, window: &Window, t: &Theme, cx: &mut
     let main = match tab {
         HomeTab::Home => home_main(app, window, t, cx),
         HomeTab::Projects => projects_page(app, window, t, cx),
+        HomeTab::Library => crate::screens::library::render(app, window, t, cx),
         other => coming_soon(other, t),
     };
     div().size_full().flex().child(sidebar(app, tab, t, cx)).child(main)

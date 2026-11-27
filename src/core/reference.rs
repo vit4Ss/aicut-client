@@ -395,7 +395,7 @@ mod tests {
             "id": "a1", "name": "营地.mp4", "path": "/x/营地.mp4", "kind": "Video", "status": "Ready", "duration": 60.0
         }))
         .unwrap();
-        a.segments = segs.iter().map(|(id, s, e, label)| Segment { id: (*id).into(), asset_id: "a1".into(), start: *s, end: *e, label: (*label).into(), tags: vec![], thumb: None }).collect();
+        a.segments = segs.iter().map(|(id, s, e, label)| Segment { id: (*id).into(), asset_id: "a1".into(), start: *s, end: *e, label: (*label).into(), ..Default::default() }).collect();
         p.assets = vec![a];
         p.pinned = pinned.iter().map(|s| s.to_string()).collect();
         p

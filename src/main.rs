@@ -6,6 +6,7 @@ mod app;
 mod assets;
 mod core;
 mod editor_ops;
+mod library_ops;
 mod project_ops;
 mod reference_ops;
 mod screens;
@@ -30,6 +31,7 @@ fn parse_args() -> (Option<ThemeMode>, Page, Overlay, bool) {
     };
     let (page, overlay) = match get("--screen").unwrap_or("home") {
         "projects" => (Page::Home(HomeTab::Projects), Overlay::None),
+        "library" => (Page::Home(HomeTab::Library), Overlay::None),
         "home" => (Page::Home(HomeTab::Home), Overlay::None),
         "assets" => (Page::Workflow(Step::Assets), Overlay::None),
         "reference" | "reference-adopted" => (Page::Workflow(Step::Reference), Overlay::None),
@@ -96,6 +98,20 @@ fn main() {
                     }
                     if let Some(paths) = import.clone() {
                         app.import_paths(paths, cx);
+                    }
+                    // `--lib-import a.mp4 folder …`: import into the 素材库 only; `--lib-search <prompt>`: search it (CI).
+                    let all: Vec<String> = std::env::args().collect();
+                    if let Some(i) = all.iter().position(|x| x == "--lib-import") {
+                        let paths: Vec<std::path::PathBuf> = all[i + 1..].iter().take_while(|x| !x.starts_with("--")).map(Into::into).collect();
+                        app.lib_import(paths, false, cx);
+                        app.go(Page::Home(HomeTab::Library), cx);
+                    }
+                    if all.iter().any(|x| x == "--lib-select") {
+                        app.lib.sel = app.lib.items().first().map(|i| i.id().to_string());
+                    }
+                    if let Some(q) = all.iter().position(|x| x == "--lib-search").and_then(|i| all.get(i + 1)).cloned() {
+                        app.go(Page::Home(HomeTab::Library), cx);
+                        app.inputs().lib_search.clone().update(cx, |i, cx| i.set_text(q, cx));
                     }
                     // `--open-latest [--generate]`: reopen the most recent project (and plan a first cut) — used by CI.
                     let flags: Vec<String> = std::env::args().collect();

@@ -148,9 +148,14 @@ fn file_list(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>)
     }
     col = col.child(rows);
     col.child(
-        button("import", "导入素材", Some("plus"), BtnKind::Secondary, BtnSize::Sm, t)
+        button("from-lib", "从素材库添加", Some("film"), BtnKind::Secondary, BtnSize::Sm, t)
             .w_full()
             .mt(px(6.))
+            .on_click(cx.listener(|this, _, _, cx| this.go_library(cx))),
+    )
+    .child(
+        button("import", "导入素材", Some("plus"), BtnKind::Secondary, BtnSize::Sm, t)
+            .w_full()
             .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
     )
 }

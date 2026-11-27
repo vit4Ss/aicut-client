@@ -127,3 +127,56 @@ pub fn badge(text: impl Into<SharedString>) -> Div {
         .text_size(px(12.))
         .child(text.into())
 }
+
+/// A square check box (multi-select on cards and result rows).
+pub fn checkbox(on: bool, size: f32, t: &Theme) -> Div {
+    let d = div().size(px(size)).flex_none().rounded(px(4.)).flex().items_center().justify_center();
+    if on {
+        d.bg(t.accent).child(icon("check", size - 5., t.on_accent))
+    } else {
+        d.border_1().border_color(t.text3).bg(gpui::rgba(0x00000040))
+    }
+}
+
+/// A small rounded label with a tinted background (授权 / 状态 tags).
+pub fn tag(text: impl Into<SharedString>, fg: Rgba, bg: Rgba) -> Div {
+    div().h(px(20.)).px(px(6.)).flex().flex_none().items_center().rounded(px(4.)).bg(bg).text_color(fg).text_size(px(12.)).child(text.into())
+}
+
+/// Soft background of a colour, for tags.
+pub fn soft(c: Rgba, alpha: f32) -> Rgba {
+    Rgba { a: alpha, ..c }
+}
+
+/// The floating panel of a dropdown menu. Put it inside `gpui::deferred(...)` so it paints on top.
+pub fn menu_panel(t: &Theme) -> Div {
+    div()
+        .min_w(px(160.))
+        .p(px(4.))
+        .flex()
+        .flex_col()
+        .bg(t.pop_bg)
+        .border_1()
+        .border_color(t.pop_line)
+        .rounded(px(10.))
+        .shadow_lg()
+}
+
+pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, t: &Theme) -> Stateful<Div> {
+    let mut d = div()
+        .id(id)
+        .h(px(32.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(6.))
+        .text_size(px(13.))
+        .cursor_pointer()
+        .hover(|s| s.bg(t.pop_ctl))
+        .child(div().flex_1().child(label.into()));
+    if on {
+        d = d.text_color(t.accent).child(icon("check", 14., t.accent));
+    }
+    d
+}

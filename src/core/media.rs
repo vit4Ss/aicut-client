@@ -265,7 +265,7 @@ pub fn analyze(tools: &Tools, mut asset: Asset, cache: &Path, progress: &dyn Fn(
                 end: info.duration,
                 label: "整段音频".into(),
                 tags: vec!["音频".into()],
-                thumb: None,
+                ..Default::default()
             }];
         }
         AssetKind::Image => {
@@ -282,6 +282,7 @@ pub fn analyze(tools: &Tools, mut asset: Asset, cache: &Path, progress: &dyn Fn(
                 label: "图片".into(),
                 tags: vec!["图片".into()],
                 thumb: Some(poster),
+                ..Default::default()
             }];
         }
         AssetKind::Video => {
@@ -329,8 +330,8 @@ pub fn analyze(tools: &Tools, mut asset: Asset, cache: &Path, progress: &dyn Fn(
                         start: a,
                         end: b,
                         label: format!("片段 {}", i + 1),
-                        tags: Vec::new(),
                         thumb: ok.then_some(thumb),
+                        ..Default::default()
                     }
                 })
                 .collect();
@@ -361,6 +362,7 @@ pub fn new_asset(path: &Path) -> Result<Asset> {
         waveform: None,
         segments: Vec::new(),
         ai: false,
+        lib: None,
     })
 }
 

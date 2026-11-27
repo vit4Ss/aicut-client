@@ -1,0 +1,1205 @@
+//! 素材库 page (首页导航「素材库」, docs/产品设计.md 6.0.1): prompt search box + 添加素材 on top, filters on the
+//! left (来源 / 我的文件夹 / 状态), the item grid or the search results in the middle, details of the selected
+//! item or result on the right, bulk actions at the bottom when items are ticked.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gpui::{deferred, div, img, prelude::*, px, relative, Context, Div, FontWeight, ObjectFit, SharedString, Window};
+
+use crate::app::AicutApp;
+use crate::core::library::{AiState, Filter, LibItem, License, Source};
+use crate::core::model::{fmt_duration, AssetKind, AssetStatus, Segment};
+use crate::core::search::Hit;
+use crate::library_ops::{LibMenu, Sort};
+use crate::screens::assets_real::input_box;
+use crate::theme::Theme;
+use crate::ui::{badge, button, checkbox, hint, icon, menu_item, menu_panel, soft, tag, BtnKind, BtnSize};
+
+const FILTER_W: f32 = 184.;
+const DETAIL_W: f32 = 352.;
+const SIDEBAR_W: f32 = 232.;
+
+pub fn fmt_secs(s: f64) -> String {
+    let m = (s / 60.).floor() as u64;
+    format!("{:02}:{:04.1}", m, s - m as f64 * 60.)
+}
+
+pub fn license_tag(l: &License, t: &Theme) -> Div {
+    match l {
+        License::Unconfirmed => tag(l.label(), t.amber, soft(t.amber, 0.16)),
+        License::Commercial { .. } | License::Authorized { .. } | License::MyWork => tag(l.label(), t.green, soft(t.green, 0.14)),
+        License::Own => tag(l.label(), t.text2, t.raised2),
+    }
+}
+
+/// Status line under a card / in the detail panel.
+fn status_text(it: &LibItem, used: usize, t: &Theme) -> Div {
+    let row = div().flex().items_center().gap(px(4.)).text_size(px(12.)).text_color(t.text3).truncate();
+    if it.missing {
+        return row.text_color(t.amber).child("文件找不到了");
+    }
+    match &it.asset.status {
+        AssetStatus::Queued => return row.child("等待读取"),
+        AssetStatus::Analyzing(p) => return row.text_color(t.accent).child(format!("读取中 {}%", (p * 100.) as u32)),
+        AssetStatus::Error(_) => return row.text_color(t.amber).child("读不了这个文件"),
+        AssetStatus::Ready => {}
+    }
+    match &it.ai {
+        AiState::Queued => return row.text_color(t.accent).child("AI 分析排队中"),
+        AiState::Running(p) => return row.text_color(t.accent).child(format!("AI 分析中 {}%", (p * 100.) as u32)),
+        _ => {}
+    }
+    let mut parts = Vec::new();
+    match it.asset.kind {
+        AssetKind::Video => parts.push(format!("{} 段", it.asset.segments.len())),
+        AssetKind::Image => parts.push("图片".into()),
+        AssetKind::Audio => parts.push("音频".into()),
+    }
+    if used > 0 {
+        parts.push(format!("{used} 个项目在用"));
+    }
+    if !it.analyzed() && it.asset.kind != AssetKind::Audio {
+        parts.push("未分析".into());
+    }
+    row.child(parts.join(" · "))
+}
+
+fn poster(it: &LibItem, t: &Theme) -> Div {
+    let d = div().size_full().bg(t.raised2);
+    match it.asset.poster.clone().or_else(|| it.asset.filmstrip.first().cloned()) {
+        Some(p) => d.child(img(p).size_full().object_fit(ObjectFit::Cover)),
+        None => d.flex().items_center().justify_center().child(icon(
+            match it.asset.kind {
+                AssetKind::Audio => "music",
+                _ => "film",
+            },
+            26.,
+            t.text3,
+        )),
+    }
+}
+
+fn usage(app: &AicutApp) -> HashMap<String, usize> {
+    let mut m = HashMap::new();
+    for p in &app.projects {
+        for l in &p.libs {
+            *m.entry(l.clone()).or_insert(0) += 1;
+        }
+    }
+    m
+}
+
+// ---------------------------------------------------------------- header
+
+fn header(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let count = app.lib.items().len();
+    let searching = !app.lib.query.is_empty();
+    let scope = match &app.lib.filter {
+        Filter::All => "全部素材".to_string(),
+        f => format!("当前：{}", filter_name(app, f)),
+    };
+    let input = &app.inputs().lib_search;
+    let focused = input.read(cx).is_focused(window);
+    let mut search = div()
+        .h(px(40.))
+        .flex_1()
+        .min_w_0()
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(8.))
+        .bg(t.raised)
+        .border_1()
+        .border_color(if focused { t.accent } else { gpui::transparent_black().into() })
+        .text_size(px(13.))
+        .child(icon("search", 16., t.text3))
+        .child(div().flex_1().min_w_0().child(input.clone()));
+    if searching {
+        search = search.child(
+            div()
+                .id("lib-clear")
+                .cursor_pointer()
+                .child(icon("x", 14., t.text3))
+                .on_click(cx.listener(|this, _, _, cx| this.lib_clear_search(cx))),
+        );
+    }
+    search = search.child(div().px(px(8.)).h(px(26.)).flex().items_center().rounded(px(6.)).bg(t.raised2).text_size(px(12.)).text_color(t.text2).child(format!("范围：{scope}")));
+
+    let add_open = app.lib.menu == LibMenu::Add;
+    let add = div()
+        .relative()
+        .child(
+            button("lib-add", "添加素材", Some("plus"), BtnKind::Primary, BtnSize::Md, t)
+                .h(px(40.))
+                .child(icon("chev_down", 14., t.on_accent))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.lib.toggle_menu(LibMenu::Add);
+                    cx.notify();
+                })),
+        )
+        .when(add_open, |d| {
+            d.child(deferred(
+                div().absolute().top(px(46.)).right_0().child(
+                    menu_panel(t)
+                        .w(px(220.))
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.lib.close_menu();
+                            cx.notify();
+                        }))
+                        .child(add_item("add-files", "folder_plus", "本地文件", "视频、图片、音频", t).on_click(cx.listener(|this, _, _, cx| {
+                            this.lib.menu = LibMenu::None;
+                            this.lib_pick(false, false, cx);
+                        })))
+                        .child(add_item("add-folder", "folder_open", "整个文件夹", "包括子文件夹里的", t).on_click(cx.listener(|this, _, _, cx| {
+                            this.lib.menu = LibMenu::None;
+                            this.lib_pick(true, false, cx);
+                        }))),
+                ),
+            ))
+        });
+
+    div()
+        .h(px(80.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(24.))
+        .px(px(24.))
+        .border_b_1()
+        .border_color(t.line)
+        .child(
+            div()
+                .w(px(FILTER_W - 24.))
+                .flex_none()
+                .flex()
+                .items_end()
+                .gap(px(8.))
+                .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child("素材库"))
+                .child(div().pb(px(3.)).text_size(px(13.)).text_color(t.text3).child(format!("{count} 条"))),
+        )
+        .child(search)
+        .child(add)
+}
+
+fn add_item(id: &'static str, ic: &'static str, title: &'static str, sub: &'static str, t: &Theme) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(10.))
+        .py(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|s| s.bg(t.pop_ctl))
+        .child(icon(ic, 16., t.text2))
+        .child(div().flex().flex_col().child(div().text_size(px(13.)).child(title)).child(hint(sub, t)))
+}
+
+fn filter_name(app: &AicutApp, f: &Filter) -> String {
+    match f {
+        Filter::All => "全部".into(),
+        Filter::Source(s) => s.label().into(),
+        Filter::Folder(id) => app.lib.lib.as_ref().and_then(|l| l.folders.iter().find(|x| &x.id == id)).map(|x| x.name.clone()).unwrap_or_default(),
+        Filter::Unanalyzed => "未分析".into(),
+        Filter::Analyzing => "分析中".into(),
+        Filter::Unconfirmed => "未确认授权".into(),
+        Filter::Missing => "文件找不到了".into(),
+    }
+}
+
+// ---------------------------------------------------------------- left column
+
+fn filter_column(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let Some(lib) = app.lib.lib.as_ref() else { return div().w(px(FILTER_W)) };
+    let row = |id: SharedString, label: String, n: usize, ic: Option<&'static str>, f: Filter, cx: &mut Context<AicutApp>| {
+        let on = app.lib.filter == f;
+        div()
+            .id(id)
+            .h(px(32.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .text_size(px(13.))
+            .text_color(if on { t.text } else { t.text2 })
+            .when(on, |d| d.bg(t.raised).font_weight(FontWeight::MEDIUM))
+            .hover(|s| s.bg(t.raised))
+            .when_some(ic, |d, ic| d.child(icon(ic, 15., t.text3)))
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(div().text_size(px(12.)).text_color(t.text3).child(n.to_string()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.lib.filter = f.clone();
+                this.lib.checked.clear();
+                this.run_lib_search();
+                cx.notify();
+            }))
+    };
+    let section = |title: &'static str| div().pt(px(14.)).pb(px(6.)).px(px(10.)).text_size(px(12.)).text_color(t.text3).child(title);
+
+    let mut col = div().id("lib-filters").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.));
+    col = col.child(section("来源")).child(row("f-all".into(), "全部".into(), lib.items.len(), None, Filter::All, cx));
+    for s in Source::ALL {
+        let f = Filter::Source(s);
+        col = col.child(row(SharedString::from(format!("f-{}", s.badge())), s.label().into(), lib.count(&f), None, f, cx));
+    }
+    col = col.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pr(px(6.))
+            .child(section("我的文件夹"))
+            .child(
+                div()
+                    .id("folder-new")
+                    .mt(px(8.))
+                    .cursor_pointer()
+                    .child(icon("plus", 15., t.text3))
+                    .on_click(cx.listener(|this, _, window, cx| this.lib_new_folder(window, cx))),
+            ),
+    );
+    for f in &lib.folders {
+        if app.lib.renaming_folder.as_deref() == Some(f.id.as_str()) {
+            col = col.child(input_box(&app.inputs().folder_name, 32., window, cx, t));
+            continue;
+        }
+        let filter = Filter::Folder(f.id.clone());
+        let on = app.lib.filter == filter;
+        let (rid, did) = (f.id.clone(), f.id.clone());
+        let mut r = row(SharedString::from(format!("f-{}", f.id)), f.name.clone(), lib.count(&filter), Some("folder_open"), filter, cx);
+        if on {
+            r = r.child(
+                div()
+                    .id(SharedString::from(format!("fr-{}", f.id)))
+                    .cursor_pointer()
+                    .child(icon("type", 13., t.text3))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.start_folder_rename(&rid, window, cx)
+                    })),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("fd-{}", f.id)))
+                    .cursor_pointer()
+                    .child(icon("trash", 13., t.text3))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.lib_delete_folder(&did, window, cx)
+                    })),
+            );
+        }
+        col = col.child(r);
+    }
+    if lib.folders.is_empty() {
+        col = col.child(div().px(px(10.)).py(px(4.)).child(hint("点 + 新建，把素材分组放", t)));
+    }
+    col = col.child(section("状态"));
+    for (label, f) in [("未分析", Filter::Unanalyzed), ("分析中", Filter::Analyzing), ("未确认授权", Filter::Unconfirmed), ("文件找不到了", Filter::Missing)] {
+        let n = lib.count(&f);
+        if n == 0 && f == Filter::Missing && app.lib.filter != f {
+            continue;
+        }
+        col = col.child(row(SharedString::from(format!("f-st-{label}")), label.into(), n, None, f, cx));
+    }
+
+    let bytes = lib.download_bytes();
+    let foot = div()
+        .flex_none()
+        .pt(px(12.))
+        .border_t_1()
+        .border_color(t.line)
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .text_size(px(12.))
+                .child(div().text_color(t.text2).child("下载占用"))
+                .child(div().text_color(t.text3).child(human_bytes(bytes))),
+        )
+        .child(
+            div()
+                .id("lib-open-dir")
+                .cursor_pointer()
+                .text_size(px(12.))
+                .text_color(t.text3)
+                .child(format!("本地文件原地引用，不复制；下载的放在 {}", short_dir(&lib.root)))
+                .on_click({
+                    let root = lib.root.clone();
+                    move |_, _, cx| cx.open_with_system(&root)
+                }),
+        );
+    div()
+        .w(px(FILTER_W))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .px(px(10.))
+        .pb(px(14.))
+        .border_r_1()
+        .border_color(t.line)
+        .child(col)
+        .child(foot)
+}
+
+pub fn human_bytes(b: u64) -> String {
+    let b = b as f64;
+    if b >= 1e9 {
+        format!("{:.1} GB", b / 1e9)
+    } else if b >= 1e6 {
+        format!("{:.0} MB", b / 1e6)
+    } else if b > 0. {
+        format!("{:.0} KB", (b / 1e3).max(1.))
+    } else {
+        "0".into()
+    }
+}
+
+fn short_dir(p: &std::path::Path) -> String {
+    let parts: Vec<String> = p.components().rev().take(3).map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+    parts.into_iter().rev().collect::<Vec<_>>().join("\\")
+}
+
+// ---------------------------------------------------------------- grid
+
+fn grid_toolbar(app: &AicutApp, shown: usize, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let sort_open = app.lib.menu == LibMenu::Sort;
+    let mut sort_menu = menu_panel(t).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+        this.lib.close_menu();
+        cx.notify();
+    }));
+    for s in Sort::ALL {
+        sort_menu = sort_menu.child(menu_item(SharedString::from(format!("sort-{}", s.label())), s.label(), app.lib.sort == s, t).on_click(cx.listener(move |this, _, _, cx| {
+            this.lib.sort = s;
+            this.lib.menu = LibMenu::None;
+            cx.notify();
+        })));
+    }
+    let all_checked = shown > 0 && app.lib.checked.len() >= shown;
+    div()
+        .h(px(44.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(
+            div()
+                .id("check-all")
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .child(checkbox(all_checked, 16., t))
+                .child(div().text_size(px(13.)).text_color(t.text2).child(format!("{} · {shown} 条", filter_name(app, &app.lib.filter))))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if all_checked {
+                        this.lib.checked.clear();
+                    } else {
+                        this.lib.checked = this.lib.visible().iter().map(|i| i.id().to_string()).collect();
+                    }
+                    cx.notify();
+                })),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .relative()
+                .child(
+                    button("lib-sort", app.lib.sort.label(), None, BtnKind::Secondary, BtnSize::Sm, t)
+                        .child(icon("chev_down", 12., t.text3))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.lib.toggle_menu(LibMenu::Sort);
+                            cx.notify();
+                        })),
+                )
+                .when(sort_open, |d| d.child(deferred(div().absolute().top(px(32.)).right_0().child(sort_menu)))),
+        )
+}
+
+fn card(app: &AicutApp, it: &LibItem, w: f32, used: usize, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let id = it.id().to_string();
+    let on = app.lib.sel.as_deref() == Some(id.as_str());
+    let checked = app.lib.checked.iter().any(|c| *c == id);
+    let h = (w * 0.66).round();
+    let mut cover = div()
+        .relative()
+        .w_full()
+        .h(px(h))
+        .rounded(px(8.))
+        .overflow_hidden()
+        .border_2()
+        .border_color(if on { t.accent } else { gpui::transparent_black().into() })
+        .child(poster(it, t))
+        .child(badge(it.source.badge()).absolute().top(px(6.)).left(px(6.)));
+    if it.asset.duration > 0. && it.asset.kind != AssetKind::Image {
+        cover = cover.child(badge(fmt_duration(it.asset.duration)).absolute().bottom(px(6.)).right(px(6.)));
+    }
+    if it.license == License::Unconfirmed {
+        cover = cover.child(tag("未确认授权", gpui::rgb(0xffffff), gpui::rgba(0xb87800e6)).absolute().bottom(px(6.)).left(px(6.)));
+    }
+    if let AssetStatus::Analyzing(p) = it.asset.status {
+        cover = cover.child(div().absolute().bottom_0().left_0().right_0().h(px(3.)).bg(gpui::rgba(0x00000066)).child(div().h_full().w(relative(p)).bg(t.accent)));
+    }
+    let cid = id.clone();
+    let check = div()
+        .id(SharedString::from(format!("chk-{id}")))
+        .absolute()
+        .top(px(6.))
+        .right(px(6.))
+        .p(px(2.))
+        .cursor_pointer()
+        .child(checkbox(checked, 18., t))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.lib_toggle_check(&cid, cx);
+        }));
+    let group = SharedString::from(format!("card-{id}"));
+    cover = cover.child(if checked || !app.lib.checked.is_empty() { check } else { check.invisible().group_hover(group.clone(), |s| s.visible()) });
+    let sid = id.clone();
+    div()
+        .id(SharedString::from(format!("item-{id}")))
+        .group(group)
+        .w(px(w))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+            if e.modifiers().control || e.modifiers().platform {
+                this.lib_toggle_check(&sid, cx);
+            } else {
+                this.lib_select(&sid, cx);
+            }
+        }))
+        .child(cover)
+        .child(div().text_size(px(13.)).truncate().child(it.title().to_string()))
+        .child(status_text(it, used, t))
+}
+
+fn grid(app: &AicutApp, main_w: f32, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let items = app.lib.visible();
+    let used = usage(app);
+    let gap = 14.;
+    let cols = ((main_w + gap) / (176. + gap)).floor().max(2.);
+    let w = ((main_w - gap * (cols - 1.)) / cols).floor();
+    let mut g = div().flex().flex_wrap().gap(px(gap)).pb(px(90.));
+    for it in &items {
+        g = g.child(card(app, it, w, used.get(it.id()).copied().unwrap_or(0), t, cx));
+    }
+    let mut body = div().id("lib-grid").flex_1().min_h_0().overflow_y_scroll().child(g);
+    if items.is_empty() {
+        body = body.child(div().pt(px(60.)).flex().justify_center().child(hint(
+            match app.lib.filter {
+                Filter::Folder(_) => "文件夹是空的。勾选素材，在底部点「移到文件夹」",
+                _ => "这里没有素材",
+            },
+            t,
+        )));
+    }
+    div().flex_1().min_w_0().h_full().flex().flex_col().px(px(20.)).child(grid_toolbar(app, items.len(), t, cx)).child(body)
+}
+
+// ---------------------------------------------------------------- empty library
+
+fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let entry = |id: &'static str, ic: &'static str, title: &'static str, sub: &'static str| {
+        div()
+            .id(id)
+            .w(px(200.))
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .rounded(px(10.))
+            .bg(t.raised)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.raised2))
+            .child(icon(ic, 22., t.text2))
+            .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(title))
+            .child(hint(sub, t))
+    };
+    let importing = app.lib.importing > 0;
+    div().flex_1().flex().items_center().justify_center().p(px(40.)).child(
+        div()
+            .w(px(760.))
+            .py(px(48.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(14.))
+            .rounded(px(16.))
+            .border_2()
+            .border_dashed()
+            .border_color(t.raised2)
+            .child(icon("upload", 34., t.text3))
+            .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(if importing { "正在导入…" } else { "把视频、图片或整个文件夹拖到这里" }))
+            .child(hint("所有项目共用这个素材库。本地文件原地引用，不复制；同一个文件不会重复导入", t))
+            .child(
+                div()
+                    .mt(px(12.))
+                    .flex()
+                    .gap(px(14.))
+                    .child(entry("empty-files", "folder_plus", "本地文件", "选几个视频、图片或音频").on_click(cx.listener(|this, _, _, cx| this.lib_pick(false, false, cx))))
+                    .child(entry("empty-folder", "folder_open", "整个文件夹", "包括子文件夹里的").on_click(cx.listener(|this, _, _, cx| this.lib_pick(true, false, cx)))),
+            ),
+    )
+}
+
+// ---------------------------------------------------------------- detail panel
+
+fn info_row(k: &'static str, v: impl Into<SharedString>, t: &Theme) -> Div {
+    div()
+        .flex()
+        .gap(px(12.))
+        .text_size(px(12.))
+        .child(div().w(px(64.)).flex_none().text_color(t.text3).child(k))
+        .child(div().flex_1().min_w_0().text_color(t.text2).child(v.into()))
+}
+
+fn seg_row(app: &AicutApp, it: &LibItem, s: &Segment, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let on = app.lib.sel_seg.as_deref() == Some(s.id.as_str());
+    let sid = s.id.clone();
+    let thumb = match &s.thumb {
+        Some(p) => div().w(px(64.)).h(px(40.)).flex_none().rounded(px(5.)).overflow_hidden().child(img(p.clone()).size_full().object_fit(ObjectFit::Cover)),
+        None => div().w(px(64.)).h(px(40.)).flex_none().rounded(px(5.)).bg(t.raised2),
+    };
+    let title = if s.described() { s.description.clone() } else { s.label.clone() };
+    let mut tags = div().flex().flex_wrap().gap(px(4.));
+    for tg in s.shot.split(' ').filter(|x| !x.is_empty()).chain(s.tags.iter().map(|x| x.as_str())).take(4) {
+        tags = tags.child(tag(tg.to_string(), t.text2, t.raised2));
+    }
+    let _ = it;
+    div()
+        .id(SharedString::from(format!("seg-{}", s.id)))
+        .p(px(6.))
+        .flex()
+        .gap(px(10.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .when(on, |d| d.bg(t.raised))
+        .hover(|d| d.bg(t.raised))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.lib.sel_seg = Some(sid.clone());
+            cx.notify();
+        }))
+        .child(thumb)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(div().text_size(px(12.)).text_color(t.text3).child(format!("{}–{}", fmt_secs(s.start), fmt_secs(s.end))))
+                .child(div().text_size(px(13.)).line_clamp(2).child(title))
+                .child(tags),
+        )
+}
+
+fn license_menu(app: &AicutApp, bulk: bool, current: Option<&License>, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let ids: Vec<String> = if bulk { app.lib.checked.clone() } else { app.lib.sel.clone().into_iter().collect() };
+    let mut m = menu_panel(t).w(px(200.)).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+        this.lib.close_menu();
+        cx.notify();
+    }));
+    for (i, l) in [License::Own, License::MyWork, License::Authorized { note: String::new() }, License::Unconfirmed].into_iter().enumerate() {
+        let on = current.is_some_and(|c| std::mem::discriminant(c) == std::mem::discriminant(&l));
+        let ids = ids.clone();
+        let label = match &l {
+            License::Own => "自有（我自己拍的）",
+            License::MyWork => "我自己的作品（网上的）",
+            License::Authorized { .. } => "已获授权",
+            _ => "未确认",
+        };
+        m = m.child(menu_item(("lic", i), label, on, t).on_click(cx.listener(move |this, _, _, cx| this.lib_set_license(&ids, l.clone(), cx))));
+    }
+    m.child(div().px(px(10.)).py(px(6.)).child(hint("正版素材库的素材保持「可商用」", t)))
+}
+
+fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let used = usage(app).get(it.id()).copied().unwrap_or(0);
+    let seg = app.lib.sel_seg.as_deref().and_then(|s| it.asset.segments.iter().find(|x| x.id == s));
+    // preview: the selected segment's frame, else the poster
+    let pic = seg.and_then(|s| s.thumb.clone()).or_else(|| it.asset.poster.clone());
+    let mut stage = div().relative().w_full().h(px(190.)).flex_none().rounded(px(10.)).overflow_hidden().bg(t.stage);
+    stage = match pic {
+        Some(p) => stage.child(img(p).size_full().object_fit(ObjectFit::Contain)),
+        None => stage.flex().items_center().justify_center().child(icon("film", 30., t.text3)),
+    };
+    if let Some(s) = seg {
+        let n = it.asset.segments.iter().position(|x| x.id == s.id).unwrap_or(0) + 1;
+        stage = stage.child(badge(format!("片段 {n} · {}–{}", fmt_secs(s.start), fmt_secs(s.end))).absolute().top(px(8.)).left(px(8.)));
+    }
+
+    let a = &it.asset;
+    let mut meta = vec![fmt_duration(a.duration)];
+    if a.width > 0 {
+        meta.push(format!("{}×{}", a.width, a.height));
+    }
+    meta.push(it.source.label().into());
+    meta.push(format!("{}导入", it.imported.format("%-m月%-d日")));
+    if used > 0 {
+        meta.push(format!("{used} 个项目在用"));
+    }
+
+    let lic_open = app.lib.menu == (LibMenu::License { bulk: false });
+    let license = div()
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .text_size(px(12.))
+        .child(div().text_color(t.text3).child("授权"))
+        .child(license_tag(&it.license, t))
+        .child(div().flex_1())
+        .when(!matches!(it.license, License::Commercial { .. }), |d| {
+            d.child(div().id("lic-edit").cursor_pointer().text_color(t.accent).child("修改").on_click(cx.listener(|this, _, _, cx| {
+                this.lib.toggle_menu(LibMenu::License { bulk: false });
+                cx.notify();
+            })))
+        })
+        .when(lic_open, |d| d.child(deferred(div().absolute().top(px(24.)).right_0().child(license_menu(app, false, Some(&it.license), t, cx)))));
+
+    let mut body = div().flex().flex_col().gap(px(10.));
+    body = body.child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).line_clamp(2).child(it.title().to_string())).child(hint(meta.join(" · "), t)).child(license);
+    if !it.origin.author.is_empty() {
+        body = body.child(info_row("作者", format!("@{}", it.origin.author), t));
+    }
+    if let License::Commercial { name, .. } = &it.license {
+        body = body.child(info_row("许可", name.clone(), t));
+    }
+    if it.missing {
+        let rid = it.id().to_string();
+        body = body.child(
+            div()
+                .p(px(10.))
+                .rounded(px(8.))
+                .bg(t.amber_soft)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .child(icon("alert", 14., t.amber))
+                .child(div().flex_1().text_color(t.text2).child(format!("文件找不到了：{}", a.path.display())))
+                .child(div().id("relocate").cursor_pointer().text_color(t.accent).child("重新定位").on_click(cx.listener(move |this, _, _, cx| this.lib_relocate(&rid, cx)))),
+        );
+    } else if let AssetStatus::Error(e) = &a.status {
+        let rid = it.id().to_string();
+        body = body.child(
+            div()
+                .p(px(10.))
+                .rounded(px(8.))
+                .bg(t.amber_soft)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .child(icon("alert", 14., t.amber))
+                .child(div().flex_1().text_color(t.text2).child(e.clone()))
+                .child(div().id("reread").cursor_pointer().text_color(t.accent).child("重新读取").on_click(cx.listener(move |this, _, _, cx| this.lib_retry(&rid, cx)))),
+        );
+    }
+    if !it.summary.is_empty() {
+        body = body.child(
+            div()
+                .p(px(12.))
+                .rounded(px(8.))
+                .bg(t.raised)
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).child(icon("sparkles", 13., t.text2)).child("AI 分析").child(div().flex_1()).child(hint(
+                    if it.ai_credits > 0 { format!("已分析 · 用了 {} 积分", it.ai_credits) } else { "已分析".into() },
+                    t,
+                )))
+                .child(div().text_size(px(12.)).text_color(t.text2).child(it.summary.clone())),
+        );
+    }
+
+    // tabs
+    let tabs = [format!("片段 {}", a.segments.len()), format!("口播 {}", it.transcript.len()), "信息".into()];
+    let mut tabbar = div().flex().gap(px(18.)).border_b_1().border_color(t.line);
+    for (i, label) in tabs.into_iter().enumerate() {
+        let on = app.lib.tab == i;
+        tabbar = tabbar.child(
+            div()
+                .id(("lib-tab", i))
+                .pb(px(8.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .border_b_2()
+                .border_color(if on { t.accent } else { gpui::transparent_black().into() })
+                .text_color(if on { t.text } else { t.text3 })
+                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.lib.tab = i;
+                    cx.notify();
+                })),
+        );
+    }
+    let mut list = div().id("lib-detail-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.)).pt(px(6.));
+    match app.lib.tab {
+        0 => {
+            for s in &a.segments {
+                list = list.child(seg_row(app, it, s, t, cx));
+            }
+            if a.segments.is_empty() {
+                list = list.child(hint(if a.is_ready() { "没有切出片段" } else { "读完文件后按镜头切片段" }, t));
+            }
+        }
+        1 => {
+            for l in &it.transcript {
+                list = list.child(
+                    div()
+                        .py(px(6.))
+                        .flex()
+                        .gap(px(10.))
+                        .text_size(px(12.))
+                        .child(div().w(px(56.)).flex_none().text_color(t.text3).child(fmt_secs(l.start)))
+                        .child(div().flex_1().text_color(t.text2).child(l.text.clone())),
+                );
+            }
+            if it.transcript.is_empty() {
+                list = list.child(hint(if it.analyzed() { "这条素材里没有人说话" } else { "AI 分析后会写出说了什么，带时间" }, t));
+            }
+        }
+        _ => {
+            list = list
+                .gap(px(8.))
+                .child(info_row("文件", a.path.display().to_string(), t))
+                .child(info_row("大小", human_bytes(a.size_bytes), t))
+                .child(info_row("帧率", if a.fps > 0. { format!("{:.2} fps", a.fps) } else { "—".into() }, t))
+                .child(info_row("声音", if a.has_audio { "有" } else { "没有" }, t));
+            if !it.origin.link.is_empty() {
+                list = list.child(info_row("原链接", it.origin.link.clone(), t));
+            }
+        }
+    }
+
+    let (pid, rid, did) = (it.id().to_string(), a.path.clone(), it.id().to_string());
+    let link = it.origin.link.clone();
+    let add_open = app.lib.menu == (LibMenu::AddToProject { bulk: false });
+    let foot = div()
+        .flex_none()
+        .pt(px(12.))
+        .flex()
+        .gap(px(8.))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .child(
+                    button("lib-add-proj", "加入项目", Some("plus"), BtnKind::Primary, BtnSize::Md, t)
+                        .w_full()
+                        .h(px(38.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.lib.toggle_menu(LibMenu::AddToProject { bulk: false });
+                            cx.notify();
+                        })),
+                )
+                .when(add_open, |d| d.child(deferred(div().absolute().bottom(px(44.)).left_0().right_0().child(project_menu(app, vec![pid.clone()], t, cx))))),
+        )
+        .child(
+            button("lib-reveal", "", Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t)
+                .h(px(38.))
+                .on_click(move |_, _, cx| cx.reveal_path(&rid)),
+        )
+        .when(!link.is_empty(), |d| d.child(button("lib-link", "", Some("external"), BtnKind::Secondary, BtnSize::Md, t).h(px(38.)).on_click(move |_, _, cx| cx.open_url(&link))))
+        .child(
+            button("lib-del", "", Some("trash"), BtnKind::Secondary, BtnSize::Md, t)
+                .h(px(38.))
+                .on_click(cx.listener(move |this, _, window, cx| this.lib_delete(vec![did.clone()], window, cx))),
+        );
+
+    div()
+        .w(px(DETAIL_W))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(16.))
+        .border_l_1()
+        .border_color(t.line)
+        .child(stage)
+        .child(body)
+        .child(tabbar)
+        .child(list)
+        .child(foot)
+}
+
+/// 加入项目: the open project, a new project, or one of the recent ones.
+fn project_menu(app: &AicutApp, ids: Vec<String>, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let mut m = menu_panel(t).max_h(px(320.)).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+        this.lib.close_menu();
+        cx.notify();
+    }));
+    let ids_new = ids.clone();
+    m = m.child(menu_item("proj-new", "新建项目并加入", false, t).on_click(cx.listener(move |this, _, _, cx| {
+        this.lib.menu = LibMenu::None;
+        this.project = None;
+        this.add_to_project(&ids_new, cx);
+    })));
+    if let Some(p) = &app.project {
+        let ids = ids.clone();
+        m = m.child(menu_item("proj-open", format!("当前项目：{}", p.name), false, t).on_click(cx.listener(move |this, _, _, cx| {
+            this.lib.menu = LibMenu::None;
+            this.add_to_project(&ids, cx);
+        })));
+    }
+    let mut list = div().id("proj-list").max_h(px(240.)).overflow_y_scroll().flex().flex_col();
+    for s in app.projects.iter().filter(|s| app.project.as_ref().is_none_or(|p| p.id != s.id)).take(20) {
+        let (pid, ids) = (s.id.clone(), ids.clone());
+        list = list.child(menu_item(SharedString::from(format!("proj-{}", s.id)), s.name.clone(), false, t).on_click(cx.listener(move |this, _, _, cx| {
+            this.lib.menu = LibMenu::None;
+            this.add_to_other_project(&pid, &ids, cx);
+        })));
+    }
+    m.child(list)
+}
+
+// ---------------------------------------------------------------- bulk bar
+
+fn bulk_bar(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let n = app.lib.checked.len();
+    let ids = app.lib.checked.clone();
+    let menu_at = |open: bool, menu: Div| -> Div { div().relative().when(open, |d| d.child(deferred(div().absolute().bottom(px(44.)).left_0().child(menu)))) };
+    let lic = menu_at(app.lib.menu == (LibMenu::License { bulk: true }), license_menu(app, true, None, t, cx)).child(
+        button("bulk-lic", "设置授权", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| {
+            this.lib.toggle_menu(LibMenu::License { bulk: true });
+            cx.notify();
+        })),
+    );
+    let mut folders = menu_panel(t).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+        this.lib.close_menu();
+        cx.notify();
+    }));
+    if let Some(lib) = &app.lib.lib {
+        for f in &lib.folders {
+            let (fid, ids) = (f.id.clone(), ids.clone());
+            folders = folders.child(menu_item(SharedString::from(format!("mv-{}", f.id)), f.name.clone(), false, t).on_click(cx.listener(move |this, _, _, cx| this.lib_move_to_folder(&ids, &fid, cx))));
+        }
+        if lib.folders.is_empty() {
+            folders = folders.child(div().p(px(10.)).child(hint("还没有文件夹，先在左边点 + 新建", t)));
+        }
+    }
+    let mv = menu_at(app.lib.menu == LibMenu::MoveTo, folders).child(button("bulk-mv", "移到文件夹", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| {
+        this.lib.toggle_menu(LibMenu::MoveTo);
+        cx.notify();
+    })));
+    let in_folder = match &app.lib.filter {
+        Filter::Folder(f) => Some(f.clone()),
+        _ => None,
+    };
+    let add = menu_at(app.lib.menu == (LibMenu::AddToProject { bulk: true }), project_menu(app, ids.clone(), t, cx)).child(
+        button("bulk-add", format!("加入项目（{n}）"), Some("plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| {
+            this.lib.toggle_menu(LibMenu::AddToProject { bulk: true });
+            cx.notify();
+        })),
+    );
+    let del_ids = ids.clone();
+    let rm_ids = ids.clone();
+    div()
+        .absolute()
+        .bottom(px(16.))
+        .left(px(20.))
+        .right(px(20.))
+        .h(px(56.))
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(12.))
+        .bg(t.pop_bg)
+        .border_1()
+        .border_color(t.pop_line)
+        .shadow_lg()
+        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(format!("已选 {n} 条")))
+        .child(div().id("bulk-clear").cursor_pointer().text_size(px(12.)).text_color(t.text3).child("取消选择").on_click(cx.listener(|this, _, _, cx| {
+            this.lib.checked.clear();
+            cx.notify();
+        })))
+        .child(div().flex_1())
+        .when_some(in_folder, |d, f| {
+            d.child(button("bulk-out", "移出文件夹", None, BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(move |this, _, _, cx| this.lib_remove_from_folder(&rm_ids, &f, cx))))
+        })
+        .child(button("bulk-del", "删除", None, BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(move |this, _, window, cx| this.lib_delete(del_ids.clone(), window, cx))))
+        .child(lic)
+        .child(mv)
+        .child(add)
+}
+
+// ---------------------------------------------------------------- search results
+
+fn hit_frames(it: &LibItem, h: &Hit) -> Vec<PathBuf> {
+    let a = &it.asset;
+    let n = a.filmstrip.len();
+    let mut v: Vec<PathBuf> = Vec::new();
+    if n > 0 && a.duration > 0. {
+        for (i, f) in a.filmstrip.iter().enumerate() {
+            let at = a.duration * (i as f64 + 0.5) / n as f64;
+            if at >= h.start - 0.5 && at <= h.end + 0.5 {
+                v.push(f.clone());
+            }
+        }
+    }
+    if let Some(th) = a.segments.iter().find(|s| s.id == h.seg).and_then(|s| s.thumb.clone()) {
+        if v.is_empty() {
+            v.push(th);
+        }
+    }
+    while !v.is_empty() && v.len() < 3 {
+        v.push(v[v.len() - 1].clone());
+    }
+    if v.len() > 3 {
+        let k = v.len();
+        v = vec![v[0].clone(), v[k / 2].clone(), v[k - 1].clone()];
+    }
+    v
+}
+
+fn results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let st = &app.lib;
+    let mut chips = div().flex().items_center().gap(px(8.)).text_size(px(12.));
+    let conds = st.q.chips();
+    if !conds.is_empty() {
+        chips = chips.child(div().text_color(t.text3).child("识别到"));
+        for c in conds {
+            chips = chips.child(tag(c, t.accent, t.accent_soft));
+        }
+    }
+    let unanalyzed = app.lib_unanalyzed_in_scope().len();
+    let mut top = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .pt(px(12.))
+        .pb(px(10.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(13.))
+                .child(div().text_color(t.text2).child(format!("找到 {} 个片段", st.hits.len())))
+                .child(hint("· 按画面、口播和标签匹配，最像的在前", t)),
+        )
+        .child(chips);
+    if unanalyzed > 0 {
+        top = top.child(
+            div()
+                .px(px(12.))
+                .py(px(9.))
+                .rounded(px(8.))
+                .bg(t.raised)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .text_color(t.text2)
+                .child(icon("info", 14., t.text3))
+                .child(format!("还有 {unanalyzed} 条素材没做 AI 分析，现在只能按文件名、标题找到它们")),
+        );
+    }
+    let mut list = div().id("lib-hits").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(8.)).pb(px(90.));
+    for (i, h) in st.hits.iter().enumerate() {
+        let Some(it) = st.get(&h.id) else { continue };
+        let on = st.sel_hit == Some(i);
+        let checked = st.hit_checked.iter().any(|(a, b)| *a == h.id && *b == h.seg);
+        let mut frames = div().flex().gap(px(2.)).rounded(px(6.)).overflow_hidden().flex_none();
+        for f in hit_frames(it, h) {
+            frames = frames.child(div().w(px(52.)).h(px(44.)).child(img(f).size_full().object_fit(ObjectFit::Cover)));
+        }
+        let mut why = div().flex().flex_wrap().gap(px(6.));
+        for (k, v) in h.reasons.iter().take(3) {
+            why = why.child(
+                div()
+                    .h(px(22.))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(4.))
+                    .bg(t.raised2)
+                    .text_size(px(12.))
+                    .child(div().text_color(t.text3).child(k.clone()))
+                    .child(div().text_color(t.text).child(v.clone())),
+            );
+        }
+        let mut src = vec![it.source.label().to_string()];
+        if !it.origin.author.is_empty() {
+            src.push(format!("@{}", it.origin.author));
+        }
+        list = list.child(
+            div()
+                .id(("hit", i))
+                .p(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(if on { t.accent } else { t.line })
+                .when(on, |d| d.bg(t.accent_soft))
+                .cursor_pointer()
+                .hover(|d| d.bg(t.raised))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.lib.sel_hit = Some(i);
+                    cx.notify();
+                }))
+                .child(div().id(("hit-chk", i)).p(px(4.)).child(checkbox(checked, 18., t)).on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.lib_toggle_hit(i, cx);
+                })))
+                .child(frames)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).truncate().child(it.title().to_string()))
+                                .child(hint(src.join(" · "), t)),
+                        )
+                        .child(why),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .child(div().text_color(t.text2).child(format!("{}–{}", fmt_secs(h.start), fmt_secs(h.end))))
+                        .child(div().flex().items_center().gap(px(6.)).child(div().text_color(t.text3).child(format!("{:.1} 秒", h.duration()))).child(license_tag(&it.license, t))),
+                ),
+        );
+    }
+    if st.hits.is_empty() {
+        list = list.child(div().pt(px(50.)).flex().flex_col().items_center().gap(px(6.)).child(div().text_size(px(14.)).child("没找到合适的片段")).child(hint(
+            if unanalyzed > 0 { "换个说法；或者先对素材做 AI 分析，分析后才能按画面找到" } else { "换个说法试试，比如少写几个条件" },
+            t,
+        )));
+    }
+    div().flex_1().min_w_0().h_full().flex().flex_col().px(px(20.)).child(top).child(list)
+}
+
+fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let Some(it) = app.lib.get(&h.id) else { return div() };
+    let seg = it.asset.segments.iter().find(|s| s.id == h.seg);
+    let pic = seg.and_then(|s| s.thumb.clone()).or_else(|| it.asset.poster.clone());
+    let mut stage = div().relative().w_full().h(px(260.)).flex_none().rounded(px(10.)).overflow_hidden().bg(t.stage);
+    if let Some(p) = pic {
+        stage = stage.child(img(p).size_full().object_fit(ObjectFit::Contain));
+    }
+    stage = stage.child(badge(format!("{}–{}", fmt_secs(h.start), fmt_secs(h.end))).absolute().top(px(8.)).left(px(8.)));
+    let desc = seg.map(|s| if s.described() { s.description.clone() } else { s.label.clone() }).unwrap_or_default();
+    let open_id = h.id.clone();
+    let seg_id = h.seg.clone();
+    let mut src = it.title().to_string();
+    if !it.origin.author.is_empty() {
+        src = format!("{src} · @{}", it.origin.author);
+    }
+    let mut lic = div()
+        .p(px(12.))
+        .rounded(px(8.))
+        .bg(t.raised)
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().flex().items_center().gap(px(8.)).text_size(px(12.)).child(div().flex_1().truncate().text_color(t.text2).child(src)).child(license_tag(&it.license, t)));
+    if it.license == License::Unconfirmed {
+        lic = lic.child(div().text_size(px(12.)).text_color(t.text3).child("可以提取和剪辑。导出前需要确认「是我自己的作品 / 已获授权」，或者换掉这一段。"));
+    }
+    div()
+        .w(px(DETAIL_W))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(16.))
+        .border_l_1()
+        .border_color(t.line)
+        .child(stage)
+        .child(div().text_size(px(13.)).child(desc))
+        .child(div().text_size(px(12.)).text_color(t.text3).child("为什么匹配"))
+        .child(div().text_size(px(13.)).text_color(t.text2).child(h.why(&app.lib.q)))
+        .child(lic)
+        .child(div().flex_1())
+        .child(
+            div().flex().gap(px(8.)).child(
+                button("hit-open", "打开整条素材", None, BtnKind::Secondary, BtnSize::Md, t).flex_1().h(px(38.)).on_click(cx.listener(move |this, _, _, cx| {
+                    this.lib.sel = Some(open_id.clone());
+                    this.lib.sel_seg = Some(seg_id.clone());
+                    this.lib.tab = 0;
+                    this.lib_clear_search(cx);
+                })),
+            ),
+        )
+}
+
+// ---------------------------------------------------------------- page
+
+pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let Some(_) = app.lib.lib.as_ref() else {
+        return div().flex_1().flex().items_center().justify_center().child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .child(icon("alert", 28., t.amber))
+                .child(div().text_size(px(15.)).child("素材库打不开"))
+                .child(hint(app.lib.error.clone().unwrap_or_default(), t)),
+        );
+    };
+    let empty = app.lib.items().is_empty();
+    let searching = app.lib.searching();
+    let vw = f32::from(window.viewport_size().width);
+    let sel_item = app.lib.sel.as_deref().and_then(|id| app.lib.get(id));
+    let sel_hit = app.lib.sel_hit.and_then(|i| app.lib.hits.get(i));
+    let has_detail = if searching { sel_hit.is_some() } else { sel_item.is_some() };
+    let main_w = vw - SIDEBAR_W - FILTER_W - 40. - if has_detail { DETAIL_W } else { 0. };
+
+    let mut row = div().flex_1().min_h_0().flex().relative();
+    if empty {
+        row = row.child(empty_state(app, t, cx));
+    } else {
+        row = row.child(filter_column(app, window, t, cx));
+        if searching {
+            row = row.child(results(app, t, cx));
+            if let Some(h) = sel_hit {
+                row = row.child(hit_detail(app, h, t, cx));
+            }
+        } else {
+            row = row.child(grid(app, main_w, t, cx));
+            if let Some(it) = sel_item {
+                row = row.child(detail(app, it, t, cx));
+            }
+        }
+    }
+    let mut page = div().flex_1().min_w_0().h_full().flex().flex_col().child(header(app, window, t, cx)).child(row);
+    if !searching && !app.lib.checked.is_empty() {
+        page = page.relative().child(div().absolute().left(px(FILTER_W)).right(px(if has_detail { DETAIL_W } else { 0. })).bottom_0().h(px(90.)).child(bulk_bar(app, t, cx)));
+    }
+    page
+}

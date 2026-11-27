@@ -25,6 +25,9 @@ pub struct Inputs {
     pub api_token: gpui::Entity<TextInput>,
     /// Narration line of the selected clip (editor).
     pub line: gpui::Entity<TextInput>,
+    /// 素材库: search box and the folder name being edited.
+    pub lib_search: gpui::Entity<TextInput>,
+    pub folder_name: gpui::Entity<TextInput>,
     pub export_name: gpui::Entity<TextInput>,
     /// 参考片复刻: share link of the reference video.
     pub ref_link: gpui::Entity<TextInput>,
@@ -50,6 +53,8 @@ impl AicutApp {
             api_base: cx.new(|cx| TextInput::new(cx, self.settings.api.base_url.clone(), "https://api.你的域名.com", &t)),
             api_token: cx.new(|cx| TextInput::new(cx, self.settings.api.token.clone(), "后端发给这台电脑的访问令牌", &t).masked()),
             line: mk(cx, "输入这句旁白"),
+            lib_search: mk(cx, "描述你要的画面，比如：杯口冒热气的特写，3 秒以内"),
+            folder_name: mk(cx, "文件夹名称"),
             export_name: mk(cx, "成片文件名"),
             ref_link: mk(cx, "粘贴抖音 / TikTok 分享链接"),
         };
@@ -120,8 +125,25 @@ impl AicutApp {
             }
             _ => {}
         }));
+        self.subs.push(cx.subscribe(&inputs.folder_name, |this, _, e: &InputEvent, cx| match e {
+            InputEvent::Submit(s) => this.commit_folder_rename(s.clone(), cx),
+            InputEvent::Cancel => {
+                this.lib.renaming_folder = None;
+                cx.notify();
+            }
+            _ => {}
+        }));
+        self.subs.push(cx.subscribe(&inputs.lib_search, |this, _, e: &InputEvent, cx| match e {
+            InputEvent::Changed(s) => {
+                this.lib_query_changed(s.trim().to_string(), cx);
+            }
+            InputEvent::Submit(s) => this.lib_search_now(s.trim().to_string(), cx),
+            _ => {}
+        }));
         self.inputs = Some(inputs);
         self.refresh_projects();
+        self.register_old_projects(cx);
+        self.kick_lib_analysis(cx);
     }
 
     pub fn inputs(&self) -> &Inputs {
@@ -157,7 +179,7 @@ impl AicutApp {
     pub fn retheme_inputs(&mut self, cx: &mut Context<Self>) {
         let t = Theme::of(self.mode);
         if let Some(i) = &self.inputs {
-            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link] {
+            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link, &i.lib_search, &i.folder_name] {
                 e.update(cx, |input, cx| {
                     input.set_theme(&t);
                     cx.notify();
@@ -190,6 +212,7 @@ impl AicutApp {
                     }
                 }
                 self.set_project(p, cx);
+                self.register_project_assets(cx);
                 self.go(Page::Workflow(Step::Assets), cx);
                 self.kick_analysis(cx);
             }
@@ -300,47 +323,27 @@ impl AicutApp {
         .detach();
     }
 
-    /// Add files to the open project (creating one if none is open) and analyse them.
+    /// Add files to the 素材库 and to the open project (creating one if none is open). Files already in the
+    /// library are reused, not imported again.
     pub fn import_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let files = expand_dirs(paths);
-        if files.is_empty() {
+        if paths.is_empty() {
             return;
         }
         if self.project.is_none() {
             self.new_project(cx);
         }
-        let mut added = 0;
-        let mut skipped = Vec::new();
-        self.edit_project(cx, |p| {
-            for f in &files {
-                if p.assets.iter().any(|a| &a.path == f) {
-                    continue;
-                }
-                match media::new_asset(f) {
-                    Ok(a) => {
-                        p.assets.push(a);
-                        added += 1;
-                    }
-                    Err(_) => skipped.push(f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
-                }
-            }
-        });
-        if !skipped.is_empty() {
-            self.notify_user(format!("这些文件不是视频、图片或音频，已跳过：{}", skipped.join("、")), true, cx);
-        } else if added > 0 {
-            self.notify_user(format!("已导入 {added} 个文件，正在分析"), false, cx);
-        }
+        self.lib_import(paths, true, cx);
         self.go(Page::Workflow(Step::Assets), cx);
-        self.kick_analysis(cx);
     }
 
-    /// Analyse queued assets one at a time in the background. Safe to call repeatedly.
+    /// Analyse the project's own queued assets (AI 补镜 results; library items are analysed by the library)
+    /// one at a time in the background. Safe to call repeatedly.
     pub fn kick_analysis(&mut self, cx: &mut Context<Self>) {
         if self.analyzing {
             return;
         }
         let Some(tools) = self.tools.clone() else {
-            if self.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| a.status == AssetStatus::Queued)) {
+            if self.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| a.status == AssetStatus::Queued && a.lib.is_none())) {
                 let msg = self.tools_error.clone().unwrap_or_else(|| "找不到 FFmpeg".into());
                 self.notify_user(msg, true, cx);
             }
@@ -354,7 +357,7 @@ impl AicutApp {
                 let next = this
                     .update(cx, |app, cx| {
                         let p = app.project.as_mut()?;
-                        let a = p.assets.iter_mut().find(|a| a.status == AssetStatus::Queued)?;
+                        let a = p.assets.iter_mut().find(|a| a.status == AssetStatus::Queued && a.lib.is_none())?;
                         a.status = AssetStatus::Analyzing(0.);
                         let job = (p.id.clone(), a.clone());
                         cx.notify();
@@ -430,6 +433,10 @@ impl AicutApp {
     }
 
     pub fn retry_asset(&mut self, asset_id: &str, cx: &mut Context<Self>) {
+        if let Some(lid) = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.id == asset_id)).and_then(|a| a.lib.clone()) {
+            self.lib_retry(&lid, cx);
+            return;
+        }
         let id = asset_id.to_string();
         self.edit_project(cx, |p| {
             if let Some(a) = p.assets.iter_mut().find(|a| a.id == id) {
@@ -439,18 +446,23 @@ impl AicutApp {
         self.kick_analysis(cx);
     }
 
+    /// Remove an asset from the project; a 素材库 item stays in the library.
     pub fn remove_asset(&mut self, asset_id: &str, cx: &mut Context<Self>) {
+        let from_lib = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.id == asset_id)).is_some_and(|a| a.lib.is_some());
         let id = asset_id.to_string();
         self.edit_project(cx, |p| {
             let seg_ids: Vec<String> = p.assets.iter().filter(|a| a.id == id).flat_map(|a| a.segments.iter().map(|s| s.id.clone())).collect();
             p.assets.retain(|a| a.id != id);
             p.pinned.retain(|s| !seg_ids.contains(s));
             p.timeline.clips.retain(|c| c.asset_id != id);
+            p.extracts.retain(|x| x.asset_id != id);
         });
         if self.sel_asset.as_deref() == Some(asset_id) {
             self.sel_asset = None;
         }
-        std::fs::remove_dir_all(self.store.asset_cache(asset_id)).ok();
+        if !from_lib {
+            std::fs::remove_dir_all(self.store.asset_cache(asset_id)).ok();
+        }
         self.refresh_projects();
     }
 
@@ -539,21 +551,4 @@ impl AicutApp {
         })
         .detach();
     }
-}
-
-/// Folders dropped onto the window import their media files (one level deep).
-fn expand_dirs(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for p in paths {
-        if p.is_dir() {
-            if let Ok(rd) = std::fs::read_dir(&p) {
-                let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|f| f.is_file() && model::kind_for_path(f).is_some()).collect();
-                files.sort();
-                out.extend(files);
-            }
-        } else {
-            out.push(p);
-        }
-    }
-    out
 }

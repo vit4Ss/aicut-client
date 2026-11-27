@@ -1,6 +1,7 @@
 //! Where things live on disk, and loading/saving projects and settings.
 //!
 //! Projects:  <Documents>/AICut/Projects/<id>/project.json
+//! Library:   <Documents>/AICut/素材库/library.db (+ downloaded files)
 //! Cache:     <LocalAppData>/AICut/cache/<asset id>/…  (posters, filmstrips, segment thumbs)
 //! Settings:  <AppData>/AICut/settings.json
 
@@ -16,6 +17,8 @@ use super::model::{new_id, Aspect, Project, ProjectSummary, PROJECT_VERSION};
 #[derive(Clone, Debug)]
 pub struct Store {
     pub projects_dir: PathBuf,
+    /// 素材库 (library.db + downloads): next to the projects folder, 文档\AICut\素材库 by default.
+    pub library_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub settings_path: PathBuf,
 }
@@ -54,7 +57,8 @@ impl Store {
     }
 
     pub fn at(projects_dir: PathBuf, cache_dir: PathBuf, settings_path: PathBuf) -> Self {
-        Self { projects_dir, cache_dir, settings_path }
+        let library_dir = projects_dir.parent().map(|p| p.join("素材库")).unwrap_or_else(|| projects_dir.join("素材库"));
+        Self { projects_dir, library_dir, cache_dir, settings_path }
     }
 
     #[allow(dead_code)] // used by the exporter (next version)
@@ -92,6 +96,7 @@ impl Store {
             timeline: Default::default(),
             exports: Vec::new(),
             reference: None,
+            extracts: Vec::new(),
         };
         self.save_project(&p)?;
         Ok(p)
@@ -143,6 +148,7 @@ pub fn summarize(p: &Project, dir: PathBuf) -> ProjectSummary {
     let cover = p.assets.iter().find_map(|a| a.poster.clone());
     ProjectSummary {
         id: p.id.clone(),
+        libs: p.assets.iter().filter_map(|a| a.lib.clone()).collect(),
         name: p.name.clone(),
         dir,
         modified: p.modified,

@@ -5,6 +5,7 @@ pub mod editor_real;
 pub mod export_page;
 pub mod export_real;
 pub mod home;
+pub mod library;
 pub mod panels;
 pub mod reference_page;
 pub mod reference_real;

@@ -191,7 +191,7 @@ mod tests {
         let mut a = crate::core::media::new_asset(std::path::Path::new("x.mp4")).unwrap();
         a.status = AssetStatus::Ready;
         a.duration = 10.;
-        a.segments = vec![Segment { id: "s1".into(), asset_id: a.id.clone(), start: 2., end: 6., label: "片段 1".into(), tags: vec![], thumb: None }];
+        a.segments = vec![Segment { id: "s1".into(), asset_id: a.id.clone(), start: 2., end: 6., label: "片段 1".into(), ..Default::default() }];
         let mut p = crate::core::store::Store::at("/nonexistent".into(), "/nonexistent".into(), "/nonexistent".into()).create_project("x").unwrap_or_else(|_| {
             serde_json::from_str::<Project>(&format!(r#"{{"version":1,"id":"p","name":"x","created":"2026-11-27T00:00:00+08:00","modified":"2026-11-27T00:00:00+08:00"}}"#)).unwrap()
         });

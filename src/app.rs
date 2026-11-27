@@ -15,8 +15,8 @@ use crate::ui::{icon, logo};
 pub enum HomeTab {
     Home,
     Projects,
+    Library,
     Refs,
-    Cloud,
     Brand,
     Help,
 }
@@ -26,8 +26,8 @@ impl HomeTab {
         match self {
             HomeTab::Home => "首页",
             HomeTab::Projects => "我的项目",
+            HomeTab::Library => "素材库",
             HomeTab::Refs => "参考片库",
-            HomeTab::Cloud => "云端素材",
             HomeTab::Brand => "品牌资料",
             HomeTab::Help => "帮助与反馈",
         }
@@ -47,10 +47,10 @@ impl Step {
     pub const ALL: [Step; 4] = [Step::Assets, Step::Reference, Step::Editor, Step::Export];
     pub fn title(self) -> &'static str {
         match self {
-            Step::Assets => "素材与宣传任务",
+            Step::Assets => "素材",
             Step::Reference => "参考片复刻",
-            Step::Editor => "初剪编辑台",
-            Step::Export => "成片导出",
+            Step::Editor => "剪辑",
+            Step::Export => "导出",
         }
     }
 }
@@ -121,6 +121,8 @@ pub struct AicutApp {
     /// Real export dialog state.
     pub xp: crate::screens::export_real::ExportUi,
     pub rf: crate::reference_ops::RefState,
+    /// 素材库 (library_ops.rs).
+    pub lib: crate::library_ops::LibState,
 }
 
 impl AicutApp {
@@ -138,7 +140,8 @@ impl AicutApp {
         if let Ok(t) = &tools {
             log::info!("ffmpeg: {} ({})", t.ffmpeg.display(), t.version().unwrap_or_default());
         }
-        Self {
+        let mut app = Self {
+            lib: Default::default(),
             ed: Default::default(),
             xp: Default::default(),
             rf: Default::default(),
@@ -168,7 +171,9 @@ impl AicutApp {
             api_status: None,
             notice: None,
             subs: Vec::new(),
-        }
+        };
+        app.open_library();
+        app
     }
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -374,6 +379,11 @@ impl Render for AicutApp {
                 let video = paths.paths().iter().find(|f| crate::core::model::kind_for_path(f) == Some(crate::core::model::AssetKind::Video)).cloned();
                 match video.filter(|_| wants_ref) {
                     Some(v) => this.set_reference_file(v, cx),
+                    // dropped on a home page → the 素材库; inside a project → the library and the project
+                    None if matches!(this.page, Page::Home(_)) => {
+                        this.lib_import(paths.paths().to_vec(), false, cx);
+                        this.go_library(cx);
+                    }
                     None => this.import_paths(paths.paths().to_vec(), cx),
                 }
             }))

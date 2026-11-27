@@ -77,7 +77,7 @@ mod tests {
         let segments: Vec<Segment> = segs
             .iter()
             .enumerate()
-            .map(|(i, (a, b))| Segment { id: format!("s{i}"), asset_id: "a1".into(), start: *a, end: *b, label: String::new(), tags: vec![], thumb: None })
+            .map(|(i, (a, b))| Segment { id: format!("s{i}"), asset_id: "a1".into(), start: *a, end: *b, label: String::new(), ..Default::default() })
             .collect();
         let mut asset = crate::core::media::new_asset(std::path::Path::new("x.mp4")).unwrap();
         asset.id = "a1".into();
@@ -95,6 +95,7 @@ mod tests {
             timeline: Default::default(),
             exports: Vec::new(),
             reference: None,
+            extracts: Vec::new(),
         }
     }
 
