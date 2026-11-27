@@ -35,6 +35,8 @@ pub struct OnlineState {
     pub find: FindModal,
     /// Items waiting for the AI 分析 confirmation.
     pub analyze_ask: Vec<String>,
+    /// When the 任务中心 drawer closed by a click outside it (its title bar button must not reopen it).
+    pub drawer_closed: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -661,9 +663,7 @@ impl AicutApp {
         });
         if let Some(pid) = job.project {
             if self.project.as_ref().is_some_and(|p| p.id == pid) {
-                let page = self.page;
                 self.add_to_project(&[item_id.clone()], cx);
-                self.page = page; // a download finishing must not move the user
             } else {
                 self.add_to_other_project(&pid, &[item_id.clone()], cx);
             }

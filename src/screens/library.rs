@@ -900,7 +900,10 @@ fn run_proj_action(this: &mut AicutApp, a: &ProjAction, project: Option<String>,
         return;
     }
     match (a, project) {
-        (ProjAction::Add(ids), None) => this.add_to_project(ids, cx),
+        (ProjAction::Add(ids), None) => {
+            let pid = this.project.as_ref().map(|p| p.id.clone()).unwrap_or_default();
+            this.add_to_other_project(&pid, ids, cx)
+        }
         (ProjAction::Add(ids), Some(pid)) => this.add_to_other_project(&pid, ids, cx),
         (ProjAction::Extract(h), pid) => this.extract_hits(h.clone(), pid, cx),
     }

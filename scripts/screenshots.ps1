@@ -66,6 +66,7 @@ Copy-Item 'samples\冲煮实拍 B.mp4' 'samples\拍摄\冲煮实拍 B 副本.mp4
 Copy-Item "$imgeans_h.jpg" 'samples\拍摄\第二天\磨豆.jpg'
 Copy-Item 'samples\配乐.wav' 'samples\拍摄\第二天\配乐.wav'
 Set-Content 'samples\拍摄\说明.txt' 'not media'
+Get-ChildItem -Recurse 'samples\拍摄' | ForEach-Object { Write-Host "to import: $($_.FullName) $($_.Length)" }
 Shot 'library-dark' @('--theme', 'dark', '--screen', 'library') 8
 Shot 'library-import-light' @('--theme', 'light', '--lib-import', (Resolve-Path 'samples\拍摄').Path) 20
 Shot 'library-detail-dark' @('--theme', 'dark', '--screen', 'library', '--lib-select') 8

@@ -585,6 +585,7 @@ pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
         .shadow_lg()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
             if this.overlay == Overlay::Tasks {
+                this.online.drawer_closed = Some(std::time::Instant::now());
                 this.open(Overlay::None, cx);
             }
         }))
@@ -625,7 +626,8 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
         .when(open, |d| d.bg(t.raised))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _, _, cx| {
-            let next = if this.overlay == Overlay::Tasks { Overlay::None } else { Overlay::Tasks };
+            let just_closed = this.online.drawer_closed.take().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250));
+            let next = if this.overlay == Overlay::Tasks || just_closed { Overlay::None } else { Overlay::Tasks };
             this.open(next, cx)
         }))
         .child(icon("list", 15., t.text2))

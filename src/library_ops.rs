@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui::{Context, PathPromptOptions, PromptLevel, Window};
 
-use crate::app::{AicutApp, HomeTab, Page, Step};
+use crate::app::{AicutApp, HomeTab, Page};
 use crate::core::library::{self, Added, Filter, LibItem, Library, License};
 use crate::core::model::{Asset, AssetStatus, Project};
 use crate::core::media;
@@ -278,14 +278,17 @@ impl AicutApp {
     }
 
     /// Add library items to the open project (skipping ones it already has). Creates a project when none is open.
-    pub fn add_to_project(&mut self, ids: &[String], cx: &mut Context<Self>) {
+    /// Returns how many were added; stays on the current page.
+    pub fn add_to_project(&mut self, ids: &[String], cx: &mut Context<Self>) -> usize {
         if ids.is_empty() {
-            return;
+            return 0;
         }
         if self.project.is_none() {
+            let page = self.page;
             self.new_project(cx);
+            self.page = page;
         }
-        let Some(lib) = self.lib.lib.as_ref() else { return };
+        let Some(lib) = self.lib.lib.as_ref() else { return 0 };
         let items: Vec<LibItem> = ids.iter().filter_map(|id| lib.get(id).cloned()).collect();
         let mut added = 0;
         self.edit_project(cx, |p| {
@@ -305,14 +308,14 @@ impl AicutApp {
             self.sel_segment = self.project.as_ref().and_then(|p| p.assets.iter().flat_map(|a| a.segments.first()).next()).map(|s| s.id.clone());
         }
         self.refresh_projects();
-        let _ = added;
-        self.go(Page::Workflow(Step::Assets), cx);
+        added
     }
 
     /// Add library items to a saved project that is not open.
     pub fn add_to_other_project(&mut self, project_id: &str, ids: &[String], cx: &mut Context<Self>) {
-        if self.project.as_ref().is_some_and(|p| p.id == project_id) {
-            self.add_to_project(ids, cx);
+        if let Some(name) = self.project.as_ref().filter(|p| p.id == project_id).map(|p| p.name.clone()) {
+            let added = self.add_to_project(ids, cx);
+            self.notify_user(if added == 0 { format!("「{name}」里已经有这些素材了") } else { format!("已加入「{name}」：{added} 条素材") }, false, cx);
             return;
         }
         let (Ok(mut p), Some(lib)) = (self.store.load_project(project_id), self.lib.lib.as_ref()) else {

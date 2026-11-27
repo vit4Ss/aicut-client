@@ -312,9 +312,7 @@ impl AicutApp {
         let other = project.filter(|pid| self.project.as_ref().is_none_or(|p| &p.id != pid));
         match other {
             None => {
-                let page = self.page;
                 self.add_to_project(&items, cx);
-                self.page = page;
                 let map: Vec<(String, String)> = self.project.as_ref().map(|p| p.assets.iter().filter_map(|a| a.lib.clone().map(|l| (l, a.id.clone()))).collect()).unwrap_or_default();
                 let xs = self.extracts_for(&hits, &|lib| map.iter().find(|(l, _)| l == lib).map(|(_, a)| a.clone()));
                 let name = self.project.as_ref().map(|p| p.name.clone()).unwrap_or_default();
