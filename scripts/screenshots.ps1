@@ -5,7 +5,7 @@ try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory -Force -Path screenshots, samples | Out-Null
 $exe = Resolve-Path 'package\aicut.exe'
-$ff = Resolve-Path 'package\ffmpeg\ffmpeg.exe'
+$ff = Resolve-Path 'package\ffmpeg.exe'
 $env:AICUT_HOME = Join-Path $PWD 'aicut-home'
 $env:RUST_LOG = 'info'
 # keep the in-app updater away from the real server during screenshots (installer_test.ps1 covers it)
@@ -90,7 +90,7 @@ Shot 'real-export-dark' @('--theme', 'dark', '--open-latest', '--music', (Resolv
 Get-ChildItem (Join-Path $env:AICUT_HOME '导出') -ErrorAction SilentlyContinue | ForEach-Object {
   Write-Host "exported: $($_.Name) $($_.Length) bytes"
   if ($_.Extension -eq '.mp4') {
-    & (Resolve-Path 'package\ffmpeg\ffprobe.exe') -v error -show_entries 'format=duration:stream=codec_name,width,height' -of compact $_.FullName
+    & (Resolve-Path 'package\ffprobe.exe') -v error -show_entries 'format=duration:stream=codec_name,width,height' -of compact $_.FullName
     & $ff -hide_banner -loglevel error -y -ss 3 -i $_.FullName -frames:v 1 -update 1 -vf 'scale=540:-2' "screenshots\export-frame.png"
   }
 }

@@ -8,6 +8,9 @@ anyhow = "1"
 base64 = "0.22"
 chrono = { version = "0.4.45", features = ["serde"] }
 dirs = "6"
+# FFmpeg linked in (libavformat / libavcodec / libswscale): frames under the playhead decoded in-process.
+# Windows CI points FFMPEG_DIR at BtbN's LGPL shared build; the DLLs ship next to aicut.exe.
+ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling"] }
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 gpui = "0.2.2"
 image = { version = "0.25", default-features = false }

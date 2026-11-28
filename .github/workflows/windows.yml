@@ -21,6 +21,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: FFmpeg (LGPL shared build) for linking and shipping
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip"
+          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp
+          $root = (Get-ChildItem ffmpeg-tmp -Directory | Select-Object -First 1).FullName
+          Get-ChildItem "$root\lib" -Filter *.lib | ForEach-Object { Write-Host "lib: $($_.Name)" }
+          # headers + import libraries for ffmpeg-sys-next; the DLLs on PATH for the tests
+          "FFMPEG_DIR=$root" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          "$root\bin" >> $env:GITHUB_PATH
       - name: Unit tests
         run: cargo test --release
       - name: Build release
@@ -28,18 +40,16 @@ jobs:
       - name: Package with FFmpeg (LGPL, shared build)
         shell: pwsh
         run: |
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip"
-          Invoke-WebRequest $url -OutFile ffmpeg.zip
-          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp
-          $bin = Get-ChildItem ffmpeg-tmp -Recurse -Directory -Filter bin | Select-Object -First 1
-          New-Item -ItemType Directory -Force -Path package\ffmpeg | Out-Null
-          Copy-Item "$($bin.FullName)\*" package\ffmpeg\
-          $lic = Get-ChildItem ffmpeg-tmp -Recurse -Filter LICENSE.txt | Select-Object -First 1
-          if ($lic) { Copy-Item $lic.FullName package\ffmpeg\LICENSE.txt }
+          # aicut.exe links the FFmpeg DLLs, so they sit next to it, with ffmpeg.exe / ffprobe.exe for export
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          Get-ChildItem "$env:FFMPEG_DIR\bin" | Where-Object { $_.Name -ne 'ffplay.exe' } | Copy-Item -Destination package\
+          $lic = Get-ChildItem "$env:FFMPEG_DIR" -Recurse -Filter LICENSE.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName package\FFmpeg-LICENSE.txt }
           Copy-Item target\release\aicut.exe package\
           Copy-Item docs\使用说明.txt package\
           Copy-Item docs\后端接口.md package\
-          & package\ffmpeg\ffmpeg.exe -version | Select-Object -First 1
+          Get-ChildItem package | ForEach-Object { Write-Host "$($_.Name) $([math]::Round($_.Length / 1MB, 1)) MB" }
+          & package\ffmpeg.exe -version | Select-Object -First 1
       - name: Screenshots on the runner
         shell: pwsh
         run: ./scripts/screenshots.ps1

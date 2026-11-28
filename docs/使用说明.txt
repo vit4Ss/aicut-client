@@ -6,12 +6,12 @@ AICut 测试版
 更新：AICut 启动后和每隔几小时检查一次新版本，在后台下好后右上角显示「新版本 · 重启安装」，点一下会关掉 AICut、装好再自动打开。
 「设置 · 关于」里可以手动检查更新、关掉自动更新、选「正式版 / 内测版」。卸载在 Windows「应用」里；项目和素材库不会被删。
 
-免安装版（压缩包）：解压后双击 aicut.exe。ffmpeg 文件夹要和 aicut.exe 放在一起，导入和分析素材要用到它。
+免安装版（压缩包）：解压后双击 aicut.exe。FFmpeg 的 dll 和 ffmpeg.exe / ffprobe.exe 要和 aicut.exe 在同一个文件夹。
 
 项目保存在「文档\AICut\Projects」，缩略图等缓存在「%LOCALAPPDATA%\AICut\cache」。
 
 本程序附带的 FFmpeg 为 LGPL 共享库版本（来自 https://github.com/BtbN/FFmpeg-Builds ，源码见 https://ffmpeg.org ），
-许可见 ffmpeg\LICENSE.txt。
+许可见 FFmpeg-LICENSE.txt。AICut 以动态链接方式使用这些 dll，可以换成你自己编译的同版本 FFmpeg。
 
 连接 AICut 后端：打开「设置 · AI 与云端」填写后端地址和访问令牌，点「测试连接」。接口约定见「后端接口.md」。
 没连接后端时，「生成初剪」用本地规则（必用镜头优先、凑满时长，不写旁白）。

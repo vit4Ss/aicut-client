@@ -282,6 +282,9 @@ fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp
     let mut frame = div().relative().w(px(w as f32 * k)).h(px(h as f32 * k)).bg(gpui::rgb(0x000000)).overflow_hidden().rounded(px(4.));
     if let Some(f) = &app.ed.play_frame {
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Fill));
+    } else if let Some(f) = &app.ed.scrub_frame {
+        // the source picture, filling the output frame like the export will (centre crop)
+        frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));
     } else if let Some(f) = &app.ed.preview {
         // Fill the output frame like the export will (centre crop).
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));

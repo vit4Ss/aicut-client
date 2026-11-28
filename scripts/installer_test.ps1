@@ -19,12 +19,13 @@ function WaitFor([scriptblock]$cond, [int]$seconds, [string]$what) {
 # 1. first install, silent, per user
 $p = Start-Process -FilePath $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/LOG=$work\install.log`"" -PassThru -Wait
 if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
-foreach ($f in 'aicut.exe', 'ffmpeg\ffmpeg.exe', 'ffmpeg\ffprobe.exe', 'unins000.exe') {
+foreach ($f in 'aicut.exe', 'ffmpeg.exe', 'ffprobe.exe', 'unins000.exe') {
   if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
 }
 $dv = (Get-ItemProperty $key).DisplayVersion
 Write-Host "installed AICut $dv in $dir"
 if ($dv -ne $Version) { throw "DisplayVersion is $dv, want $Version" }
+if (-not (Get-ChildItem $dir -Filter 'avcodec-*.dll')) { throw 'FFmpeg DLLs not installed next to aicut.exe' }
 if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'AICut.lnk'))) { throw 'no Start menu shortcut' }
 
 # 2. the installed app updates itself: check → download → verify → run the installer → quit → started again

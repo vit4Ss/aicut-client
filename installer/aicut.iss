@@ -54,12 +54,19 @@ Name: "chs"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "在桌面创建快捷方式"; GroupDescription: "快捷方式："
 
 [InstallDelete]
-; FFmpeg comes as a whole folder: drop the old one so no stale DLLs stay behind
+; FFmpeg used to live in a subfolder; it now sits next to aicut.exe. Old FFmpeg DLLs go too, so a newer
+; build's DLL names (avcodec-63.dll …) never mix with stale ones.
 Type: filesandordirs; Name: "{app}\ffmpeg"
+Type: files; Name: "{app}\av*.dll"
+Type: files; Name: "{app}\sw*.dll"
 
 [Files]
 Source: "{#SourceDir}\aicut.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\ffmpeg\*"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion recursesubdirs createallsubdirs
+; FFmpeg (LGPL shared build): DLLs linked by aicut.exe, ffmpeg.exe / ffprobe.exe for export
+Source: "{#SourceDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\ffprobe.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\FFmpeg-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]

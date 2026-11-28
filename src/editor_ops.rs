@@ -51,6 +51,9 @@ pub struct EditState {
     pub shortening: Option<usize>,
     /// 配音 in progress: line ids still to voice, how many were asked, how many failed.
     pub voicing: Option<VoiceJob>,
+    /// The picture under the playhead, decoded in-process (core/decode.rs) while not playing.
+    pub scrub_frame: Option<Arc<RenderImage>>,
+    pub decoders: Arc<std::sync::Mutex<crate::core::decode::Pool>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -82,6 +85,8 @@ impl Default for EditState {
             hits: Vec::new(),
             shortening: None,
             voicing: None,
+            scrub_frame: None,
+            decoders: Default::default(),
         }
     }
 }
@@ -126,6 +131,9 @@ impl AicutApp {
         self.ed.playhead = 0.;
         self.ed.sel_clip = self.timeline().filter(|t| !t.clips.is_empty()).map(|_| 0);
         self.ed.preview = None;
+        if let Some(old) = self.ed.scrub_frame.take() {
+            cx.defer(move |cx| cx.drop_image(old, None));
+        }
         self.ed.sel_line = None;
         self.sync_line_input(cx);
         self.request_preview(cx);
@@ -507,25 +515,22 @@ impl AicutApp {
 
     // ------------------------------------------------------------------ preview frame
 
-    /// Show the frame under the playhead: cached jpg if we have it, otherwise extract it in the background.
+    /// Show the frame under the playhead: decoded in-process by the linked FFmpeg (core/decode.rs), the
+    /// command line only if that fails. Requests made while one is running collapse into the newest.
     pub fn request_preview(&mut self, cx: &mut Context<Self>) {
         let Some(p) = self.project.as_ref() else { return };
         let Some((i, src_t)) = tlops::source_time_at(&p.timeline, self.ed.playhead) else {
             self.ed.preview = None;
+            if let Some(old) = self.ed.scrub_frame.take() {
+                cx.defer(move |cx| cx.drop_image(old, None));
+            }
             return;
         };
         let clip = &p.timeline.clips[i];
         let Some(asset) = p.assets.iter().find(|a| a.id == clip.asset_id) else { return };
-        let key_ms = (src_t * 10.).round() as i64 * 100; // 0.1 s steps
+        let at = if asset.kind == crate::core::model::AssetKind::Video { src_t } else { 0. };
+        let key_ms = (at * 10.).round() as i64 * 100; // 0.1 s steps for the command-line fallback's cache
         let out = self.store.asset_cache(&asset.id).join("frames").join(format!("{key_ms:08}.jpg"));
-        if out.is_file() {
-            self.ed.preview = Some(out);
-            self.ed.preview_want = None;
-            self.clear_play_frame(cx);
-            cx.notify();
-            return;
-        }
-        let at = if asset.kind == crate::core::model::AssetKind::Video { key_ms as f64 / 1000. } else { 0. };
         self.ed.preview_want = Some((asset.path.clone(), asset.id.clone(), at, out));
         self.pump_preview(cx);
     }
@@ -535,21 +540,51 @@ impl AicutApp {
             return;
         }
         let Some((src, _aid, at, out)) = self.ed.preview_want.take() else { return };
-        let Some(tools) = self.tools.clone() else { return };
+        let tools = self.tools.clone();
+        let pool = self.ed.decoders.clone();
         self.ed.preview_busy = true;
-        let job = cx.background_executor().spawn({
-            let out = out.clone();
-            async move { media::extract_frame(&tools, &src, at, 720, &out).map(|_| out) }
+        enum Got {
+            Decoded((u32, u32), Vec<u8>),
+            Jpg(PathBuf),
+        }
+        let job = cx.background_executor().spawn(async move {
+            let decoded = pool.lock().map_err(|_| anyhow::anyhow!("decoder pool poisoned")).and_then(|mut p| p.frame_at(&src, at, 960));
+            match decoded {
+                Ok(f) => Ok(Got::Decoded((f.width, f.height), f.bgra)),
+                Err(e) => {
+                    log::warn!("in-process decode failed, using ffmpeg: {e:#}");
+                    if out.is_file() {
+                        return Ok(Got::Jpg(out));
+                    }
+                    let tools = tools.ok_or_else(|| anyhow::anyhow!("no ffmpeg"))?;
+                    let at = (at * 10.).round() / 10.;
+                    media::extract_frame(&tools, &src, at, 720, &out).map(|_| Got::Jpg(out))
+                }
+            }
         });
         cx.spawn(async move |this, cx| {
             let r = job.await;
             this.update(cx, |app, cx| {
                 app.ed.preview_busy = false;
-                if let Ok(path) = r {
-                    // Only show it if nothing newer was asked for meanwhile; otherwise fetch the newer one.
-                    if app.ed.preview_want.is_none() {
-                        app.ed.preview = Some(path);
-                        app.clear_play_frame(cx);
+                // only show it if nothing newer was asked for meanwhile; otherwise fetch the newer one
+                if app.ed.preview_want.is_none() {
+                    match r {
+                        Ok(Got::Decoded(size, bgra)) => {
+                            if let Some(img) = render_image(size, bgra) {
+                                if let Some(old) = app.ed.scrub_frame.replace(img) {
+                                    cx.defer(move |cx| cx.drop_image(old, None));
+                                }
+                            }
+                            app.clear_play_frame(cx);
+                        }
+                        Ok(Got::Jpg(path)) => {
+                            app.ed.preview = Some(path);
+                            if let Some(old) = app.ed.scrub_frame.take() {
+                                cx.defer(move |cx| cx.drop_image(old, None));
+                            }
+                            app.clear_play_frame(cx);
+                        }
+                        Err(e) => log::warn!("preview frame: {e:#}"),
                     }
                 }
                 app.pump_preview(cx);
