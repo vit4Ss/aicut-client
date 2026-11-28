@@ -567,7 +567,7 @@ fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                         .w_full()
                         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Reference), cx))),
                 )
-                .child(
+                .when(f32::from(window.viewport_size().height) >= 820., |d| d.child(
                     hint(
                         if ready && app.ai().is_remote() {
                             format!("由 AICut 后端从 {n_segs} 个片段里选镜头、写旁白，目标 {} 秒", b.duration)
@@ -579,7 +579,7 @@ fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                         t,
                     )
                     .text_center(),
-                ),
+                )),
         )
 }
 

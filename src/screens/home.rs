@@ -10,8 +10,9 @@ use crate::theme::Theme;
 use crate::ui::{badge, button, hint, icon, BtnKind, BtnSize};
 
 
-pub fn avatar(size: f32) -> Div {
-    div()
+/// The account's first character (a person icon when there is no account yet).
+pub fn avatar(app: &AicutApp, size: f32) -> Div {
+    let d = div()
         .size(px(size))
         .flex_none()
         .rounded_full()
@@ -21,8 +22,11 @@ pub fn avatar(size: f32) -> Div {
         .font_weight(FontWeight::EXTRA_BOLD)
         .flex()
         .items_center()
-        .justify_center()
-        .child("R")
+        .justify_center();
+    match app.online.account.as_ref().and_then(|a| a.name.trim().chars().next()) {
+        Some(c) => d.child(c.to_uppercase().to_string()),
+        None => d.child(icon("user", size * 0.45, gpui::rgb(0xf3e9df))),
+    }
 }
 
 fn nav_item(
@@ -66,7 +70,7 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
         .when(app.overlay == Overlay::AvatarMenu, |d| d.bg(t.raised))
         .hover(|s| s.bg(t.raised))
         .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::AvatarMenu, cx)))
-        .child(avatar(36.))
+        .child(avatar(app, 36.))
         .child(
             div()
                 .flex()
@@ -460,7 +464,7 @@ pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(avatar(52.))
+                .child(avatar(app, 52.))
                 .child(
                     div()
                         .flex()
