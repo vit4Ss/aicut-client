@@ -9,7 +9,7 @@ use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::Drag;
 use crate::screens::assets_real::input_box;
-use crate::screens::panels::{material_tabs, pane_header, prop_tabs, tool_icon, TRACK_HEAD};
+use crate::screens::panels::{pane_header, prop_tabs, tool_icon, TRACK_HEAD};
 use crate::theme::Theme;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 
@@ -193,7 +193,7 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
         .bg(t.panel)
         .border_r_1()
         .border_color(t.line)
-        .child(material_tabs(0, t))
+        .child(pane_header("素材", "本项目的片段，也可以按画面搜素材库", t))
         .child(
             div()
                 .flex_1()
