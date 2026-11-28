@@ -487,27 +487,46 @@ fn card(app: &AicutApp, it: &LibItem, w: f32, used: usize, t: &Theme, cx: &mut C
         .child(status_text(it, used, t))
 }
 
+/// The cards, one row of `cols` per list item: only the rows on screen are built, so a library of
+/// thousands of items scrolls as smoothly as a small one.
 fn grid(app: &AicutApp, main_w: f32, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let items = app.lib.visible();
-    let used = usage(app);
+    let n = app.lib.visible().len();
     let gap = 14.;
-    let cols = ((main_w + gap) / (176. + gap)).floor().max(2.);
-    let w = ((main_w - gap * (cols - 1.)) / cols).floor();
-    let mut g = div().flex().flex_wrap().gap(px(gap)).pb(px(90.));
-    for it in &items {
-        g = g.child(card(app, it, w, used.get(it.id()).copied().unwrap_or(0), t, cx));
-    }
-    let mut body = div().id("lib-grid").flex_1().min_h_0().overflow_y_scroll().child(g);
-    if items.is_empty() {
-        body = body.child(div().pt(px(60.)).flex().justify_center().child(hint(
+    let cols = ((main_w + gap) / (176. + gap)).floor().max(2.) as usize;
+    let w = ((main_w - gap * (cols as f32 - 1.)) / cols as f32).floor();
+    let body = if n == 0 {
+        div().flex_1().pt(px(60.)).flex().justify_center().child(hint(
             match app.lib.filter {
                 Filter::Folder(_) => "文件夹是空的。勾选素材，在底部点「移到文件夹」",
                 _ => "这里没有素材",
             },
             t,
-        )));
-    }
-    div().flex_1().min_w_0().h_full().flex().flex_col().px(px(20.)).child(grid_toolbar(app, items.len(), t, cx)).child(body)
+        ))
+    } else {
+        div().flex_1().min_h_0().flex().flex_col().child(
+            gpui::uniform_list(
+                "lib-grid",
+                n.div_ceil(cols),
+                cx.processor(move |this: &mut AicutApp, rows: std::ops::Range<usize>, _window, cx| {
+                    let t = Theme::of(this.mode);
+                    let used = usage(this);
+                    let app: &AicutApp = this;
+                    let vis = app.lib.visible();
+                    rows.map(|r| {
+                        let mut row = div().w_full().flex().gap(px(gap)).pb(px(gap));
+                        for it in vis.iter().skip(r * cols).take(cols) {
+                            row = row.child(card(app, it, w, used.get(it.id()).copied().unwrap_or(0), &t, cx));
+                        }
+                        row
+                    })
+                    .collect::<Vec<_>>()
+                }),
+            )
+            .flex_1()
+            .pb(px(90.)),
+        )
+    };
+    div().flex_1().min_w_0().h_full().flex().flex_col().px(px(20.)).child(grid_toolbar(app, n, t, cx)).child(body)
 }
 
 // ---------------------------------------------------------------- empty library
