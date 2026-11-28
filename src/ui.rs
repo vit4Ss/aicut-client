@@ -177,3 +177,10 @@ pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>, on: b
     }
     d
 }
+
+/// Height of a project page's upper area (players and side panels) for this window: `base` was designed for a
+/// 900 px tall window; it grows and shrinks with the window, leaving the timeline below at least ~220 px.
+pub fn top_h(window: &gpui::Window, base: f32) -> f32 {
+    let vh = f32::from(window.viewport_size().height);
+    (base * vh / 900.).clamp(300., (vh - 44. - 56. - 220.).max(300.)).min(base * 1.35)
+}

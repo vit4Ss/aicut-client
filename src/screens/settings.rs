@@ -6,9 +6,10 @@ use crate::app::{AicutApp, Overlay, SettingsCat};
 use crate::theme::{Theme, ThemeMode};
 use crate::ui::{button, hint, icon, BtnKind, BtnSize};
 
-const CATS: [(SettingsCat, &str, &str); 5] = [
+const CATS: [(SettingsCat, &str, &str); 6] = [
     (SettingsCat::General, "cpu", "常规"),
     (SettingsCat::Library, "folder_open", "素材库"),
+    (SettingsCat::Export, "download", "导出"),
     (SettingsCat::Ai, "sparkles", "AI 与云端"),
     (SettingsCat::Keys, "type", "快捷键"),
     (SettingsCat::About, "info", "关于 AICut"),
@@ -68,7 +69,7 @@ fn chips<T: Copy + PartialEq + 'static>(
     cur: T,
     t: &Theme,
     cx: &mut Context<AicutApp>,
-    set: fn(&mut crate::core::store::LibrarySettings, T),
+    set: fn(&mut crate::core::store::Settings, T),
 ) -> Div {
     let mut r = div().flex().gap(px(6.));
     for (i, (label, v)) in opts.iter().copied().enumerate() {
@@ -87,7 +88,7 @@ fn chips<T: Copy + PartialEq + 'static>(
                 .text_color(if on { gpui::rgb(0xffffff).into() } else { t.text2 })
                 .when(!on, |d| d.hover(|s| s.bg(t.raised2)))
                 .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_library_settings(|ls| set(ls, v), cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.update_settings(|s| set(s, v), cx))),
         );
     }
     r
@@ -227,7 +228,7 @@ fn library(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let mut auto = div().flex().flex_col().child(row(
         "导入后自动 AI 分析",
         Some(&auto_desc),
-        div().id("s-auto").cursor_pointer().child(switch(ls.auto_analyze, t)).on_click(cx.listener(|this, _, _, cx| this.set_library_settings(|l| l.auto_analyze = !l.auto_analyze, cx))),
+        div().id("s-auto").cursor_pointer().child(switch(ls.auto_analyze, t)).on_click(cx.listener(|this, _, _, cx| this.update_settings(|s| s.library.auto_analyze = !s.library.auto_analyze, cx))),
         !ls.auto_analyze,
         t,
     ));
@@ -235,7 +236,7 @@ fn library(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         auto = auto.child(row(
             "每天最多自动分析",
             Some("超过以后不再自动分析，可以勾选后手动分析"),
-            chips("s-daily", &[("10 条", 10), ("20 条", 20), ("50 条", 50), ("不限", 0)], ls.auto_daily, t, cx, |l, v| l.auto_daily = v),
+            chips("s-daily", &[("10 条", 10), ("20 条", 20), ("50 条", 50), ("不限", 0)], ls.auto_daily, t, cx, |s, v| s.library.auto_daily = v),
             true,
             t,
         ));
@@ -250,17 +251,55 @@ fn library(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .child(row(
             "导入本地文件时",
             Some(if ls.copy_local { "复制一份到「素材库\\本地导入」，原文件挪走或删掉也不影响" } else { "原地引用，不复制；原文件挪走后可以重新定位" }),
-            chips("s-copy", &[("原地引用", false), ("复制进素材库", true)], ls.copy_local, t, cx, |l, v| l.copy_local = v),
+            chips("s-copy", &[("原地引用", false), ("复制进素材库", true)], ls.copy_local, t, cx, |s, v| s.library.copy_local = v),
             false,
             t,
         ))
         .child(row(
             "同时下载",
             Some("抖音和正版素材同时下载几条"),
-            chips("s-dl", &[("1 条", 1), ("2 条", 2), ("3 条", 3), ("5 条", 5)], ls.downloads, t, cx, |l, v| l.downloads = v),
+            chips("s-dl", &[("1 条", 1), ("2 条", 2), ("3 条", 3), ("5 条", 5)], ls.downloads, t, cx, |s, v| s.library.downloads = v),
             true,
             t,
         ))
+}
+
+/// A switch that flips one setting.
+fn toggle(id: &'static str, on: bool, f: fn(&mut crate::core::store::Settings), t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    div().id(id).cursor_pointer().child(switch(on, t)).on_click(cx.listener(move |this, _, _, cx| this.update_settings(f, cx)))
+}
+
+fn export(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    use crate::core::render::Resolution;
+    let d = app.settings.export.clone();
+    let dir = app.export_dir();
+    div()
+        .flex()
+        .flex_col()
+        .child(row(
+            "导出位置",
+            Some(&dir.display().to_string()),
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(button("s-ex-dir", "更改", None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.choose_export_dir(cx))))
+                .child(open_folder("s-ex-open", dir.clone(), t)),
+            false,
+            t,
+        ))
+        .child(row(
+            "默认分辨率",
+            None,
+            chips("s-ex-res", &[("720P", Resolution::P720), ("1080P", Resolution::P1080), ("4K", Resolution::P2160)], d.resolution, t, cx, |s, v| s.export.resolution = v),
+            false,
+            t,
+        ))
+        .child(row("默认帧率", None, chips("s-ex-fps", &[("24", 24u32), ("25", 25), ("30", 30), ("60", 60)], d.fps, t, cx, |s, v| s.export.fps = v), false, t))
+        .child(row("把旁白字幕烧录到画面", None, toggle("s-ex-burn", d.burn_subs, |s| s.export.burn_subs = !s.export.burn_subs, t, cx), false, t))
+        .child(row("同时导出 SRT 字幕文件", Some("和视频放在一起，方便平台上传"), toggle("s-ex-srt", d.srt, |s| s.export.srt = !s.export.srt, t, cx), false, t))
+        .child(row("响度统一", Some("-14 LUFS（抖音 / TikTok 推荐）"), toggle("s-ex-loud", d.loudnorm, |s| s.export.loudnorm = !s.export.loudnorm, t, cx), false, t))
+        .child(row("编码", Some("H.264，自动用显卡加速，不支持时换成软件编码"), div(), true, t))
+        .child(div().pt(px(12.)).child(hint("导出弹窗里改过的选项会记下来，下次导出默认就是它们。", t)))
 }
 
 fn keys(t: &Theme) -> Div {
@@ -357,6 +396,7 @@ pub fn render(app: &AicutApp, cat: SettingsCat, window: &Window, t: &Theme, cx: 
     let content = match cat {
         SettingsCat::General => general(app, t, cx),
         SettingsCat::Library => library(app, t, cx),
+        SettingsCat::Export => export(app, t, cx),
         SettingsCat::Ai => ai_backend(app, window, t, cx),
         SettingsCat::Keys => keys(t),
         SettingsCat::About => about(app, t),

@@ -21,7 +21,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
     ]);
 }
 
-const TOP_H: f32 = 520.;
+const TOP_H: f32 = 520.; // at a 900 px tall window; see ui::top_h
 /// Window x where the scrollable track area starts (page padding + header column).
 const AREA_X: f32 = 16. + TRACK_HEAD;
 
@@ -793,7 +793,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         .on_action(cx.listener(|this, _: &RefPrevShot, _, cx| step_shot(this, -1, cx)))
         .on_action(cx.listener(|this, _: &RefNextShot, _, cx| step_shot(this, 1, cx)))
         .capture_any_mouse_down(cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
-        .child(div().h(px(TOP_H)).flex_none().flex().child(ref_player(app, &r, t, cx)).child(fill_pane(app, &p, &r, t, cx)).child(shot_props(app, &p, &r, t, cx)))
+        .child(div().h(px(crate::ui::top_h(window, TOP_H))).flex_none().flex().child(ref_player(app, &r, t, cx)).child(fill_pane(app, &p, &r, t, cx)).child(shot_props(app, &p, &r, t, cx)))
         .child(compare_timeline(app, &p, &r, t, cx))
         .into_any_element()
 }

@@ -43,6 +43,7 @@ fn parse_args() -> (Option<ThemeMode>, Page, Overlay, bool) {
         "settings" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::General)),
         "settings-ai" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::Ai)),
         "settings-library" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::Library)),
+        "settings-export" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::Export)),
         "settings-keys" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::Keys)),
         "settings-about" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::About)),
         "avatar" => (Page::Home(HomeTab::Home), Overlay::AvatarMenu),
@@ -67,13 +68,19 @@ fn main() {
         widgets::text_input::bind_keys(cx);
         screens::editor_real::bind_keys(cx);
         screens::reference_real::bind_keys(cx);
-        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+        // `--size 1366x728`: open at another size (CI checks small laptop screens).
+        let (w, h) = std::env::args()
+            .skip_while(|a| a != "--size")
+            .nth(1)
+            .and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))))
+            .unwrap_or((1440., 900.));
+        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions { title: Some("AICut".into()), appears_transparent: true, traffic_light_position: None }),
                 window_decorations: Some(WindowDecorations::Client),
-                window_min_size: Some(size(px(1280.), px(800.))),
+                window_min_size: Some(size(px(1180.), px(680.))),
                 app_id: Some("ai.aicut.client".into()),
                 ..Default::default()
             },

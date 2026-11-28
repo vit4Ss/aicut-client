@@ -60,6 +60,8 @@ impl AicutApp {
             input.update(cx, |i, cx| i.set_text(name, cx));
         }
         self.xp.phase = ExportPhase::Settings;
+        let d = &self.settings.export;
+        (self.xp.resolution, self.xp.fps, self.xp.burn_subs, self.xp.srt, self.xp.loudnorm) = (d.resolution, d.fps, d.burn_subs, d.srt, d.loudnorm);
         self.go(Page::Workflow(Step::Export), cx);
     }
 
@@ -96,6 +98,15 @@ impl AicutApp {
         let name = if name.is_empty() { p.name.clone() } else { name };
         let out = render::unique_path(&self.export_dir(), &name, "mp4");
         let opts = ExportOptions { out, resolution: self.xp.resolution, fps: self.xp.fps, burn_subtitles: self.xp.burn_subs, write_srt: self.xp.srt, loudnorm: self.xp.loudnorm };
+        // the choices become the defaults for next time (设置 · 导出)
+        self.settings.export = crate::core::store::ExportDefaults {
+            resolution: self.xp.resolution,
+            fps: self.xp.fps,
+            burn_subs: self.xp.burn_subs,
+            srt: self.xp.srt,
+            loudnorm: self.xp.loudnorm,
+        };
+        self.persist_settings();
         let spec = format!("{} · {}fps", self.xp.resolution.label(), self.xp.fps);
         let work = self.store.cache_dir.join("export").join(&p.id);
         let cancel = Arc::new(AtomicBool::new(false));

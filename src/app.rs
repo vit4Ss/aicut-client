@@ -59,6 +59,7 @@ pub enum Page {
 pub enum SettingsCat {
     General,
     Library,
+    Export,
     Ai,
     Keys,
     About,

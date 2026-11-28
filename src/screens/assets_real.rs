@@ -10,7 +10,7 @@ use crate::theme::Theme;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 use crate::widgets::text_input::TextInput;
 
-const TOP_H: f32 = 560.;
+const TOP_H: f32 = 560.; // at a 900 px tall window; see ui::top_h
 const TL_WIDTH: f32 = 1408. - TRACK_HEAD;
 
 /// A themed box around a TextInput; the border turns blue while it has focus.
@@ -683,7 +683,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         .flex_col()
         .child(
             div()
-                .h(px(TOP_H))
+                .h(px(crate::ui::top_h(window, TOP_H)))
                 .flex_none()
                 .flex()
                 .child(material_pane(app, &p, window, t, cx))

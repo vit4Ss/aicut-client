@@ -34,6 +34,25 @@ pub struct Settings {
     pub api: ApiSettings,
     #[serde(default)]
     pub library: LibrarySettings,
+    #[serde(default)]
+    pub export: ExportDefaults,
+}
+
+/// 设置 · 导出: what the export dialog starts with (it remembers the last choices).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportDefaults {
+    pub resolution: super::render::Resolution,
+    pub fps: u32,
+    pub burn_subs: bool,
+    pub srt: bool,
+    pub loudnorm: bool,
+}
+
+impl Default for ExportDefaults {
+    fn default() -> Self {
+        Self { resolution: super::render::Resolution::P1080, fps: 30, burn_subs: true, srt: true, loudnorm: true }
+    }
 }
 
 /// 设置 · 素材库.
@@ -65,7 +84,7 @@ pub struct ApiSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default(), library: LibrarySettings::default() }
+        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default(), library: LibrarySettings::default(), export: ExportDefaults::default() }
     }
 }
 
@@ -194,6 +213,20 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn old_settings_files_get_the_new_defaults() {
+        let old = r#"{"theme": "light", "export_dir": null, "backup_to_cloud": true, "api": {"base_url": "https://x", "token": "t"}}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(s.library, LibrarySettings::default());
+        assert_eq!(s.export, ExportDefaults::default());
+        assert!(!s.library.auto_analyze && s.library.downloads == 3);
+        let mut s2 = s.clone();
+        s2.export.resolution = crate::core::render::Resolution::P2160;
+        s2.library.copy_local = true;
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s2).unwrap()).unwrap();
+        assert_eq!((back.export.resolution, back.library.copy_local), (crate::core::render::Resolution::P2160, true));
+    }
+
     use super::*;
 
     fn store() -> (tempfile::TempDir, Store) {

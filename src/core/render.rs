@@ -25,7 +25,7 @@ pub struct ExportOptions {
     pub loudnorm: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Resolution {
     P720,
     P1080,

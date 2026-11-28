@@ -80,6 +80,7 @@ Get-Content 'screenshots\real-editor-playing-dark.log' | Select-String -Pattern 
 Shot 'settings-ai-dark' @('--theme', 'dark', '--screen', 'settings-ai') 8
 Shot 'settings-general-light' @('--theme', 'light', '--screen', 'settings') 8
 Shot 'settings-library-dark' @('--theme', 'dark', '--screen', 'settings-library') 8
+Shot 'settings-export-light' @('--theme', 'light', '--screen', 'settings-export') 8
 Shot 'settings-keys-light' @('--theme', 'light', '--screen', 'settings-keys') 8
 Shot 'settings-about-dark' @('--theme', 'dark', '--screen', 'settings-about') 8
 # real export, then report what came out
@@ -165,4 +166,9 @@ Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
   if ($p.extracts) { Write-Host "extracts in $($p.name): $($p.extracts.Count)"; foreach ($x in $p.extracts) { Write-Host ("  {0} {1:N1}-{2:N1}" -f $x.label, $x.start, $x.end) } }
 }
 python -c "import sqlite3,json,os,sys; sys.stdout.reconfigure(encoding='utf-8'); c=sqlite3.connect(os.path.join(os.environ['AICUT_HOME'],'素材库','library.db')); [print('task:', json.loads(d)['title'], json.dumps(json.loads(d)['state'], ensure_ascii=False), json.loads(d)['detail']) for (d,) in c.execute('select data from tasks')]; [print('item:', json.loads(d)['asset']['name'], json.loads(d)['source'], json.loads(d)['license']['kind'], json.loads(d)['asset']['path']) for (d,) in c.execute('select data from items')]"
+# A 1366×768 laptop (window 1366×728): the upper areas shrink with the window, nothing should be cut off.
+Shot 'small-library-dark' @('--theme', 'dark', '--size', '1366x728', '--screen', 'library', '--lib-select') 8
+Shot 'small-search-light' @('--theme', 'light', '--size', '1366x728', '--lib-search', '杯口冒热气的特写，3 秒以内') 8
+Shot 'small-assets-dark' @('--theme', 'dark', '--size', '1366x728', '--open-latest', '--extracts') 8
+Shot 'small-editor-dark' @('--theme', 'dark', '--size', '1366x728', '--open-latest') 8
 Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue

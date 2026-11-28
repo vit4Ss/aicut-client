@@ -514,8 +514,8 @@ impl AicutApp {
         self.kick_ai_analysis(cx);
     }
 
-    pub fn set_library_settings(&mut self, f: impl FnOnce(&mut crate::core::store::LibrarySettings), cx: &mut Context<Self>) {
-        f(&mut self.settings.library);
+    pub fn update_settings(&mut self, f: impl FnOnce(&mut crate::core::store::Settings), cx: &mut Context<Self>) {
+        f(&mut self.settings);
         self.persist_settings();
         self.kick_downloads(cx);
         cx.notify();

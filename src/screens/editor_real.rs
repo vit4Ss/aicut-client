@@ -37,7 +37,7 @@ fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-const TOP_H: f32 = 480.;
+const TOP_H: f32 = 480.; // at a 900 px tall window; see ui::top_h
 /// Window x where the scrollable track area starts (page padding + header column).
 const AREA_X: f32 = 16. + TRACK_HEAD;
 const FRAME: f64 = 1. / 30.;
@@ -813,7 +813,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     if p.timeline.clips.is_empty() {
         return root.child(empty(app, &p, t, cx));
     }
-    root.child(div().h(px(TOP_H)).flex_none().flex().child(material_pane(app, &p, window, t, cx)).child(player_pane(app, &p, t, cx)).child(props_pane(app, &p, window, t, cx)))
+    root.child(div().h(px(crate::ui::top_h(window, TOP_H))).flex_none().flex().child(material_pane(app, &p, window, t, cx)).child(player_pane(app, &p, t, cx)).child(props_pane(app, &p, window, t, cx)))
         .child(timeline_pane(app, &p, t, cx))
 }
 
