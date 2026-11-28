@@ -14,6 +14,7 @@ use crate::core::search::Hit;
 use crate::library_ops::{LibMenu, Sort};
 use crate::screens::assets_real::input_box;
 use crate::theme::Theme;
+use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, checkbox, hint, icon, menu_item, menu_panel, soft, tag, BtnKind, BtnSize};
 
 const FILTER_W: f32 = 184.;
@@ -195,7 +196,7 @@ fn add_item(id: &'static str, ic: &'static str, title: &'static str, sub: &'stat
         .gap(px(10.))
         .rounded(px(6.))
         .cursor_pointer()
-        .hover(|s| s.bg(t.pop_ctl))
+        .hover_fx(7., t.hover_tint)
         .child(icon(ic, 16., t.text2))
         .child(div().flex().flex_col().child(div().text_size(px(13.)).child(title)).child(hint(sub, t)))
 }
@@ -230,7 +231,7 @@ fn filter_column(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
             .text_size(px(13.))
             .text_color(if on { t.text } else { t.text2 })
             .when(on, |d| d.bg(t.raised).font_weight(FontWeight::MEDIUM))
-            .hover(|s| s.bg(t.raised))
+            .hover_fx(7., t.hover_tint)
             .when_some(ic, |d, ic| d.child(icon(ic, 15., t.text3)))
             .child(div().flex_1().min_w_0().truncate().child(label))
             .child(div().text_size(px(12.)).text_color(t.text3).child(n.to_string()))
@@ -543,7 +544,7 @@ fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             .rounded(px(10.))
             .bg(t.raised)
             .cursor_pointer()
-            .hover(|s| s.bg(t.raised2))
+            .hover_fx(7., t.hover_tint)
             .child(icon(ic, 22., t.text2))
             .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(title))
             .child(hint(sub, t))
@@ -617,7 +618,7 @@ fn stage_view(app: &AicutApp, id: &str, start: f64, end: f64, still: Option<Path
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .hover(|s| s.bg(gpui::rgba(0xffffff26)))
+                    .hover_fx(7., t.hover_tint)
                     .child(icon(if live { "pause" } else { "play" }, 14., gpui::rgb(0xffffff)))
                     .on_click(cx.listener(move |this, _, _, cx| this.lib_play(&pid, a, b, cx))),
             )
@@ -658,7 +659,7 @@ fn seg_row(app: &AicutApp, it: &LibItem, s: &Segment, t: &Theme, cx: &mut Contex
         .rounded(px(8.))
         .cursor_pointer()
         .when(on, |d| d.bg(t.raised))
-        .hover(|d| d.bg(t.raised))
+        .hover_fx(7., t.hover_tint)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.lib_stop(cx);
             this.lib.sel_seg = Some(sid.clone());
@@ -1195,7 +1196,7 @@ fn results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .border_color(if on { t.accent } else { t.line })
                 .when(on, |d| d.bg(t.accent_soft))
                 .cursor_pointer()
-                .hover(|d| d.bg(t.raised))
+                .hover_fx(7., t.hover_tint)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.lib.sel_hit != Some(i) {
                         this.lib_stop(cx);
@@ -1392,7 +1393,7 @@ fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) ->
             .bg(t.raised)
             .text_size(px(12.))
             .cursor_pointer()
-            .hover(|s| s.bg(t.raised2))
+            .hover_fx(7., t.hover_tint)
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| this.nudge_hit(start, d, cx)))
     };

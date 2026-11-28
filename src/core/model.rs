@@ -1,4 +1,5 @@
-//! Project data model. Saved as `project.json` inside each project folder.
+//! Project data model. Saved as JSON in the local database (aicut.db, see store.rs); a project's own files
+//! (配音, AI 补镜…) live in its folder.
 
 use std::path::PathBuf;
 

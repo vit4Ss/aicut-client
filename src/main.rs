@@ -89,6 +89,13 @@ fn main() {
                 cx.new(|cx| {
                     let mut app = AicutApp::new(mode, page, overlay, cx.focus_handle());
                     app.init(cx);
+                    // 「跟随系统」: start in Windows' mode and follow its changes
+                    if mode.is_none() && app.settings.theme == "system" {
+                        app.follow_system = true;
+                        app.mode = app::mode_of(window.appearance());
+                    }
+                    let sub = cx.observe_window_appearance(window, |this: &mut AicutApp, window, cx| this.appearance_changed(window, cx));
+                    app.subs.push(sub);
                     app.gap_adopted = adopted;
                     match screen.as_str() {
                         "editor-music" => {

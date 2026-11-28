@@ -8,7 +8,8 @@ AICut 测试版
 
 免安装版（压缩包）：解压后双击 aicut.exe。FFmpeg 的 dll 和 ffmpeg.exe / ffprobe.exe 要和 aicut.exe 在同一个文件夹。
 
-项目保存在「文档\AICut\Projects」，缩略图等缓存在「%LOCALAPPDATA%\AICut\cache」。
+设置和项目都存在本机数据库里（SQLite），自动保存；项目里生成的配音、AI 补镜等文件在「文档\AICut\Projects」，素材库在「文档\AICut\素材库」，缩略图等缓存在「%LOCALAPPDATA%\AICut\cache」。
+这三个文件夹都可以在「设置」里点「更改」搬到别的盘：文件一起搬过去，里面记录的路径自动改好。旧版本的 settings.json / project.json 第一次打开时自动导入（原文件改名为 .imported 留作备份）。
 
 本程序附带的 FFmpeg 为 LGPL 共享库版本（来自 https://github.com/BtbN/FFmpeg-Builds ，源码见 https://ffmpeg.org ），
 许可见 FFmpeg-LICENSE.txt。AICut 以动态链接方式使用这些 dll，可以换成你自己编译的同版本 FFmpeg。

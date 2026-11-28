@@ -224,7 +224,13 @@ impl AicutApp {
     }
 
     pub fn persist_settings(&mut self) {
-        self.settings.theme = if self.mode == crate::theme::ThemeMode::Light { "light".into() } else { "dark".into() };
+        self.settings.theme = if self.follow_system {
+            "system".into()
+        } else if self.mode == crate::theme::ThemeMode::Light {
+            "light".into()
+        } else {
+            "dark".into()
+        };
         if let Err(e) = self.store.save_settings(&self.settings) {
             log::warn!("save settings: {e:#}");
         }
@@ -621,6 +627,67 @@ impl AicutApp {
                     Ok(a) => Ok(format!("已连接：{} · {} · AI 积分 {}", a.name, if a.plan.is_empty() { "—" } else { &a.plan }, a.credits)),
                     Err(e) => Err(e.to_string()),
                 });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 设置 · 「更改」: pick a new folder for projects' files, the 素材库 or the cache, and move it there.
+    pub fn change_location(&mut self, loc: crate::core::store::Location, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择新位置".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(p) = paths.into_iter().next() {
+                    this.update(cx, |app, cx| app.move_location_to(loc, p, cx)).ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn move_location_to(&mut self, loc: crate::core::store::Location, picked: std::path::PathBuf, cx: &mut Context<Self>) {
+        use crate::core::store::Location;
+        let current = self.store.dir(loc).to_path_buf();
+        // a folder that already has things in it gets a subfolder named like the current one (D:\ → D:\素材库)
+        let busy = picked.is_dir() && std::fs::read_dir(&picked).map(|mut d| d.next().is_some()).unwrap_or(false);
+        let target = if busy { picked.join(current.file_name().unwrap_or_default()) } else { picked };
+        if target == current {
+            return;
+        }
+        // nothing may hold files in the old folder while it moves
+        self.stop_play(cx);
+        self.ed.decoders = Default::default();
+        if loc == Location::Library {
+            self.lib.lib = None;
+        }
+        self.moving_location = true;
+        self.notify_user(format!("正在移动到 {} …", target.display()), false, cx);
+        let mut store = self.store.clone();
+        let to = target.clone();
+        let task = cx.background_executor().spawn(async move { store.move_location(loc, &to).map(|_| store) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |app, cx| {
+                app.moving_location = false;
+                match r {
+                    Ok(st) => {
+                        app.store = st;
+                        app.notify_user(format!("已移动到 {}", target.display()), false, cx);
+                    }
+                    Err(e) => app.notify_user(format!("没有移动成功：{e:#}"), true, cx),
+                }
+                if app.lib.lib.is_none() {
+                    app.open_library();
+                }
+                // the open project's paths were rewritten in the database
+                if let Some(id) = app.project.as_ref().map(|p| p.id.clone()) {
+                    if let Ok(p) = app.store.load_project(&id) {
+                        app.project = Some(p);
+                    }
+                }
+                app.refresh_projects();
                 cx.notify();
             })
             .ok();

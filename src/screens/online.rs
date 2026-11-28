@@ -6,6 +6,7 @@ use crate::app::{AicutApp, Overlay};
 use crate::core::tasks::{TaskKind, TaskState};
 use crate::screens::assets_real::input_box;
 use crate::theme::Theme;
+use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, checkbox, hint, icon, soft, tag, BtnKind, BtnSize};
 
 /// Dimmed backdrop + centred dialog with a title bar.
@@ -622,7 +623,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
         .text_size(px(13.))
         .text_color(t.text2)
         .cursor_pointer()
-        .hover(|s| s.bg(t.raised))
+        .hover_fx(7., t.hover_tint)
         .when(open, |d| d.bg(t.raised))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _, _, cx| {
@@ -651,7 +652,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                     .text_size(px(13.))
                     .text_color(t.accent)
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.raised))
+                    .hover_fx(7., t.hover_tint)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::About), cx)))
                     .child(icon("download", 15., t.accent))
@@ -671,7 +672,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                     .text_size(px(13.))
                     .text_color(t.text2)
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.raised))
+                    .hover_fx(7., t.hover_tint)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::About), cx)))
                     .child(icon("download", 15., t.text2))

@@ -18,6 +18,8 @@ pub struct Theme {
     pub panel: Rgba,
     pub raised: Rgba,
     pub raised2: Rgba,
+    /// Soft highlight laid over things under the pointer (fades in, see ui::HoverFx).
+    pub hover_tint: Rgba,
     pub line: Rgba,
     /// Primary text.
     pub text: Rgba,
@@ -51,6 +53,7 @@ impl Theme {
             panel: rgb(0x1a1a1a),
             raised: rgb(0x232323),
             raised2: rgb(0x2c2c2c),
+            hover_tint: gpui::rgba(0xffffff1a),
             line: rgb(0x272727),
             text: rgb(0xf2f2f2),
             text2: rgb(0xb5b5b5),
@@ -78,6 +81,7 @@ impl Theme {
             panel: rgb(0xffffff),
             raised: rgb(0xf0f0ef),
             raised2: rgb(0xe6e6e4),
+            hover_tint: gpui::rgba(0x00000012),
             line: rgb(0xe5e5e3),
             text: rgb(0x191919),
             text2: rgb(0x4d4d4d),

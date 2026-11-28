@@ -87,13 +87,48 @@ pub fn button(
     if let Some(b) = border {
         el = el.border_1().border_color(b);
     }
-    if let Some(hb) = hover_bg {
-        el = el.hover(move |s| s.bg(hb));
-    }
+    let _ = hover_bg;
     if let Some(name) = icon_name {
         el = el.child(icon(name, isz, fg));
     }
-    el.child(label.into())
+    el.child(label.into()).hover_fx(radius, if kind == BtnKind::Primary { gpui::rgba(0xffffff26) } else { t.hover_tint })
+}
+
+thread_local! {
+    /// Which elements are under the pointer (by element id), for HoverFx.
+    static HOVERED: std::cell::RefCell<std::collections::HashMap<gpui::ElementId, bool>> = Default::default();
+}
+
+/// Animated hover. GPUI's own `.hover()` styles switch at once; this lays a soft highlight over the element that
+/// fades in when the pointer arrives and out when it leaves (180 ms). Needs an element id.
+pub trait HoverFx: Sized {
+    fn hover_fx(self, radius: f32, tint: gpui::Rgba) -> Self;
+}
+
+impl HoverFx for Stateful<Div> {
+    fn hover_fx(mut self, radius: f32, tint: gpui::Rgba) -> Self {
+        use gpui::{Animation, AnimationExt as _};
+        let Some(key) = self.interactivity().element_id.clone() else { return self };
+        let state = HOVERED.with(|m| m.borrow().get(&key).copied());
+        let k = key.clone();
+        self = self.relative().on_hover(move |h, window, _| {
+            let changed = HOVERED.with(|m| m.borrow_mut().insert(k.clone(), *h)) != Some(*h);
+            if changed {
+                window.refresh();
+            }
+        });
+        if let Some(on) = state {
+            let anim = gpui::ElementId::Name(format!("hfx:{key:?}:{}", on as u8).into());
+            self = self.child(
+                div().absolute().top_0().left_0().size_full().rounded(px(radius)).bg(tint).with_animation(
+                    anim,
+                    Animation::new(std::time::Duration::from_millis(180)).with_easing(gpui::ease_in_out),
+                    move |d, t| d.opacity(if on { t } else { 1. - t }),
+                ),
+            );
+        }
+        self
+    }
 }
 
 fn lighten(c: Rgba) -> Rgba {

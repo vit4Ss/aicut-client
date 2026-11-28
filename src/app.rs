@@ -8,6 +8,7 @@ use crate::core::store::{Settings, Store};
 use crate::project_ops::{Inputs, Notice};
 
 use crate::screens::{home, settings, workflow};
+use crate::ui::HoverFx as _;
 use crate::theme::{ui_font, Theme, ThemeMode};
 use crate::ui::{icon, logo};
 
@@ -134,6 +135,10 @@ pub struct AicutApp {
     pub asset_tab: usize,
     /// In-app updates (update_ops.rs).
     pub up: crate::update_ops::UpdateState,
+    /// 「跟随系统」: dark / light follows Windows' app mode.
+    pub follow_system: bool,
+    /// A folder is being moved (设置 · 更改).
+    pub moving_location: bool,
 }
 
 impl AicutApp {
@@ -157,6 +162,8 @@ impl AicutApp {
             pc: Default::default(),
             asset_tab: 0,
             up: Default::default(),
+            follow_system: false,
+            moving_location: false,
             ed: Default::default(),
             xp: Default::default(),
             rf: Default::default(),
@@ -210,9 +217,31 @@ impl AicutApp {
 
     pub fn set_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
         self.mode = mode;
+        self.follow_system = false;
         self.persist_settings();
         self.retheme_inputs(cx);
         cx.notify();
+    }
+
+    /// 「跟随系统」: take the window's light / dark appearance now and whenever Windows changes it.
+    pub fn follow_system_theme(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.follow_system = true;
+        self.mode = mode_of(window.appearance());
+        self.persist_settings();
+        self.retheme_inputs(cx);
+        cx.notify();
+    }
+
+    /// Called when Windows switches between light and dark.
+    pub fn appearance_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.follow_system {
+            let m = mode_of(window.appearance());
+            if m != self.mode {
+                self.mode = m;
+                self.retheme_inputs(cx);
+                cx.notify();
+            }
+        }
     }
 
     fn titlebar(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -317,9 +346,12 @@ fn window_controls(t: &Theme) -> Div {
             .items_center()
             .justify_center()
             .text_color(t.text3)
-            .hover(move |s| s.bg(hover))
+            .when(close, move |d| d.hover(move |s| s.bg(hover)))
+            .when(!close, |d| d.hover_fx(0., t.hover_tint))
             .window_control_area(area)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // On Windows the system runs these buttons (GPUI hit-tests them as HTMINBUTTON / HTMAXBUTTON /
+            // HTCLOSE) and only sees the press if the mouse-down is not swallowed here; elsewhere we run them.
+            .when(cfg!(not(target_os = "windows")), |d| d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .on_click(move |_, window, cx| {
                 if cfg!(not(target_os = "windows")) {
                     match area {
@@ -444,5 +476,12 @@ impl Render for AicutApp {
             .child(div().flex_1().min_h_0().flex().child(body))
             .children(overlay)
             .children(notice)
+    }
+}
+
+pub fn mode_of(a: gpui::WindowAppearance) -> ThemeMode {
+    match a {
+        gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight => ThemeMode::Light,
+        _ => ThemeMode::Dark,
     }
 }

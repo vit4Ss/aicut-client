@@ -7,6 +7,7 @@ use crate::app::{AicutApp, Page, Step};
 use crate::core::model::{fmt_duration, Aspect, Asset, AssetKind, AssetStatus, Project, Segment};
 use crate::screens::panels::{pane_header, playhead, prop_tabs, tool_icon, TRACK_HEAD};
 use crate::theme::Theme;
+use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 use crate::widgets::text_input::TextInput;
 
@@ -117,7 +118,7 @@ fn file_list(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>)
             .rounded(px(6.))
             .cursor_pointer()
             .text_color(if on { t.text } else { t.text2 })
-            .hover(|s| s.bg(t.raised))
+            .hover_fx(7., t.hover_tint)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.sel_asset = if this.sel_asset.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
                 cx.notify();

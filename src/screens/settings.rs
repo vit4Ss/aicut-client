@@ -4,6 +4,7 @@ use gpui::{div, prelude::*, px, Context, Div, FontWeight, IntoElement, MouseButt
 
 use crate::app::{AicutApp, Overlay, SettingsCat};
 use crate::theme::{Theme, ThemeMode};
+use crate::ui::HoverFx as _;
 use crate::ui::{button, hint, icon, BtnKind, BtnSize};
 
 const CATS: [(SettingsCat, &str, &str); 6] = [
@@ -56,6 +57,24 @@ fn row(title: &str, desc: Option<&str>, control: impl IntoElement, last: bool, t
     r
 }
 
+/// 「更改」 + 「打开文件夹」 for a folder 设置 can move.
+fn folder_controls(app: &AicutApp, loc: crate::core::store::Location, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let (cid, oid) = match loc {
+        crate::core::store::Location::Projects => ("s-projects-change", "s-projects"),
+        crate::core::store::Location::Library => ("s-lib-change", "s-lib-dir"),
+        crate::core::store::Location::Cache => ("s-cache-change", "s-cache"),
+    };
+    let busy = app.moving_location;
+    div()
+        .flex()
+        .gap(px(8.))
+        .child(
+            button(cid, if busy { "正在移动…" } else { "更改" }, None, BtnKind::Secondary, BtnSize::Sm, t)
+                .when(!busy, |b| b.on_click(cx.listener(move |this, _, _, cx| this.change_location(loc, cx)))),
+        )
+        .child(open_folder(oid, app.store.dir(loc).to_path_buf(), t))
+}
+
 fn open_folder(id: &'static str, path: std::path::PathBuf, t: &Theme) -> gpui::Stateful<Div> {
     button(id, "打开文件夹", Some("folder_open"), BtnKind::Secondary, BtnSize::Sm, t).on_click(move |_, _, cx| {
         std::fs::create_dir_all(&path).ok();
@@ -87,7 +106,7 @@ fn chips<T: Copy + PartialEq + 'static>(
                 .cursor_pointer()
                 .bg(if on { t.accent } else { t.pop_ctl })
                 .text_color(if on { gpui::rgb(0xffffff).into() } else { t.text2 })
-                .when(!on, |d| d.hover(|s| s.bg(t.raised2)))
+                .when(!on, |d| d.hover_fx(7., t.hover_tint))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.update_settings(|s| set(s, v), cx))),
         );
@@ -111,7 +130,10 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let opts: [(&str, Option<ThemeMode>); 3] = [("深色", Some(ThemeMode::Dark)), ("浅色", Some(ThemeMode::Light)), ("跟随系统", None)];
     let mut pick = div().flex().gap(px(12.));
     for (i, (name, mode)) in opts.into_iter().enumerate() {
-        let on = mode == Some(app.mode);
+        let on = match mode {
+            Some(m) => !app.follow_system && m == app.mode,
+            None => app.follow_system,
+        };
         let preview = match mode {
             Some(ThemeMode::Dark) => div().size_full().flex().child(mini(true, t.accent)),
             Some(ThemeMode::Light) => div().size_full().flex().child(mini(false, t.accent)),
@@ -136,9 +158,10 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                     .child(preview),
             )
             .child(div().text_size(px(12.)).text_color(if on { t.text } else { t.text2 }).child(name));
-        if let Some(m) = mode {
-            card = card.on_click(cx.listener(move |this, _, _, cx| this.set_mode(m, cx)));
-        }
+        card = match mode {
+            Some(m) => card.on_click(cx.listener(move |this, _, _, cx| this.set_mode(m, cx))),
+            None => card.on_click(cx.listener(|this, _, window, cx| this.follow_system_theme(window, cx))),
+        };
         pick = pick.child(card);
     }
     div()
@@ -150,9 +173,21 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .child(row("项目保存位置", Some(&app.store.projects_dir.display().to_string()), open_folder("s-projects", app.store.projects_dir.clone(), t), false, t))
-                .child(row("缓存", Some(&format!("缩略图、波形和预览文件：{}", app.store.cache_dir.display())), open_folder("s-cache", app.store.cache_dir.clone(), t), false, t))
-                .child(row("自动保存", Some("每次改动后马上保存到项目文件夹，不用手动保存"), div().text_size(px(12.)).text_color(t.text3).child("已开启"), true, t)),
+                .child(row(
+                    "项目文件位置",
+                    Some(&format!("配音、AI 补镜等项目里生成的文件：{}", app.store.projects_dir.display())),
+                    folder_controls(app, crate::core::store::Location::Projects, t, cx),
+                    false,
+                    t,
+                ))
+                .child(row(
+                    "缓存",
+                    Some(&format!("缩略图、波形和预览文件，删掉会重新生成：{}", app.store.cache_dir.display())),
+                    folder_controls(app, crate::core::store::Location::Cache, t, cx),
+                    false,
+                    t,
+                ))
+                .child(row("自动保存", Some("每次改动马上保存在本机数据库里，不用手动保存"), div().text_size(px(12.)).text_color(t.text3).child("已开启"), true, t)),
         )
 }
 
@@ -245,7 +280,7 @@ fn library(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(row("素材库位置", Some(&app.store.library_dir.display().to_string()), open_folder("s-lib-dir", app.store.library_dir.clone(), t), false, t))
+        .child(row("素材库位置", Some(&app.store.library_dir.display().to_string()), folder_controls(app, crate::core::store::Location::Library, t, cx), false, t))
         .child(row("占用", Some(&usage), clean, false, t))
         .child(auto)
         .child(div().h(px(1.)).bg(t.pop_line))
@@ -401,7 +436,6 @@ fn about(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             t,
         ))
         .child(row("FFmpeg", Some(&ffmpeg), div(), false, t))
-        .child(row("设置文件", Some(&app.store.settings_path.display().to_string()), div(), false, t))
         .child(row(
             "AI 服务",
             Some("AI 分析、初剪等由你连接的 AICut 后端完成；分析素材时只上传关键帧和压缩后的声音，不上传整条视频，结果存在本机素材库里。"),
@@ -441,7 +475,7 @@ pub fn render(app: &AicutApp, cat: SettingsCat, window: &Window, t: &Theme, cx: 
             .text_size(px(13.))
             .text_color(if on { t.text } else { t.text2 })
             .cursor_pointer()
-            .hover(|s| s.bg(t.pop_ctl))
+            .hover_fx(7., t.hover_tint)
             .on_click(cx.listener(move |this, _, _, cx| this.open(Overlay::Settings(c), cx)))
             .child(icon(ic, 16., if on { t.text } else { t.text2 }))
             .child(name);

@@ -7,6 +7,7 @@ use crate::core::model::{fmt_duration, friendly_time, ProjectSummary};
 use crate::app::{AicutApp, HomeTab, Overlay, Page, SettingsCat, Step};
 use crate::assets::image;
 use crate::theme::Theme;
+use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, BtnKind, BtnSize};
 
 
@@ -59,7 +60,7 @@ fn nav_item(
         .text_size(px(14.))
         .text_color(fg)
         .cursor_pointer()
-        .hover(|s| s.bg(t.raised))
+        .hover_fx(7., t.hover_tint)
         .child(icon(icon_name, 17., fg))
         .child(label);
     if let Some(bg) = bg {
@@ -79,7 +80,7 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
         .rounded(px(10.))
         .cursor_pointer()
         .when(app.overlay == Overlay::AvatarMenu, |d| d.bg(t.raised))
-        .hover(|s| s.bg(t.raised))
+        .hover_fx(7., t.hover_tint)
         .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::AvatarMenu, cx)))
         .child(avatar(app, 36.))
         .child(
@@ -404,7 +405,7 @@ pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
             .rounded(px(8.))
             .text_size(px(14.))
             .cursor_pointer()
-            .hover(|s| s.bg(t.pop_ctl))
+            .hover_fx(7., t.hover_tint)
             .child(icon(ic, 17., t.text2))
             .child(label)
     };

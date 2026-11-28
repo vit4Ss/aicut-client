@@ -11,6 +11,7 @@ use crate::editor_ops::{Drag, Pick};
 use crate::screens::assets_real::input_box;
 use crate::screens::panels::{pane_header, tool_icon, TRACK_HEAD};
 use crate::theme::Theme;
+use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 
 actions!(editor, [DeleteClip, Undo, Redo, Split, PrevFrame, NextFrame, PrevClip, NextClip, PlayPause, CopyClips, PasteClips, DuplicateClips, SelectAllClips, ClearSelection]);
@@ -402,8 +403,8 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
                         .flex()
                         .items_center()
                         .gap(px(14.))
-                        .child(div().id("prev-clip").cursor_pointer().child(icon("skip_back", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_clip(this, -1, cx))))
-                        .child(div().id("prev-frame").cursor_pointer().child(icon("arrow_left", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| {
+                        .child(div().id("prev-clip").cursor_pointer().hover_fx(6., t.hover_tint).child(icon("skip_back", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_clip(this, -1, cx))))
+                        .child(div().id("prev-frame").cursor_pointer().hover_fx(6., t.hover_tint).child(icon("arrow_left", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| {
                             let p = this.ed.playhead - FRAME;
                             this.set_playhead(p, cx)
                         })))
@@ -423,11 +424,11 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
                                     this.toggle_play(cx)
                                 })),
                         )
-                        .child(div().id("next-frame").cursor_pointer().child(icon("arrow_right", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| {
+                        .child(div().id("next-frame").cursor_pointer().hover_fx(6., t.hover_tint).child(icon("arrow_right", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| {
                             let p = this.ed.playhead + FRAME;
                             this.set_playhead(p, cx)
                         })))
-                        .child(div().id("next-clip").cursor_pointer().child(icon("skip_fwd", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_clip(this, 1, cx)))),
+                        .child(div().id("next-clip").cursor_pointer().hover_fx(6., t.hover_tint).child(icon("skip_fwd", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_clip(this, 1, cx)))),
                 )
                 .child(
                     div()
@@ -932,6 +933,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .hover_fx(6., t.hover_tint)
                 .border_1()
                 .border_color(if on { t.accent } else { t.line })
                 .bg(if tr.is_some() { t.accent } else { t.panel })
@@ -1033,12 +1035,12 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(div().id("tb-undo").cursor_pointer().when(!can_undo, |d| d.opacity(0.4)).child(tool_icon("undo", false, t)).on_click(cx.listener(|this, _, _, cx| this.undo(cx))))
-                .child(div().id("tb-redo").cursor_pointer().when(!can_redo, |d| d.opacity(0.4)).child(tool_icon("redo", false, t)).on_click(cx.listener(|this, _, _, cx| this.redo(cx))))
+                .child(div().id("tb-undo").cursor_pointer().hover_fx(6., t.hover_tint).when(!can_undo, |d| d.opacity(0.4)).child(tool_icon("undo", false, t)).on_click(cx.listener(|this, _, _, cx| this.undo(cx))))
+                .child(div().id("tb-redo").cursor_pointer().hover_fx(6., t.hover_tint).when(!can_redo, |d| d.opacity(0.4)).child(tool_icon("redo", false, t)).on_click(cx.listener(|this, _, _, cx| this.redo(cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
-                .child(div().id("tb-split").cursor_pointer().child(tool_icon("scissors", false, t)).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
-                .child(div().id("tb-del").cursor_pointer().child(tool_icon("trash", false, t)).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
-                .child(div().id("tb-lock").cursor_pointer().child(tool_icon("lock", false, t)).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
+                .child(div().id("tb-split").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("scissors", false, t)).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
+                .child(div().id("tb-del").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("trash", false, t)).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
+                .child(div().id("tb-lock").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("lock", false, t)).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
                 .child(button("tb-text", "文字", Some("type"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.add_text(TextStyle::Title, cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
@@ -1075,8 +1077,8 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(div().id("zoom-out").cursor_pointer().child(tool_icon("zoom_out", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))))
-                .child(div().id("zoom-in").cursor_pointer().child(tool_icon("zoom_in", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx)))),
+                .child(div().id("zoom-out").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("zoom_out", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))))
+                .child(div().id("zoom-in").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("zoom_in", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx)))),
         );
 
     div()
@@ -1254,7 +1256,7 @@ fn splitter(t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
         .flex_none()
         .cursor(gpui::CursorStyle::ResizeUpDown)
         .bg(t.panel)
-        .hover(|s| s.bg(t.raised2))
+        .hover_fx(7., t.hover_tint)
         .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
             cx.stop_propagation();
             let orig = editor_top_h(this, window);
@@ -1312,6 +1314,7 @@ fn look_chips<T: Copy + PartialEq + 'static>(
                 .rounded(px(6.))
                 .text_size(px(12.))
                 .cursor_pointer()
+                .hover_fx(6., t.hover_tint)
                 .border_1()
                 .border_color(if on { t.accent } else { t.line })
                 .bg(if on { t.accent_soft } else { t.raised })
@@ -1442,6 +1445,7 @@ fn transition_pane(p: &Project, i: usize, t: &Theme, cx: &mut Context<AicutApp>)
             .rounded(px(6.))
             .text_size(px(12.))
             .cursor_pointer()
+            .hover_fx(6., t.hover_tint)
             .border_1()
             .border_color(if on { t.accent } else { t.line })
             .bg(if on { t.accent_soft } else { t.raised })
@@ -1546,6 +1550,7 @@ fn text_pane(app: &AicutApp, item: &TextItem, window: &Window, t: &Theme, cx: &m
             .rounded(px(6.))
             .text_size(px(12.))
             .cursor_pointer()
+            .hover_fx(6., t.hover_tint)
             .border_1()
             .border_color(if on { t.accent } else { t.line })
             .bg(if on { t.accent_soft } else { t.raised })
@@ -1620,6 +1625,7 @@ fn subtitle_pane(app: &AicutApp, st: SubtitleStyle, t: &Theme, cx: &mut Context<
             .rounded(px(6.))
             .text_size(px(12.))
             .cursor_pointer()
+            .hover_fx(6., t.hover_tint)
             .border_1()
             .border_color(if on { t.accent } else { t.line })
             .bg(if on { t.accent_soft } else { t.raised })

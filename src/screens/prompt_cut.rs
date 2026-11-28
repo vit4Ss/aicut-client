@@ -7,6 +7,7 @@ use crate::app::AicutApp;
 use crate::screens::assets_real::input_box;
 use crate::screens::online::dialog;
 use crate::theme::Theme;
+use crate::ui::HoverFx as _;
 use crate::ui::{button, hint, icon, BtnKind, BtnSize};
 
 fn fmt_secs(s: f64) -> String {
@@ -80,7 +81,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                                 .bg(t.pop_ctl)
                                 .text_size(px(12.))
                                 .cursor_pointer()
-                                .hover(|s| s.bg(t.raised2))
+                                .hover_fx(7., t.hover_tint)
                                 .child(icon("refresh", 12., t.text2))
                                 .child(format!("换一个 {rank}/{}", pick.cands.len()))
                                 .on_click(cx.listener(move |this, _, _, cx| this.next_prompt_choice(i, cx))),
