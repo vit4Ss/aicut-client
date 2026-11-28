@@ -176,6 +176,10 @@ class Handler(BaseHTTPRequestHandler):
             used = max(1, -(-int(asset.get("duration", 0)) // 60))
             return send_json(self, 200, {"segments": segs, "summary": "户外营地手冲咖啡：" + "、".join(x["label"] for x in segs[:4]),
                                          "transcript": lines, "model": "mock-1", "credits_used": used})
+        if self.path == "/v1/voice/shorten":
+            n = max(2, int(float(req.get("max_seconds", 2)) * 6))
+            text = req.get("text", "")[: n - 1].rstrip("，,。") + "。"
+            return send_json(self, 200, {"text": text, "estimated_seconds": round(len(text) / 6, 1), "credits_used": 0})
         if self.path == "/v1/cut/plan":
             product = req.get("brief", {}).get("product") or "这套装备"
             return send_json(self, 200, {"clips": [], "voice": [

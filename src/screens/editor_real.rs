@@ -429,13 +429,26 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                         .child(div().text_color(t.text3).child(format!("从 {:.1} 秒开始", v.start))),
                 )
                 .child(div().h(px(6.)).rounded(px(3.)).bg(t.raised2).child(div().h_full().w(gpui::relative(fill)).rounded(px(3.)).bg(color)))
-                .child(
-                    div()
+                .child({
+                    let room = (c1 - v.start).max(0.);
+                    let remote = app.ai().is_remote();
+                    let busy = app.ed.shortening.is_some();
+                    let mut row = div()
                         .flex()
+                        .items_center()
                         .gap(px(8.))
-                        .child(button("del-line", "删除这句", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_line(cx))))
-                        .child(hint("配音、AI 改短要连接后端", t)),
-                )
+                        .child(button("del-line", "删除这句", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_line(cx))));
+                    if !fits && !v.text.trim().is_empty() && room >= 0.5 {
+                        row = row.child(if remote {
+                            button("shorten-line", &if busy { "正在改短…".to_string() } else { format!("AI 改短到 {:.1} 秒", room) }, Some(if busy { "loader" } else { "sparkles" }), BtnKind::Secondary, BtnSize::Sm, t)
+                                .when(busy, |b| b.opacity(0.6))
+                                .on_click(cx.listener(move |this, _, _, cx| this.shorten_line(room, cx)))
+                        } else {
+                            div().id("shorten-hint").child(hint("连接后端后可以 AI 改短", t))
+                        });
+                    }
+                    row
+                })
         }
         None => div()
             .flex()

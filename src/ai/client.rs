@@ -66,7 +66,6 @@ impl RemoteAi {
     pub fn synthesize(&self, req: &SynthesizeRequest) -> Result<SynthesizeResponse, AiError> {
         self.post("voice/synthesize", req)
     }
-    #[allow(dead_code)]
     pub fn shorten(&self, req: &ShortenRequest) -> Result<ShortenResponse, AiError> {
         self.post("voice/shorten", req)
     }

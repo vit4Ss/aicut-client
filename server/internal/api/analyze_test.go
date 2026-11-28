@@ -51,6 +51,14 @@ func fakeModel(t *testing.T, calls *atomic.Int32) *httptest.Server {
 				})
 				w.Write(b)
 			}
+			if strings.Contains(last, "改短") || strings.Contains(last, "还是太长了") { // 旁白改短: too long the first time, short enough when pressed
+				if strings.Contains(last, "还是太长了") {
+					reply("「随行套装，一包带走。」")
+				} else {
+					reply("改写后：RIDGE 随行咖啡套装，磨豆冲煮收纳全都装进一个包")
+				}
+				return
+			}
 			if strings.Contains(last, "宣传任务") { // 初剪规划: use the first segment listed and a made-up one; leave out the 必用 one
 				ids := cutSegRe.FindAllStringSubmatch(last, -1)
 				reply(fmt.Sprintf(`{"clips": [{"segment_id": %q, "src_in": 0, "src_out": 3}, {"segment_id": "nope", "src_in": 0, "src_out": 2}],
@@ -236,5 +244,30 @@ func TestCutPlan(t *testing.T) {
 	bad := map[string]any{"brief": map[string]any{"duration": 0}, "segments": []any{}}
 	if st := e.do("POST", "/v1/cut/plan", bad, &er); st != http.StatusBadRequest {
 		t.Fatalf("bad request: %d", st)
+	}
+}
+
+func TestVoiceShorten(t *testing.T) {
+	e := setup(t, "tk-test-key")
+	var calls atomic.Int32
+	m := fakeModel(t, &calls)
+	defer m.Close()
+	if _, err := e.vend.Update(context.Background(), vendors.Model, "test", vendors.Edit{Enabled: true, Base: m.URL + "/v1", NewKey: "mk-test-key",
+		Options: map[string]string{"vision_model": "fake-vl"}}); err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		Text             string
+		EstimatedSeconds float64 `json:"estimated_seconds"`
+	}
+	if st := e.do("POST", "/v1/voice/shorten", map[string]any{"text": "RIDGE 随行咖啡套装，把磨豆、冲煮和收纳都装进一个包里。", "max_seconds": 2, "voice": "x"}, &res); st != http.StatusOK {
+		t.Fatalf("shorten: %d", st)
+	}
+	if res.Text != "随行套装，一包带走。" || calls.Load() != 2 || res.EstimatedSeconds > 2 {
+		t.Fatalf("%+v after %d calls", res, calls.Load())
+	}
+	var er errResp
+	if st := e.do("POST", "/v1/voice/shorten", map[string]any{"text": "", "max_seconds": 2}, &er); st != http.StatusBadRequest {
+		t.Fatalf("empty: %d", st)
 	}
 }

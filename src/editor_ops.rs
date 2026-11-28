@@ -46,6 +46,8 @@ pub struct EditState {
     pub search_whole: bool,
     pub search_q: crate::core::search::Query,
     pub hits: Vec<crate::core::search::Hit>,
+    /// 「AI 改短」 is running for this narration line.
+    pub shortening: Option<usize>,
 }
 
 impl Default for EditState {
@@ -68,6 +70,7 @@ impl Default for EditState {
             search_whole: false,
             search_q: Default::default(),
             hits: Vec::new(),
+            shortening: None,
         }
     }
 }
@@ -370,6 +373,48 @@ impl AicutApp {
                 v.audio = None;
             }
         });
+    }
+
+    /// 「AI 改短」: the backend rewrites the selected line to fit in `max_seconds`.
+    pub fn shorten_line(&mut self, max_seconds: f64, cx: &mut Context<Self>) {
+        let Some(i) = self.ed.sel_line else { return };
+        let Some(text) = self.timeline().and_then(|t| t.voice.get(i)).map(|v| v.text.clone()) else { return };
+        let crate::ai::Ai::Remote(remote) = self.ai() else {
+            return self.notify_user("AI 改短要先在「设置 · AI 与云端」里连接后端", true, cx);
+        };
+        if self.ed.shortening.is_some() || text.trim().is_empty() {
+            return;
+        }
+        self.ed.shortening = Some(i);
+        cx.notify();
+        let req = crate::ai::types::ShortenRequest { text: text.clone(), max_seconds: (max_seconds * 10.).floor() / 10., voice: "zh_female_natural".into() };
+        let task = cx.background_executor().spawn(async move { remote.shorten(&req) });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |app, cx| {
+                app.ed.shortening = None;
+                match r {
+                    // only if the line is still there and unchanged
+                    Ok(resp) if app.timeline().and_then(|t| t.voice.get(i)).is_some_and(|v| v.text == text) => {
+                        let before = app.timeline().cloned();
+                        let keep = app.ed.sel_line;
+                        app.ed.sel_line = Some(i);
+                        app.set_line_text(resp.text.clone(), cx);
+                        if let Some(b) = before {
+                            app.ed.history.record(&b); // 改短 can be undone
+                        }
+                        app.ed.sel_line = keep;
+                        app.sync_line_input(cx);
+                        app.notify_user(format!("已改短：{}（约 {:.1} 秒）", resp.text, resp.estimated_seconds), false, cx);
+                    }
+                    Ok(_) => {}
+                    Err(e) => app.notify_user(format!("AI 改短没有成功：{e}"), true, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     // ------------------------------------------------------------------ preview frame
