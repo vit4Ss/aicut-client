@@ -154,6 +154,9 @@ Shot 'library-prompt-search-dark' @('--theme', 'dark', '--lib-search', '杯口�
 Shot 'library-prompt-search-light' @('--theme', 'light', '--lib-search', '远山日出') 8
 Shot 'library-extract-dark' @('--theme', 'dark', '--lib-search', '杯口冒热气的特写，3 秒以内', '--lib-extract', '3') 8
 Shot 'project-extracts-dark' @('--theme', 'dark', '--open-latest', '--extracts') 8
+# 按提示词出初剪: three lines matched against the project's footage, then cut into the timeline.
+Shot 'prompt-cut-dark' @('--theme', 'dark', '--open-latest', '--prompt-cut', '远山日出 2 秒|营地桌上的咖啡套装|热水绕圈注入滤杯') 10
+Shot 'prompt-cut-go-light' @('--theme', 'light', '--open-latest', '--prompt-cut', '远山日出 2 秒|营地桌上的咖啡套装|热水绕圈注入滤杯', '--prompt-cut-go') 12
 Shot 'project-cut-extracts-dark' @('--theme', 'dark', '--open-latest', '--generate') 12
 Shot 'export-check-dark' @('--theme', 'dark', '--open-latest', '--export') 10
 Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {

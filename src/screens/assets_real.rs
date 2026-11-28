@@ -558,6 +558,11 @@ fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                         .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
                 )
                 .child(
+                    button("prompt-cut", "按提示词出初剪", Some("type"), BtnKind::Secondary, BtnSize::Md, t)
+                        .w_full()
+                        .on_click(cx.listener(|this, _, window, cx| this.open_prompt_cut(window, cx))),
+                )
+                .child(
                     button("remix", "用参考片复刻", Some("film"), BtnKind::Secondary, BtnSize::Md, t)
                         .w_full()
                         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Reference), cx))),

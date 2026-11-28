@@ -10,6 +10,7 @@ mod analysis_ops;
 mod library_ops;
 mod online_ops;
 mod project_ops;
+mod prompt_cut;
 mod reference_ops;
 mod screens;
 mod theme;
@@ -76,7 +77,7 @@ fn main() {
                 app_id: Some("ai.aicut.client".into()),
                 ..Default::default()
             },
-            move |_, cx| {
+            move |window, cx| {
                 cx.new(|cx| {
                     let mut app = AicutApp::new(mode, page, overlay, cx.focus_handle());
                     app.init(cx);
@@ -191,6 +192,31 @@ fn main() {
                             if flags.iter().any(|f| f == "--extracts") {
                                 app.asset_tab = 1;
                                 app.go(Page::Workflow(Step::Assets), cx);
+                            }
+                            // `--prompt-cut "行1|行2|…" [--prompt-cut-all] [--prompt-cut-go]`: 按提示词出初剪 with these lines
+                            // (searching the whole library), and cut it (CI).
+                            if let Some(text) = flags.iter().position(|f| f == "--prompt-cut").and_then(|i| flags.get(i + 1)).cloned() {
+                                let go = flags.iter().any(|f| f == "--prompt-cut-go");
+                                app.go(Page::Workflow(Step::Assets), cx);
+                                let whole = flags.iter().any(|f| f == "--prompt-cut-all");
+                                cx.defer_in(window, move |this, window, cx| {
+                                    this.pc.whole_library = whole;
+                                    this.open_prompt_cut(window, cx);
+                                    let lines: Vec<String> = text.split('|').map(|l| l.trim().to_string()).collect();
+                                    while this.pc.lines.len() < lines.len() {
+                                        this.add_prompt_line(None, false, window, cx);
+                                    }
+                                    for (i, l) in lines.iter().enumerate() {
+                                        let input = this.pc.lines[i].input.clone();
+                                        input.update(cx, |inp, cx| inp.set_text(l.clone(), cx));
+                                        this.pc.lines[i].text = l.clone();
+                                    }
+                                    this.prompt_recompute();
+                                    if go {
+                                        this.generate_prompt_cut(cx);
+                                    }
+                                    cx.notify();
+                                });
                             }
                             if flags.iter().any(|f| f == "--ref-page") {
                                 app.go(Page::Workflow(Step::Reference), cx);

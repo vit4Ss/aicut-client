@@ -9,7 +9,7 @@ use crate::theme::Theme;
 use crate::ui::{badge, button, checkbox, hint, icon, soft, tag, BtnKind, BtnSize};
 
 /// Dimmed backdrop + centred dialog with a title bar.
-fn dialog(id: &'static str, title: &'static str, w: f32, body: Div, foot: Div, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn dialog(id: &'static str, title: &'static str, w: f32, body: Div, foot: Div, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let modal = div()
         .id(id)
         .occlude()
