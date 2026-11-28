@@ -693,7 +693,27 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
     let total = tl.duration();
     let width = (total as f32 * z + 80.).max(1408. - TRACK_HEAD);
     let x = |s: f64| s as f32 * z;
-    let (yt, ys, yv, yo, ym) = (30., 60., 94., 170., 216.);
+    // texts that overlap in time go on separate rows of the 文字 lane (up to 3)
+    let text_row = {
+        let mut order: Vec<usize> = (0..tl.texts.len()).collect();
+        order.sort_by(|&a, &b| tl.texts[a].start.total_cmp(&tl.texts[b].start));
+        let mut row_end: Vec<f64> = Vec::new();
+        let mut row = vec![0usize; tl.texts.len()];
+        for k in order {
+            let x = &tl.texts[k];
+            let r = row_end.iter().position(|&e| e <= x.start + 1e-6).unwrap_or_else(|| {
+                row_end.push(f64::MIN);
+                row_end.len() - 1
+            });
+            let r = r.min(2);
+            row_end[r] = row_end[r].max(x.end());
+            row[k] = r;
+        }
+        row
+    };
+    let rows = text_row.iter().copied().max().map(|m| m + 1).unwrap_or(1) as f32;
+    let extra = (rows - 1.) * 26.;
+    let (yt, ys, yv, yo, ym) = (30., 60. + extra, 94. + extra, 170. + extra, 216. + extra);
     let (ht, hs, hv, ho, hm) = (24., 28., 68., 38., 32.);
     let end = ym + hm;
     let starts = tlops::starts(tl);
@@ -735,7 +755,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                     .id(("text", k))
                     .absolute()
                     .left(px(x(item.start) + 1.))
-                    .top(px(yt))
+                    .top(px(yt + text_row[k] as f32 * 26.))
                     .w(px(w))
                     .h(px(ht))
                     .px(px(6.))
@@ -767,7 +787,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                         .id(("text-end", k))
                         .absolute()
                         .left(px(x(item.end()) - 5.))
-                        .top(px(yt))
+                        .top(px(yt + text_row[k] as f32 * 26.))
                         .w(px(8.))
                         .h(px(ht))
                         .rounded(px(3.))
@@ -984,7 +1004,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
         .w(px(TRACK_HEAD))
         .flex_none()
         .h_full()
-        .child(head("type", yt, ht))
+        .child(head("type", yt, ht + extra))
         .child(head("text", ys, hs))
         .child(head("film", yv, hv))
         .child(head("mic", yo, ho))
@@ -1480,9 +1500,14 @@ fn transition_pane(p: &Project, i: usize, t: &Theme, cx: &mut Context<AicutApp>)
 /// A text item drawn over the player like the export draws it (size from the frame height).
 fn text_overlay(item: &TextItem, frame: (f32, f32), selected: bool, t: &Theme) -> Div {
     let (fw, fh) = frame;
-    let size = (fh * (item.style.size() * item.scale.clamp(0.4, 3.)) as f32).max(6.);
     let (_, plate) = item.style.colours();
+    let base = (fh as f64 * item.style.size() * item.scale.clamp(0.4, 3.)).max(6.);
+    let (lines, size) = crate::core::render::fit_text(&item.text, fw as f64 * if plate.is_some() { 0.82 } else { 0.9 }, base);
+    let size = (size as f32).max(5.);
     let mut label = div()
+        .flex()
+        .flex_col()
+        .items_center()
         .px(px(if plate.is_some() { size * 0.35 } else { 0. }))
         .py(px(if plate.is_some() { size * 0.2 } else { 0. }))
         .rounded(px(2.))
@@ -1490,7 +1515,7 @@ fn text_overlay(item: &TextItem, frame: (f32, f32), selected: bool, t: &Theme) -
         .line_height(px(size * 1.25))
         .font_weight(FontWeight::BOLD)
         .text_color(gpui::rgb(item.text_color()))
-        .child(item.text.trim().to_string());
+        .children(lines.into_iter().map(|l| div().child(l)));
     if let Some(pc) = plate {
         label = label.bg(gpui::rgb(pc));
     }

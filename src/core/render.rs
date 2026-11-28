@@ -131,6 +131,19 @@ pub fn subtitle_font() -> Option<PathBuf> {
 }
 
 /// Rough rendered width of `text` in units of the font size (CJK ≈ 1, Latin ≈ 0.55).
+/// Lay a text item out to fit `max_w` px: lines the user typed stay as they are, a long single line is
+/// broken in two like a subtitle; the font shrinks until the widest line fits.
+pub fn fit_text(text: &str, max_w: f64, base: f64) -> (Vec<String>, f64) {
+    let lines: Vec<String> = text.trim().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    if lines.len() > 1 {
+        let widest = lines.iter().map(|l| text_units(l)).fold(0., f64::max).max(1.);
+        return (lines, base.min(max_w / widest).max(10.));
+    }
+    let (lines, size) = fit_subtitle(text, max_w, base);
+    let widest = lines.iter().map(|l| text_units(l)).fold(0., f64::max).max(1.);
+    (lines, size.min(max_w / widest).max(10.))
+}
+
 fn text_units(text: &str) -> f64 {
     text.chars().map(|c| if c.is_ascii() { if c == ' ' { 0.3 } else { 0.58 } } else { 1.0 }).sum()
 }
@@ -445,10 +458,14 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
             let font = subtitle_font().context("找不到中文字体，无法把文字画到画面上")?;
             let mut chain = format!("[{vlast}]");
             for (k, x) in texts.iter().enumerate() {
-                let tf = work.join(format!("text_{k}.txt"));
-                std::fs::write(&tf, x.text.trim())?;
-                let size = (h as f64 * x.style.size() * x.scale.clamp(0.4, 3.)).round().max(12.);
+                let base = (h as f64 * x.style.size() * x.scale.clamp(0.4, 3.)).round().max(12.);
+                // plates need room for their padding
                 let (_, plate) = x.style.colours();
+                let room = w as f64 * if plate.is_some() { 0.82 } else { 0.9 };
+                let (lines, size) = fit_text(&x.text, room, base);
+                let size = size.round();
+                let tf = work.join(format!("text_{k}.txt"));
+                std::fs::write(&tf, lines.join("\n"))?;
                 let deco = match plate {
                     Some(pc) => format!("box=1:boxcolor=0x{pc:06x}:boxborderw={}", (size * 0.35).round() as u32),
                     None => format!("borderw={}:bordercolor=black@0.85", (size * 0.08).round().max(2.) as u32),
@@ -758,6 +775,10 @@ mod tests {
         p.timeline.voice.clear();
         let opts = |out: PathBuf| ExportOptions { out, resolution: Resolution::P720, fps: 30, burn_subtitles: false, write_srt: false, loudnorm: false };
         let plain = export(&tools, &p, &opts(dir.path().join("plain.mp4")), &dir.path().join("w0"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        // a title far wider than the frame is broken into two lines and shrunk, not cut off
+        let (lines, size) = fit_text("周末上山，咖啡也不将就的便携手冲套装", 720. * 0.9, 1280. * 0.06);
+        assert_eq!(lines.len(), 2);
+        assert!(lines.iter().all(|l| text_units(l) * size <= 720. * 0.9 + 1e-6), "{lines:?} at {size}");
         let mut price = TextItem::new(TextStyle::Price, 0.5, "到手价 ¥99 100%");
         price.y = 0.62;
         p.timeline.texts = vec![price, TextItem::new(TextStyle::Title, 3.0, "周末上山")];
