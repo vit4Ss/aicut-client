@@ -235,12 +235,17 @@ impl AicutApp {
     // ------------------------------------------------------------------ projects
 
     pub fn new_project(&mut self, cx: &mut Context<Self>) {
+        self.new_project_at(Step::Assets, cx);
+    }
+
+    /// A new project opened at `step` (复刻热门视频 starts at 参考片).
+    pub fn new_project_at(&mut self, step: Step, cx: &mut Context<Self>) {
         let name = self.store.next_untitled_name();
         match self.store.create_project(&name) {
             Ok(p) => {
                 self.refresh_projects();
                 self.set_project(p, cx);
-                self.go(Page::Workflow(Step::Assets), cx);
+                self.go(Page::Workflow(step), cx);
             }
             Err(e) => self.notify_user(format!("新建项目失败：{e:#}"), true, cx),
         }

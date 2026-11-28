@@ -10,6 +10,17 @@ use crate::theme::Theme;
 use crate::ui::{badge, button, hint, icon, BtnKind, BtnSize};
 
 
+fn greeting() -> &'static str {
+    use chrono::Timelike;
+    match chrono::Local::now().hour() {
+        0..=4 => "夜深了",
+        5..=10 => "早上好",
+        11..=12 => "中午好",
+        13..=17 => "下午好",
+        _ => "晚上好",
+    }
+}
+
 /// The account's first character (a person icon when there is no account yet).
 pub fn avatar(app: &AicutApp, size: f32) -> Div {
     let d = div()
@@ -251,7 +262,7 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
         .gap(px(28.))
         .px(px(40.))
         .py(px(32.))
-        .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("下午好，今天做哪条宣传片？"))
+        .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(format!("{}，今天做哪条宣传片？", greeting())))
         .child(
             div()
                 .flex()
@@ -262,7 +273,7 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
                 )
                 .child(
                     start_card("start-remix", "film", "复刻热门视频", "粘贴抖音 / TikTok 链接，照它的节奏用你的素材重做", false, t)
-                        .on_click(cx.listener(|this, _, _, cx| this.open_demo(Step::Reference, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.new_project_at(Step::Reference, cx))),
                 ),
         )
         .child(
