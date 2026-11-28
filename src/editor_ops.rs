@@ -67,6 +67,8 @@ pub struct EditState {
     pub sel_transition: Option<usize>,
     /// The text item the properties pane shows.
     pub sel_text: Option<usize>,
+    /// Show 抖音's text and button areas over the player.
+    pub safe_area: bool,
     /// Pixels per second on the timeline.
     pub zoom: f32,
     pub history: tlops::History,
@@ -117,6 +119,7 @@ impl Default for EditState {
             prop_tab: 0,
             sel_transition: None,
             sel_text: None,
+            safe_area: false,
             zoom: 80.,
             history: Default::default(),
             drag: None,
@@ -483,6 +486,11 @@ impl AicutApp {
         });
         self.ed.sel_text = Some(i);
         cx.notify();
+    }
+
+    /// Change how the narration subtitles look (whole video) as one undo step.
+    pub fn set_subtitle(&mut self, label: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut crate::core::model::SubtitleStyle)) {
+        self.edit_timeline(label, cx, |tl| f(&mut tl.subtitle));
     }
 
     pub fn delete_text(&mut self, cx: &mut Context<Self>) {

@@ -324,6 +324,37 @@ pub struct Timeline {
     /// 文字轨: titles, price tags, selling points drawn over the picture.
     #[serde(default)]
     pub texts: Vec<TextItem>,
+    /// How the narration subtitles look (属性面板 · 字幕).
+    #[serde(default)]
+    pub subtitle: SubtitleStyle,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtitleLook {
+    /// 黑底白字 (a translucent plate)
+    #[default]
+    Plate,
+    /// 描边白字
+    Outline,
+    /// 黄字描边
+    Yellow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubtitleStyle {
+    pub look: SubtitleLook,
+    /// Size on top of the default (1 = 3.4% of the frame height).
+    pub scale: f64,
+    /// Top of the first line, as a share of the frame height.
+    pub y: f64,
+}
+
+impl Default for SubtitleStyle {
+    fn default() -> Self {
+        Self { look: SubtitleLook::Plate, scale: 1., y: 0.74 }
+    }
 }
 
 /// Text presets for 带货 videos.

@@ -292,6 +292,16 @@ fn main() {
                                     app.pick_text(i, cx);
                                 }
                             }
+                            // `--ed-subtitles`: the 字幕 tab with yellow outlined subtitles and the safe area shown (CI)
+                            if flags.iter().any(|f| f == "--ed-subtitles") {
+                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.set_subtitle("字幕样式", cx, |s| s.look = crate::core::model::SubtitleLook::Yellow);
+                                app.ed.prop_tab = 3;
+                                app.ed.safe_area = true;
+                                if let Some(v) = app.project.as_ref().and_then(|p| p.timeline.voice.first()).map(|v| v.start + 0.1) {
+                                    app.set_playhead(v, cx);
+                                }
+                            }
                             if flags.iter().any(|f| f == "--ed-select-all") {
                                 app.go(Page::Workflow(Step::Editor), cx);
                                 app.select_all(cx);

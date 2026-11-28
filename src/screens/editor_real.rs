@@ -4,7 +4,7 @@
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
 use crate::app::{AicutApp, Page, Step};
-use crate::core::model::{Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project, TextItem, TextStyle, Transition, TransitionKind};
+use crate::core::model::{Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project, SubtitleLook, SubtitleStyle, TextItem, TextStyle, Transition, TransitionKind};
 use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::{Drag, Pick};
@@ -323,15 +323,44 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
     if tlops::clip_at(tl, app.ed.playhead).is_some_and(|(i, _)| tl.clips[i].ai) {
         frame = frame.child(badge("AI 生成").absolute().right(px(6.)).top(px(6.)));
     }
-    // Narration under the playhead shown as a subtitle.
-    if let Some(v) = tl.voice.iter().find(|v| app.ed.playhead >= v.start && app.ed.playhead <= v.start + v.duration.max(0.5)) {
-        if !v.text.is_empty() {
-            frame = frame.child(
-                div().absolute().left(px(8.)).right(px(8.)).bottom(px(h as f32 * k * 0.18)).flex().justify_center().child(
-                    div().px(px(6.)).py(px(2.)).rounded(px(4.)).bg(gpui::rgba(0x00000080)).text_color(gpui::rgb(0xffffff)).text_size(px(13.)).font_weight(FontWeight::BOLD).child(v.text.clone()),
-                ),
-            );
+    // Narration under the playhead shown as a subtitle, styled like the export (playback frames come without it).
+    {
+        if let Some(v) = tl.voice.iter().find(|v| app.ed.playhead >= v.start && app.ed.playhead <= v.start + v.duration.max(0.5)) {
+            if !v.text.is_empty() {
+                let st = tl.subtitle;
+                let fh = h as f32 * k;
+                let size = (fh * 0.034 * st.scale.clamp(0.6, 1.8) as f32).max(9.);
+                let mut sub = div().px(px(size * 0.33)).rounded(px(2.)).text_size(px(size)).line_height(px(size * 1.3)).font_weight(FontWeight::BOLD).child(v.text.clone());
+                sub = match st.look {
+                    SubtitleLook::Plate => sub.bg(gpui::rgba(0x00000073)).text_color(gpui::rgb(0xffffff)),
+                    SubtitleLook::Outline => sub.text_color(gpui::rgb(0xffffff)),
+                    SubtitleLook::Yellow => sub.text_color(gpui::rgb(0xffd43b)),
+                };
+                frame = frame.child(div().absolute().left(px(8.)).right(px(8.)).top(px(fh * st.y.clamp(0.05, 0.92) as f32)).flex().justify_center().child(sub));
+            }
         }
+    }
+    // 抖音's own text and button areas, to keep subtitles and price tags out of them
+    if app.ed.safe_area {
+        let (fw, fh) = (w as f32 * k, h as f32 * k);
+        let zone = |l: f32, tp: f32, zw: f32, zh: f32, name: &'static str| {
+            div()
+                .absolute()
+                .left(px(l))
+                .top(px(tp))
+                .w(px(zw))
+                .h(px(zh))
+                .bg(gpui::rgba(0xff3b3b26))
+                .border_1()
+                .border_color(gpui::rgba(0xff3b3b99))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(10.))
+                .text_color(gpui::rgb(0xffffff))
+                .child(name)
+        };
+        frame = frame.child(zone(0., fh * 0.8, fw, fh * 0.2, "抖音文案和购物车")).child(zone(fw * 0.85, fh * 0.38, fw * 0.15, fh * 0.42, "按钮"));
     }
     let playing = app.is_playing();
     let play_hint = match app.ed.playing.as_ref() {
@@ -400,7 +429,33 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
                         })))
                         .child(div().id("next-clip").cursor_pointer().child(icon("skip_fwd", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_clip(this, 1, cx)))),
                 )
-                .child(div().w(px(170.)).flex().justify_end().child(hint(play_hint, t))),
+                .child(
+                    div()
+                        .w(px(170.))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .id("safe-area")
+                                .px(px(8.))
+                                .h(px(24.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.))
+                                .text_size(px(12.))
+                                .cursor_pointer()
+                                .bg(if app.ed.safe_area { t.accent_soft } else { t.raised })
+                                .text_color(if app.ed.safe_area { t.text } else { t.text2 })
+                                .child("安全区")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.ed.safe_area = !this.ed.safe_area;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(hint(play_hint, t)),
+                ),
         )
 }
 
@@ -419,6 +474,9 @@ fn step_clip(app: &mut AicutApp, dir: i32, cx: &mut Context<AicutApp>) {
 fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let tl = &p.timeline;
     let base = div().w(px(side_widths(window).1)).flex_none().flex().flex_col().bg(t.panel).border_l_1().border_color(t.line).child(clip_tabs(app, t, cx));
+    if app.ed.prop_tab == 3 && app.ed.sel_text.is_none() && app.ed.sel_transition.is_none() {
+        return base.child(subtitle_pane(app, tl.subtitle, t, cx));
+    }
     let Some(i) = app.ed.sel_clip.filter(|i| *i < tl.clips.len()) else {
         return base.child(div().p(px(18.)).child(hint("在时间线上选一个镜头", t)));
     };
@@ -1188,7 +1246,7 @@ fn splitter(t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
 /// 镜头与旁白 / 画面 / 速度与声音.
 fn clip_tabs(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let mut row = div().h(px(40.)).flex_none().flex().gap(px(22.)).px(px(16.)).border_b_1().border_color(t.line);
-    for (k, name) in ["镜头与旁白", "画面", "速度与声音"].into_iter().enumerate() {
+    for (k, name) in ["镜头与旁白", "画面", "速度与声音", "字幕"].into_iter().enumerate() {
         let on = app.ed.prop_tab == k;
         row = row.child(
             div()
@@ -1522,5 +1580,68 @@ fn text_pane(app: &AicutApp, item: &TextItem, window: &Window, t: &Theme, cx: &m
                     this.ed.sel_text = None;
                     cx.notify();
                 }))),
+        )
+}
+
+/// 字幕: how the narration subtitles look in the whole video, and the platform's safe area.
+fn subtitle_pane(app: &AicutApp, st: SubtitleStyle, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let chip = |id: (&'static str, usize), name: &'static str, on: bool| {
+        div()
+            .id(id)
+            .h(px(28.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if on { t.accent } else { t.line })
+            .bg(if on { t.accent_soft } else { t.raised })
+            .text_color(if on { t.text } else { t.text2 })
+            .child(name)
+    };
+    let field = |name: &str, control: Div| div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(name.to_string())).child(control);
+    let mut looks = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("黑底白字", SubtitleLook::Plate), ("描边白字", SubtitleLook::Outline), ("黄字描边", SubtitleLook::Yellow)].into_iter().enumerate() {
+        looks = looks.child(chip(("sub-look", n), name, st.look == v).on_click(cx.listener(move |this, _, _, cx| this.set_subtitle("字幕样式", cx, |s| s.look = v))));
+    }
+    let mut sizes = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("小", 0.85), ("中", 1.0), ("大", 1.25)].into_iter().enumerate() {
+        sizes = sizes.child(chip(("sub-size", n), name, (st.scale - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_subtitle("字幕大小", cx, |s| s.scale = v))));
+    }
+    let mut ys = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("偏上", 0.62), ("偏下（默认）", 0.74)].into_iter().enumerate() {
+        ys = ys.child(chip(("sub-y", n), name, (st.y - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_subtitle("字幕位置", cx, |s| s.y = v))));
+    }
+    div()
+        .id("sub-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(18.))
+        .py(px(12.))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("字幕（整条视频）"))
+        .child(hint("字幕来自旁白，导出时画进画面，也可以在导出窗口里只导出 SRT", t))
+        .child(field("样式", looks))
+        .child(field("大小", sizes))
+        .child(field("位置", ys))
+        .child(
+            div()
+                .id("sub-safe")
+                .flex()
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .text_size(px(12.))
+                .child(div().flex().flex_col().gap(px(4.)).child("显示安全区").child(hint("抖音底部约 20% 是文案和购物车，右侧是点赞评论按钮；字幕和价格贴别放进去", t)))
+                .child(div().px(px(10.)).h(px(26.)).flex().items_center().rounded(px(6.)).bg(if app.ed.safe_area { t.accent } else { t.raised }).text_color(if app.ed.safe_area { gpui::rgb(0xffffff).into() } else { t.text2 }).child(if app.ed.safe_area { "开" } else { "关" }))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.ed.safe_area = !this.ed.safe_area;
+                    cx.notify();
+                })),
         )
 }

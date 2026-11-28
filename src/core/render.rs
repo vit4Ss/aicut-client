@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _, Result};
 
 use super::media::{command, Tools};
-use super::model::{AssetKind, ClipLook, Fit, Motion, Project, Transition, TransitionKind};
+use super::model::{AssetKind, ClipLook, Fit, Motion, Project, SubtitleLook, Transition, TransitionKind};
 #[cfg(test)]
 use super::model::{TextItem, TextStyle};
 
@@ -474,7 +474,8 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
         let cues = if o.subtitles { cues(p) } else { Vec::new() };
         if !cues.is_empty() {
             let font = subtitle_font().context("找不到中文字体，无法把字幕烧录到画面（可以只导出 SRT）")?;
-            let base = (h as f64 * 0.034).round().max(18.);
+            let st = tl.subtitle;
+            let base = (h as f64 * 0.034 * st.scale.clamp(0.6, 1.8)).round().max(18.);
             let mut chain = format!("[{vlast}]");
             for (k, (a, b, text)) in cues.iter().enumerate() {
                 let (lines, size) = fit_subtitle(text, w as f64 * 0.9, base);
@@ -482,14 +483,18 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
                 for (j, line) in lines.iter().enumerate() {
                     let tf = work.join(format!("cue_{k}_{j}.txt"));
                     std::fs::write(&tf, line)?;
-                    let y = h as f64 * 0.74 + j as f64 * line_h;
+                    let y = h as f64 * st.y.clamp(0.05, 0.92) + j as f64 * line_h;
+                    let deco = match st.look {
+                        SubtitleLook::Plate => format!("fontcolor=white:box=1:boxcolor=black@0.45:boxborderw={}", (size / 3.).round() as u32),
+                        SubtitleLook::Outline => format!("fontcolor=white:borderw={}:bordercolor=black@0.9", (size * 0.09).round().max(2.) as u32),
+                        SubtitleLook::Yellow => format!("fontcolor=0xffd43b:borderw={}:bordercolor=black@0.9", (size * 0.09).round().max(2.) as u32),
+                    };
                     chain.push_str(&format!(
                         // expansion=none: text like 「100%」 must not be read as drawtext's %{{…}} expressions
-                        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:fontcolor=white:box=1:boxcolor=black@0.45:boxborderw={}:x=(w-text_w)/2:y={y:.0}:enable='between(t,{a:.3},{b:.3})',",
+                        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:{deco}:x=(w-text_w)/2:y={y:.0}:enable='between(t,{a:.3},{b:.3})',",
                         filter_escape(&font.to_string_lossy()),
                         filter_escape(&tf.to_string_lossy()),
                         size.round() as u32,
-                        (size / 3.).round() as u32,
                     ));
                 }
             }
