@@ -14,9 +14,10 @@ Go + PostgreSQL。给客户端提供 `/v1` 接口（约定见 `../docs/后端接
 | `POST /v1/link/resolve` | 抖音分享文本 / 链接（一次最多 50 条）→ 作品信息 + 下载地址，客户端自己从抖音 CDN 下载；可选原画质 |
 | `POST /v1/videos/search` | 关键词搜索：抖音（TikHub 视频搜索 V3，可筛低粉爆款等）或正版素材库（Pexels） |
 | `POST /v1/analyze/segments` | AI 分析素材：关键帧分批交给后台「服务商 · AI 模型」里配置的模型（任何 OpenAI 兼容接口），可选口播识别；按素材分钟数计费，失败不扣 |
+| `POST /v1/cut/plan` | 生成初剪：同一个 AI 模型挑镜头、排顺序、写旁白，再检查修正（必用镜头、入出点、时长、旁白不重叠）；默认免费，每人每天 100 次 |
 | `GET /v1/tasks/{id}`、`POST /v1/tasks/{id}/cancel` | 长任务查询、取消（取消退积分） |
 
-初剪规划、提示词搜索、配音等接口先返回 `501 not_implemented`，按 `docs/产品设计.md` 第 12 章的分期接上。
+提示词搜索、配音、配乐等接口先返回 `501 not_implemented`，按 `docs/产品设计.md` 第 12 章的分期接上。
 
 ## 本地开发
 

@@ -15,6 +15,7 @@ import (
 )
 
 var segIDRe = regexp.MustCompile(`片段 id=([^，]+)，`)
+var cutSegRe = regexp.MustCompile(`(s\d+) \| `)
 
 // fakeModel answers like an OpenAI-compatible service, a little sloppily (fences, numbers, free words).
 func fakeModel(t *testing.T, calls *atomic.Int32) *httptest.Server {
@@ -49,6 +50,12 @@ func fakeModel(t *testing.T, calls *atomic.Int32) *httptest.Server {
 					"usage":   map[string]int{"prompt_tokens": 1000, "completion_tokens": 200},
 				})
 				w.Write(b)
+			}
+			if strings.Contains(last, "宣传任务") { // 初剪规划: use the first segment listed and a made-up one; leave out the 必用 one
+				ids := cutSegRe.FindAllStringSubmatch(last, -1)
+				reply(fmt.Sprintf(`{"clips": [{"segment_id": %q, "src_in": 0, "src_out": 3}, {"segment_id": "nope", "src_in": 0, "src_out": 2}],
+					"voice": [{"text": "清晨的山里", "start": 0}, {"text": "三分钟现冲一杯", "start": 0.5}], "music_style": "轻快原声"}`, ids[0][1]))
+				return
 			}
 			if !strings.HasPrefix(last, "[") { // the summary: plain text
 				reply("户外手冲咖啡的全过程，适合剪成产品使用场景短片。")
@@ -173,5 +180,61 @@ func TestAnalyzeSegments(t *testing.T) {
 	bad["segments"].([]map[string]any)[1]["id"] = "s00"
 	if st := e.do("POST", "/v1/analyze/segments", bad, &er); st != http.StatusBadRequest {
 		t.Fatalf("duplicate ids: %d", st)
+	}
+}
+
+func TestCutPlan(t *testing.T) {
+	e := setup(t, "tk-test-key")
+	ctx := context.Background()
+	var calls atomic.Int32
+	m := fakeModel(t, &calls)
+	defer m.Close()
+	body := map[string]any{
+		"brief": map[string]any{"product": "RIDGE 随行咖啡套装", "selling_points": []string{"一包带走"}, "audience": "", "platforms": []string{"抖音"}, "duration": 8, "aspect": "9:16"},
+		"segments": []map[string]any{
+			{"id": "s1", "asset_id": "a1", "asset_name": "营地实拍 A.mp4", "start": 0, "end": 4, "label": "远山日出", "description": "远山日出，云海", "tags": []string{}, "pinned": false},
+			{"id": "s2", "asset_id": "a1", "asset_name": "营地实拍 A.mp4", "start": 4, "end": 8, "label": "咖啡套装", "description": "", "tags": []string{}, "pinned": true},
+		},
+		"reference": nil,
+	}
+	var er errResp
+	if st := e.do("POST", "/v1/cut/plan", body, &er); st != http.StatusServiceUnavailable {
+		t.Fatalf("without a model: %d %+v", st, er)
+	}
+	if _, err := e.vend.Update(ctx, vendors.Model, "test", vendors.Edit{Enabled: true, Base: m.URL + "/v1", NewKey: "mk-test-key",
+		Options: map[string]string{"vision_model": "fake-vl"}}); err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		Clips []struct {
+			SegmentID string  `json:"segment_id"`
+			SrcIn     float64 `json:"src_in"`
+			SrcOut    float64 `json:"src_out"`
+		}
+		Voice []struct {
+			Text  string
+			Start float64
+		}
+		MusicStyle  string `json:"music_style"`
+		CreditsUsed int64  `json:"credits_used"`
+	}
+	if st := e.do("POST", "/v1/cut/plan", body, &res); st != http.StatusOK {
+		t.Fatalf("cut plan: %d", st)
+	}
+	if len(res.Clips) != 2 || res.Clips[0].SegmentID != "s1" || res.Clips[1].SegmentID != "s2" || res.MusicStyle != "轻快原声" || res.CreditsUsed != 0 {
+		t.Fatalf("plan %+v", res)
+	}
+	// the second line would overlap the first: moved after it
+	if len(res.Voice) != 2 || res.Voice[1].Start < 5.0/6-0.01 {
+		t.Fatalf("voice %+v", res.Voice)
+	}
+	var n float64
+	e.pool.QueryRow(ctx, `select coalesce(sum(count), 0) from daily_usage where user_id = $1 and code = 'cut_plan'`, e.user.ID).Scan(&n)
+	if n != 1 {
+		t.Fatalf("usage counted %v", n)
+	}
+	bad := map[string]any{"brief": map[string]any{"duration": 0}, "segments": []any{}}
+	if st := e.do("POST", "/v1/cut/plan", bad, &er); st != http.StatusBadRequest {
+		t.Fatalf("bad request: %d", st)
 	}
 }

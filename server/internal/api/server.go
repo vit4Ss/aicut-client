@@ -42,7 +42,7 @@ func New(pool *pgxpool.Pool, bill *billing.Service, queue *tasks.Queue, vend *ve
 
 // Endpoints in the contract that this server doesn't do yet.
 var notYet = []string{
-	"/v1/cut/plan", "/v1/voice/synthesize", "/v1/voice/shorten", "/v1/music/generate",
+	"/v1/voice/synthesize", "/v1/voice/shorten", "/v1/music/generate",
 	"/v1/shots/fill", "/v1/reference/analyze", "/v1/search/query", "/v1/search/rerank", "/v1/embed",
 }
 
@@ -63,6 +63,7 @@ func (s *Server) Handler() http.Handler {
 	v1("POST /v1/link/resolve", s.linkResolve)
 	v1("POST /v1/videos/search", s.videosSearch)
 	v1("POST /v1/analyze/segments", s.analyzeSegments)
+	v1("POST /v1/cut/plan", s.cutPlan)
 	v1("GET /v1/tasks/{id}", s.taskGet)
 	v1("POST /v1/tasks/{id}/cancel", s.taskCancel)
 	for _, p := range notYet {

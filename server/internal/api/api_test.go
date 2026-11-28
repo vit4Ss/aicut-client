@@ -308,7 +308,7 @@ func TestUnconfiguredAndUnknown(t *testing.T) {
 	if st := e.do("POST", "/v1/link/resolve", map[string]any{"text": "https://v.douyin.com/a/"}, &er); st != 503 || er.Error.Code != "service_unavailable" {
 		t.Fatalf("unconfigured %d %+v", st, er)
 	}
-	if st := e.do("POST", "/v1/cut/plan", map[string]any{}, &er); st != 501 || er.Error.Code != "not_implemented" {
+	if st := e.do("POST", "/v1/voice/synthesize", map[string]any{}, &er); st != 501 || er.Error.Code != "not_implemented" {
 		t.Fatalf("not implemented %d", st)
 	}
 	if st := e.do("GET", "/v1/tasks/t_nope", nil, &er); st != 404 {

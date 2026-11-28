@@ -195,16 +195,25 @@ pub fn plan_request(p: &Project) -> PlanCutRequest {
             .iter()
             .filter(|a| a.is_ready() && a.kind != AssetKind::Audio)
             .flat_map(|a| {
-                a.segments.iter().map(move |s| SegmentPayload {
-                    id: s.id.clone(),
-                    asset_id: a.id.clone(),
-                    asset_name: a.name.clone(),
-                    start: s.start,
-                    end: s.end,
-                    label: s.label.clone(),
-                    description: String::new(),
-                    tags: s.tags.clone(),
-                    pinned: p.pinned.contains(&s.id),
+                a.segments.iter().map(move |s| {
+                    // AI 分析 results help the planner: the description, plus 景别 and 用途 as tags
+                    let mut tags = s.tags.clone();
+                    for extra in [&s.shot, &s.use_hint] {
+                        if !extra.is_empty() && !tags.contains(extra) {
+                            tags.push(extra.clone());
+                        }
+                    }
+                    SegmentPayload {
+                        id: s.id.clone(),
+                        asset_id: a.id.clone(),
+                        asset_name: a.name.clone(),
+                        start: s.start,
+                        end: s.end,
+                        label: s.label.clone(),
+                        description: if s.described() { s.description.clone() } else { String::new() },
+                        tags,
+                        pinned: p.pinned.contains(&s.id),
+                    }
                 })
             })
             .collect(),

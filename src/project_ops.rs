@@ -545,13 +545,23 @@ impl AicutApp {
         self.generating = true;
         cx.notify();
         let p = crate::analysis_ops::with_extracts(&p);
-        let task = cx.background_executor().spawn(async move { ai.plan_cut(&p) });
+        // The backend plans with its AI model; if it can't (not set up, busy, out of credits…), cut with the
+        // local rules instead of failing, and say why.
+        let task = cx.background_executor().spawn(async move {
+            match ai.plan_cut(&p) {
+                Err(e) if remote => match crate::ai::Ai::Local.plan_cut(&p) {
+                    Ok(local) => Ok((local, Some(e.to_string()))),
+                    Err(_) => Err(e),
+                },
+                r => r.map(|x| (x, None)),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |app, cx| {
                 app.generating = false;
                 match result {
-                    Ok((clips, voice)) if !clips.is_empty() => {
+                    Ok(((clips, voice), fallback)) if !clips.is_empty() => {
                         let n = clips.len();
                         let secs: f64 = clips.iter().map(|c| c.duration()).sum();
                         let lines = voice.len();
@@ -565,8 +575,12 @@ impl AicutApp {
                             app.ed.history.record(&before); // 重新生成 can be undone
                         }
                         app.refresh_projects();
-                        let how = if remote { format!("，旁白 {lines} 句") } else { "（本地规则，未写旁白）".into() };
-                        app.notify_user(format!("初剪已生成：{n} 个镜头，共 {secs:.1} 秒{how}"), false, cx);
+                        let how = match (&fallback, remote) {
+                            (Some(why), _) => format!("。AI 初剪没成功（{why}），先用本地规则剪了一版，没写旁白"),
+                            (None, true) => format!("，旁白 {lines} 句"),
+                            (None, false) => "（本地规则，未写旁白）".into(),
+                        };
+                        app.notify_user(format!("初剪已生成：{n} 个镜头，共 {secs:.1} 秒{how}"), fallback.is_some(), cx);
                         app.go(Page::Workflow(Step::Editor), cx);
                     }
                     Ok(_) => app.notify_user("没有可用的片段生成初剪", true, cx),
