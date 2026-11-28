@@ -7,7 +7,7 @@ use crate::core::model::{fmt_duration, friendly_time, ProjectSummary};
 use crate::app::{AicutApp, HomeTab, Overlay, Page, SettingsCat, Step};
 use crate::assets::image;
 use crate::theme::Theme;
-use crate::ui::{badge, button, hairline, hint, icon, BtnKind, BtnSize};
+use crate::ui::{badge, button, hint, icon, BtnKind, BtnSize};
 
 
 pub fn avatar(size: f32) -> Div {
@@ -74,18 +74,13 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .child(div().font_weight(FontWeight::MEDIUM).whitespace_nowrap().text_ellipsis().child("RIDGE 户外旗舰店"))
-                .child(hint("专业版 · 积分 1,240", t).whitespace_nowrap().text_ellipsis()),
+                .child(div().font_weight(FontWeight::MEDIUM).whitespace_nowrap().text_ellipsis().child(account_name(app)))
+                .child(hint(account_line(app), t).whitespace_nowrap().text_ellipsis()),
         )
         .child(icon("chev_down", 14., t.text3));
 
-    let items = [
-        ("nav-home", "grid", HomeTab::Home),
-        ("nav-projects", "folder_open", HomeTab::Projects),
-        ("nav-library", "film", HomeTab::Library),
-        ("nav-refs", "link", HomeTab::Refs),
-        ("nav-brand", "shield", HomeTab::Brand),
-    ];
+    // 参考片库, 品牌资料 and 帮助与反馈 come back when they are built (no placeholder pages).
+    let items = [("nav-home", "grid", HomeTab::Home), ("nav-projects", "folder_open", HomeTab::Projects), ("nav-library", "film", HomeTab::Library)];
     let mut nav = div().flex().flex_col().gap(px(4.));
     for (id, ic, target) in items {
         nav = nav.child(
@@ -111,10 +106,24 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
             nav_item("nav-settings", "cpu", "设置", matches!(app.overlay, Overlay::Settings(_)), t)
                 .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::General), cx))),
         )
-        .child(
-            nav_item("nav-help", "info", "帮助与反馈", tab == HomeTab::Help, t)
-                .on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Help), cx))),
-        )
+}
+
+/// Name shown for the account: the backend's, or a note that there is none.
+fn account_name(app: &AicutApp) -> String {
+    match (&app.online.account, app.ai().is_remote()) {
+        (Some(a), _) => a.name.clone(),
+        (None, true) => "AICut 后端".into(),
+        (None, false) => "未连接后端".into(),
+    }
+}
+
+fn account_line(app: &AicutApp) -> String {
+    match (&app.online.account, app.ai().is_remote()) {
+        (Some(a), _) if a.plan.is_empty() => format!("积分 {}", a.credits),
+        (Some(a), _) => format!("{} · 积分 {}", a.plan, a.credits),
+        (None, true) => "正在读取账户…".into(),
+        (None, false) => "AI 功能要先连接后端".into(),
+    }
 }
 
 fn start_card(
@@ -358,38 +367,17 @@ fn projects_page(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
     div().flex_1().min_w_0().child(page)
 }
 
-/// Pages of the home shell that are not built yet.
-fn coming_soon(tab: HomeTab, t: &Theme) -> Div {
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .px(px(40.))
-        .py(px(32.))
-        .gap(px(16.))
-        .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(tab.title()))
-        .child(
-            div()
-                .p(px(24.))
-                .rounded(px(12.))
-                .bg(t.panel)
-                .text_color(t.text2)
-                .child(format!("「{}」页面在下一个版本实现，布局与 Pixso「AICut 界面设计 v2」一致。", tab.title())),
-        )
-}
-
 pub fn render(app: &AicutApp, tab: HomeTab, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let main = match tab {
         HomeTab::Home => home_main(app, window, t, cx),
         HomeTab::Projects => projects_page(app, window, t, cx),
         HomeTab::Library => crate::screens::library::render(app, window, t, cx),
-        other => coming_soon(other, t),
     };
     div().size_full().flex().child(sidebar(app, tab, t, cx)).child(main)
 }
 
 /// The account popover opened from the avatar (design: 06 首页 · 头像菜单).
-pub fn avatar_menu(_app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let item = |id: &'static str, ic: &'static str, label: &'static str| {
         div()
             .id(id)
@@ -406,6 +394,51 @@ pub fn avatar_menu(_app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
             .child(label)
     };
     let card_bg = if t.mode == crate::theme::ThemeMode::Dark { gpui::rgb(0x161616) } else { t.raised };
+    let acc = app.online.account.clone();
+    let mut sub = String::new();
+    if let Some(a) = &acc {
+        sub = a.plan.clone();
+        if let Some(e) = a.plan_expires.as_deref().filter(|e| !e.is_empty()) {
+            sub = format!("{sub} · {e} 到期");
+        }
+    }
+    let card: Div = match &acc {
+        Some(a) => {
+            let price = app.online.pricing.as_ref().and_then(|p| p.quote("analyze", 1.)).map(|c| format!("AI 分析素材约 {c} 积分 / 分钟")).unwrap_or_default();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .p(px(14.))
+                .rounded(px(12.))
+                .bg(card_bg)
+                .child(div().text_size(px(12.)).text_color(t.text2).child("AI 积分"))
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(10.))
+                        .child(div().text_size(px(24.)).font_weight(FontWeight::SEMIBOLD).child(format!("{}", a.credits)))
+                        .when(a.frozen > 0, |d| d.child(hint(format!("另有 {} 冻结中", a.frozen), t))),
+                )
+                .when(!price.is_empty(), |d| d.child(hint(price, t)))
+                .child(hint("积分由管理员在后台调整", t))
+        }
+        None => div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(14.))
+            .rounded(px(12.))
+            .bg(card_bg)
+            .child(div().text_size(px(13.)).text_color(t.text2).child(if app.ai().is_remote() { "正在读取账户和积分…" } else { "AI 分析、链接导入、关键词搜索都需要先连接 AICut 后端。" }))
+            .when(!app.ai().is_remote(), |d| {
+                d.child(
+                    button("acc-connect", "连接后端", Some("link"), BtnKind::Primary, BtnSize::Sm, t)
+                        .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::Ai), cx))),
+                )
+            }),
+    };
     let popover = div()
         .id("avatar-menu")
         .occlude()
@@ -433,69 +466,27 @@ pub fn avatar_menu(_app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
                         .flex()
                         .flex_col()
                         .flex_1()
+                        .min_w_0()
                         .gap(px(4.))
-                        .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("RIDGE 户外旗舰店"))
-                        .child(hint("ID 2836 1940 · 手机 138****6721", t)),
-                )
-                .child(div().text_size(px(12.)).text_color(t.accent).child("编辑")),
+                        .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).truncate().child(account_name(app)))
+                        .when(!sub.is_empty(), |d| d.child(hint(sub.clone(), t))),
+                ),
         )
+        .child(card)
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(12.))
-                .p(px(14.))
-                .rounded(px(12.))
-                .bg(card_bg)
+                .child(item("m-tasks", "list", "任务中心").on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Tasks, cx))))
                 .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .child(div().font_weight(FontWeight::MEDIUM).child("专业版"))
-                                .child(hint("2027-03-01 到期", t)),
-                        )
-                        .child(div().text_size(px(12.)).text_color(t.accent).child("续费")),
+                    item("m-backend", "link", "AI 与云端")
+                        .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::Ai), cx))),
                 )
-                .child(hairline(t))
-                .child(
-                    div()
-                        .flex()
-                        .items_end()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.))
-                                .child(div().text_size(px(12.)).text_color(t.text2).child("AI 积分"))
-                                .child(div().text_size(px(24.)).font_weight(FontWeight::SEMIBOLD).child("1,240")),
-                        )
-                        .child(button("recharge", "充值", None, BtnKind::Primary, BtnSize::Sm, t)),
-                )
-                .child(hint("生成初剪约 60 积分 · AI 补镜 20 积分 / 镜", t)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .child(item("m-profile", "user", "个人资料"))
-                .child(item("m-security", "shield", "账号与安全"))
-                .child(item("m-orders", "hdd", "订单与发票"))
                 .child(
                     item("m-settings", "cpu", "设置")
                         .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::General), cx))),
-                )
-                .child(
-                    item("m-help", "info", "帮助与反馈")
-                        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Help), cx))),
                 ),
-        )
-        .child(hairline(t))
-        .child(item("m-logout", "arrow_left", "退出登录").text_color(t.text2));
+        );
 
     // Transparent backdrop below the title bar; clicking it closes the menu.
     div()

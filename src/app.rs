@@ -16,9 +16,6 @@ pub enum HomeTab {
     Home,
     Projects,
     Library,
-    Refs,
-    Brand,
-    Help,
 }
 
 impl HomeTab {
@@ -27,9 +24,6 @@ impl HomeTab {
             HomeTab::Home => "首页",
             HomeTab::Projects => "我的项目",
             HomeTab::Library => "素材库",
-            HomeTab::Refs => "参考片库",
-            HomeTab::Brand => "品牌资料",
-            HomeTab::Help => "帮助与反馈",
         }
     }
 }

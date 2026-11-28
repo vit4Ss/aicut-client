@@ -110,9 +110,6 @@ pub fn hint(text: impl Into<SharedString>, t: &Theme) -> Div {
     div().text_size(px(12.)).text_color(t.text3).child(text.into())
 }
 
-pub fn hairline(t: &Theme) -> Div {
-    div().h(px(1.)).w_full().flex_none().bg(t.line)
-}
 
 /// A dark translucent badge drawn over images ("编辑中", "00:15").
 pub fn badge(text: impl Into<SharedString>) -> Div {
