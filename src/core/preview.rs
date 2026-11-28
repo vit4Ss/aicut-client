@@ -388,7 +388,7 @@ mod tests {
     use crate::core::model::*;
 
     fn clip(a: &str, i: f64, o: f64) -> Clip {
-        Clip { id: new_id("c"), asset_id: a.into(), src_in: i, src_out: o, locked: false, ai: false, by_ai: false, look: Default::default() }
+        Clip { id: new_id("c"), asset_id: a.into(), src_in: i, src_out: o, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None }
     }
 
     fn project() -> Project {

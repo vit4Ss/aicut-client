@@ -307,7 +307,7 @@ impl AicutApp {
             .iter()
             .filter_map(|(id, a, b)| {
                 let asset = p.assets.iter().find(|x| x.lib.as_deref() == Some(id.as_str()))?;
-                Some(Clip { id: new_id("c"), asset_id: asset.id.clone(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false, look: Default::default() })
+                Some(Clip { id: new_id("c"), asset_id: asset.id.clone(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None })
             })
             .collect();
         if clips.is_empty() {

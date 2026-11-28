@@ -348,6 +348,44 @@ pub struct Clip {
     /// Picture, speed and sound settings (属性面板 · 画面 / 速度 / 声音).
     #[serde(default)]
     pub look: ClipLook,
+    /// How the previous clip hands over to this one (none on the first clip = 硬切).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<Transition>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    /// 叠化: the two pictures blend.
+    Dissolve,
+    /// 闪白
+    FlashWhite,
+    /// 黑场
+    FadeBlack,
+    /// 推移: the next picture pushes in from the right.
+    Slide,
+}
+
+impl TransitionKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            TransitionKind::Dissolve => "叠化",
+            TransitionKind::FlashWhite => "闪白",
+            TransitionKind::FadeBlack => "黑场",
+            TransitionKind::Slide => "推移",
+        }
+    }
+    /// Blends that show both pictures at once and borrow a little footage past each cut.
+    pub fn overlaps(self) -> bool {
+        matches!(self, TransitionKind::Dissolve | TransitionKind::Slide)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Transition {
+    pub kind: TransitionKind,
+    /// Seconds, 0.2–1.5. The cut stays where it is: half before it, half after.
+    pub dur: f64,
 }
 
 impl Clip {

@@ -86,7 +86,7 @@ pub fn shift(tl: &mut Timeline, i: usize, dir: i32) -> usize {
 
 /// Insert a piece of a source after clip `after` (None = at the end). Returns its index.
 pub fn insert(tl: &mut Timeline, after: Option<usize>, asset_id: &str, src_in: f64, src_out: f64) -> usize {
-    let c = Clip { id: new_id("c"), asset_id: asset_id.to_string(), src_in, src_out: src_out.max(src_in + MIN_CLIP), locked: false, ai: false, by_ai: false, look: Default::default() };
+    let c = Clip { id: new_id("c"), asset_id: asset_id.to_string(), src_in, src_out: src_out.max(src_in + MIN_CLIP), locked: false, ai: false, by_ai: false, look: Default::default(), transition: None };
     let at = after.map(|i| (i + 1).min(tl.clips.len())).unwrap_or(tl.clips.len());
     tl.clips.insert(at, c);
     at
@@ -225,7 +225,7 @@ mod tests {
 
     fn tl(lens: &[(f64, f64)]) -> Timeline {
         Timeline {
-            clips: lens.iter().map(|(a, b)| Clip { id: new_id("c"), asset_id: "a".into(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false, look: Default::default() }).collect(),
+            clips: lens.iter().map(|(a, b)| Clip { id: new_id("c"), asset_id: "a".into(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None }).collect(),
             ..Default::default()
         }
     }

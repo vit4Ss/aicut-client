@@ -272,6 +272,12 @@ fn main() {
                                 });
                                 app.ed.prop_tab = 1;
                             }
+                            // `--ed-transition`: 叠化 at the first cut, shown in the properties pane (CI)
+                            if flags.iter().any(|f| f == "--ed-transition") {
+                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.set_transition(1, Some(crate::core::model::Transition { kind: crate::core::model::TransitionKind::Dissolve, dur: 0.8 }), false, cx);
+                                app.pick_transition(1, cx);
+                            }
                             if flags.iter().any(|f| f == "--ed-select-all") {
                                 app.go(Page::Workflow(Step::Editor), cx);
                                 app.select_all(cx);

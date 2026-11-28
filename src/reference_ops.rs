@@ -93,7 +93,7 @@ fn playable(r: &Reference) -> Option<Project> {
     };
     let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"ref","name":"参考片","created":"2026-01-01T00:00:00+08:00","modified":"2026-01-01T00:00:00+08:00"}"#).ok()?;
     p.brief.aspect = aspect;
-    p.timeline = Timeline { clips: vec![Clip { id: "c".into(), asset_id: asset.id.clone(), src_in: 0., src_out: r.duration, locked: false, ai: false, by_ai: false, look: Default::default() }], ..Default::default() };
+    p.timeline = Timeline { clips: vec![Clip { id: "c".into(), asset_id: asset.id.clone(), src_in: 0., src_out: r.duration, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None }], ..Default::default() };
     p.assets = vec![asset];
     Some(p)
 }

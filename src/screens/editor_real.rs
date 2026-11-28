@@ -4,7 +4,7 @@
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
 use crate::app::{AicutApp, Page, Step};
-use crate::core::model::{Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project};
+use crate::core::model::{Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project, Transition, TransitionKind};
 use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::{Drag, Pick};
@@ -415,6 +415,9 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
     let Some(i) = app.ed.sel_clip.filter(|i| *i < tl.clips.len()) else {
         return base.child(div().p(px(18.)).child(hint("在时间线上选一个镜头", t)));
     };
+    if let Some(ti) = app.ed.sel_transition.filter(|ti| *ti > 0 && *ti < tl.clips.len()) {
+        return base.child(transition_pane(p, ti, t, cx));
+    }
     if app.ed.prop_tab > 0 {
         return base.child(look_pane(app, &tl.clips[i], t, cx));
     }
@@ -766,6 +769,31 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 );
             }
         }
+    }
+    // 转场 buttons on the cuts
+    for i in 1..tl.clips.len() {
+        let tr = tl.clips[i].transition;
+        let on = app.ed.sel_transition == Some(i);
+        content = content.child(
+            div()
+                .id(("cut", i))
+                .absolute()
+                .left(px(x(starts[i]) - 10.))
+                .top(px(yv + hv / 2. - 10.))
+                .size(px(20.))
+                .rounded(px(5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .border_1()
+                .border_color(if on { t.accent } else { t.line })
+                .bg(if tr.is_some() { t.accent } else { t.panel })
+                .hover(|d| d.border_color(t.accent))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_transition(i, cx)))
+                .child(icon("transition", 11., if tr.is_some() { gpui::rgb(0xffffff).into() } else { t.text3 })),
+        );
     }
     // narration audio (estimated length blocks)
     for v in &tl.voice {
@@ -1240,4 +1268,76 @@ fn framed(frame: Div, img_src: std::sync::Arc<gpui::RenderImage>, look: &ClipLoo
             .child(img(img_src.clone()).size_full().object_fit(ObjectFit::Cover).opacity(0.45))
             .child(place((fw / iw).min(fh / ih) * z)),
     }
+}
+
+/// 转场 at the cut before clip `i`.
+fn transition_pane(p: &Project, i: usize, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let tl = &p.timeline;
+    let cur = tl.clips[i].transition;
+    let kind = cur.map(|c| c.kind);
+    let dur = cur.map(|c| c.dur).unwrap_or(0.5);
+    let ov = crate::core::render::overlaps(p);
+    let chip = |id: (&'static str, usize), name: &'static str, on: bool| {
+        div()
+            .id(id)
+            .h(px(28.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if on { t.accent } else { t.line })
+            .bg(if on { t.accent_soft } else { t.raised })
+            .text_color(if on { t.text } else { t.text2 })
+            .child(name)
+    };
+    let mut kinds = div().flex().flex_wrap().gap(px(6.)).child(chip(("tr-k", 0), "硬切", kind.is_none()).on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, None, false, cx))));
+    for (n, k) in [TransitionKind::Dissolve, TransitionKind::FlashWhite, TransitionKind::FadeBlack, TransitionKind::Slide].into_iter().enumerate() {
+        kinds = kinds.child(chip(("tr-k", n + 1), k.label(), kind == Some(k)).on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, Some(Transition { kind: k, dur }), false, cx))));
+    }
+    let mut durs = div().flex().flex_wrap().gap(px(6.));
+    for (n, d) in [0.3, 0.5, 0.8, 1.0].into_iter().enumerate() {
+        let on = kind.is_some() && (dur - d).abs() < 1e-6;
+        let mut c = chip(("tr-d", n), ["0.3 秒", "0.5 秒", "0.8 秒", "1 秒"][n], on);
+        if let Some(k) = kind {
+            c = c.on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, Some(Transition { kind: k, dur: d }), false, cx)));
+        } else {
+            c = c.opacity(0.5);
+        }
+        durs = durs.child(c);
+    }
+    let note = match cur {
+        None => "两个镜头直接切换".to_string(),
+        Some(c) if c.kind.overlaps() && ov[i] < 0.1 => "两边没有多余的素材可借，导出时按硬切处理；把前一个镜头的出点往前收一点、或后一个的入点往后放一点就行".to_string(),
+        Some(c) if c.kind.overlaps() && ov[i] + 1e-6 < c.dur => format!("两边可借的素材不够，实际 {:.1} 秒", ov[i]),
+        Some(c) if c.kind.overlaps() => "两个画面在切点前后各借一点素材重叠，成片总长不变".to_string(),
+        Some(_) => "切点前后各一半时间经过这个颜色，成片总长不变".to_string(),
+    };
+    let mut body = div()
+        .id("tr-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(18.))
+        .py(px(12.))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("镜头 {} → {} 的转场", i, i + 1)))
+        .child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child("样式")).child(kinds))
+        .child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child("时长")).child(durs))
+        .child(hint(note, t));
+    if let Some(c) = cur {
+        body = body.child(
+            div().flex().gap(px(8.)).child(button("tr-all", "所有切点都用这个", Some("transition"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, Some(c), true, cx)))),
+        );
+    }
+    body.child(
+        div().mt(px(6.)).child(button("tr-back", "回到镜头属性", Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+            this.ed.sel_transition = None;
+            cx.notify();
+        }))),
+    )
 }

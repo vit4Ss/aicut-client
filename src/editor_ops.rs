@@ -60,6 +60,8 @@ pub struct EditState {
     pub top_extra: f32,
     /// Properties pane tab: 0 镜头与旁白, 1 画面, 2 速度与声音.
     pub prop_tab: usize,
+    /// The cut whose 转场 the properties pane shows (index of the clip after it).
+    pub sel_transition: Option<usize>,
     /// Pixels per second on the timeline.
     pub zoom: f32,
     pub history: tlops::History,
@@ -108,6 +110,7 @@ impl Default for EditState {
             snap_at: None,
             top_extra: 0.,
             prop_tab: 0,
+            sel_transition: None,
             zoom: 80.,
             history: Default::default(),
             drag: None,
@@ -212,6 +215,7 @@ impl AicutApp {
         if i >= tl.clips.len() {
             return;
         }
+        self.ed.sel_transition = None;
         match how {
             Pick::One => self.ed.sel_more.clear(),
             Pick::Toggle => {
@@ -406,6 +410,37 @@ impl AicutApp {
             self.ed.playhead = s + into.min((d - 0.01).max(0.));
         }
         self.request_preview(cx);
+        cx.notify();
+    }
+
+    /// Show the 转场 at the cut before clip `i` in the properties pane.
+    pub fn pick_transition(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.ed.sel_transition = Some(i);
+        if let Some(s) = self.timeline().map(|tl| tlops::starts(tl)[i]) {
+            self.stop_play(cx);
+            self.ed.playhead = (s - 0.4).max(0.);
+            self.request_preview(cx);
+        }
+        cx.notify();
+    }
+
+    /// Set (or clear, None = 硬切) the 转场 into clip `i`; `all`: at every cut.
+    pub fn set_transition(&mut self, i: usize, t: Option<crate::core::model::Transition>, all: bool, cx: &mut Context<Self>) {
+        let label = match (t, all) {
+            (None, _) => "去掉转场",
+            (Some(_), true) => "全部用这个转场",
+            (Some(_), false) => "设置转场",
+        };
+        let keep = self.ed.sel_transition;
+        self.edit_timeline(label, cx, |tl| {
+            let n = tl.clips.len();
+            for (j, c) in tl.clips.iter_mut().enumerate() {
+                if j > 0 && j < n && (all || j == i) {
+                    c.transition = t;
+                }
+            }
+        });
+        self.ed.sel_transition = keep;
         cx.notify();
     }
 

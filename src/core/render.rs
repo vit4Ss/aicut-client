@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _, Result};
 
 use super::media::{command, Tools};
-use super::model::{AssetKind, ClipLook, Fit, Motion, Project};
+use super::model::{AssetKind, ClipLook, Fit, Motion, Project, Transition, TransitionKind};
 
 #[derive(Clone, Debug)]
 pub struct ExportOptions {
@@ -214,6 +214,38 @@ fn db(v: f32) -> f64 {
     10f64.powf(v as f64 / 20.)
 }
 
+/// 闪白 / 黑场 as (duration, colour) for the fade filter; None for other transitions.
+fn flash(t: Option<Transition>) -> Option<(f64, &'static str)> {
+    let t = t?;
+    match t.kind {
+        TransitionKind::FlashWhite => Some((t.dur, "white")),
+        TransitionKind::FadeBlack => Some((t.dur, "black")),
+        _ => None,
+    }
+}
+
+/// For every cut (index = the clip after it; 0 unused): how long 叠化 / 推移 overlap there, limited by the
+/// footage each side has past the cut and by the clips' lengths. 0 = a plain cut.
+pub fn overlaps(p: &Project) -> Vec<f64> {
+    let tl = &p.timeline;
+    let mut ov = vec![0.; tl.clips.len()];
+    let room = |c: &crate::core::model::Clip, before: bool| -> f64 {
+        let Some(a) = p.assets.iter().find(|a| a.id == c.asset_id) else { return 0. };
+        if a.kind == AssetKind::Image {
+            return f64::INFINITY;
+        }
+        let src = if before { c.src_in } else { (a.duration - c.src_out).max(0.) };
+        src / c.look.speed()
+    };
+    for i in 1..tl.clips.len() {
+        let Some(t) = tl.clips[i].transition.filter(|t| t.kind.overlaps()) else { continue };
+        let (a, b) = (&tl.clips[i - 1], &tl.clips[i]);
+        let o = t.dur.clamp(0.2, 1.5).min(2. * room(a, false)).min(2. * room(b, true)).min(a.duration() * 0.8).min(b.duration() * 0.8);
+        ov[i] = if o >= 0.1 { o } else { 0. };
+    }
+    ov
+}
+
 /// atempo factors (each within 0.5–2) that multiply to `speed`.
 fn atempo(speed: f64) -> Vec<f64> {
     let mut left = speed;
@@ -235,7 +267,7 @@ fn atempo(speed: f64) -> Vec<f64> {
 /// One clip's picture as `[v{i}]`: speed, framing (fill / whole picture on a blurred copy, zoom, position),
 /// slow camera move, colour, constant fps, exact length `d`.
 #[allow(clippy::too_many_arguments)]
-fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, fps: u32, d: f64) -> String {
+fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, fps: u32, d: f64, fades: (Option<(f64, &str)>, Option<(f64, &str)>)) -> String {
     let sp = look.speed();
     let z = look.zoom.clamp(1., 3.);
     let even = |v: f64| ((v / 2.).round() as u32 * 2).max(2);
@@ -274,6 +306,14 @@ fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, 
     if let Some((r, bl)) = look.tint() {
         chain.push_str(&format!("colorchannelmixer=rr={r:.3}:bb={bl:.3},"));
     }
+    // 闪白 / 黑场: fade from the colour after the cut, to it before the next one
+    if let Some((t, col)) = fades.0 {
+        chain.push_str(&format!("fade=t=in:st=0:d={:.3}:color={col},", (t / 2.).min(d / 2.)));
+    }
+    if let Some((t, col)) = fades.1 {
+        let f = (t / 2.).min(d / 2.);
+        chain.push_str(&format!("fade=t=out:st={:.3}:d={f:.3}:color={col},", (d - f).max(0.)));
+    }
     g.push_str(&format!("{chain}setsar=1,format=yuv420p,trim=duration={d:.3},setpts=PTS-STARTPTS[v{i}];"));
     g
 }
@@ -297,6 +337,8 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
     };
     let mut graph = String::new();
     let mut concat_in = String::new();
+    let ov = overlaps(p);
+    let mut seg_len = Vec::with_capacity(tl.clips.len());
     for (i, c) in tl.clips.iter().enumerate() {
         let a = p.assets.iter().find(|a| a.id == c.asset_id).with_context(|| format!("第 {} 个镜头的素材已被移除", i + 1))?;
         if !a.path.is_file() {
@@ -305,19 +347,24 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
         let d = c.duration();
         let look = &c.look;
         let sp = look.speed();
+        // footage borrowed past the cuts for 叠化 / 推移 (timeline seconds)
+        let head = if i > 0 { ov[i] / 2. } else { 0. };
+        let tail = if i + 1 < tl.clips.len() { ov[i + 1] / 2. } else { 0. };
+        let len = d + head + tail;
+        seg_len.push(len);
         let sound = a.has_audio && a.kind == AssetKind::Video && look.volume > 0.001;
         let needs_input = o.video || (o.audio && sound);
         let idx = needs_input.then(|| {
             let pre: Vec<String> = match a.kind {
-                AssetKind::Image => vec!["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{d:.3}")],
-                _ => vec!["-ss".into(), format!("{:.3}", c.src_in), "-t".into(), format!("{:.3}", c.src_out - c.src_in)],
+                AssetKind::Image => vec!["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{len:.3}")],
+                _ => vec!["-ss".into(), format!("{:.3}", (c.src_in - head * sp).max(0.)), "-t".into(), format!("{:.3}", c.src_out - c.src_in + (head + tail) * sp)],
             };
             add_input(&mut inputs, pre, &a.path)
         });
         if o.video {
             let k = idx.unwrap();
-            graph.push_str(&clip_video(k, i, look, a.kind == AssetKind::Image, w, h, fps, d));
-            concat_in.push_str(&format!("[v{i}]"));
+            let fades = (flash(tl.clips.get(i).and_then(|c| c.transition).filter(|_| i > 0)), flash(tl.clips.get(i + 1).and_then(|c| c.transition)));
+            graph.push_str(&clip_video(k, i, look, a.kind == AssetKind::Image, w, h, fps, len, fades));
         }
         if o.audio {
             // sound: the clip's own audio at its speed and volume, padded/trimmed to length, or silence
@@ -326,6 +373,10 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
                 let mut chain = format!("[{k}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,");
                 for f in atempo(sp) {
                     chain.push_str(&format!("atempo={f:.4},"));
+                }
+                if head > 0. {
+                    // the borrowed footage before the cut is picture only
+                    chain.push_str(&format!("atrim=start={head:.3},asetpts=PTS-STARTPTS,"));
                 }
                 if (look.volume - 1.).abs() > 0.001 {
                     chain.push_str(&format!("volume={:.3},", look.volume.clamp(0., 2.)));
@@ -345,9 +396,34 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
         }
     }
     let n = tl.clips.len();
-    let (vn, an) = (o.video as u8, o.audio as u8);
-    let outs = format!("{}{}", if o.video { "[vc]" } else { "" }, if o.audio { "[ac]" } else { "" });
-    graph.push_str(&format!("{concat_in}concat=n={n}:v={vn}:a={an}{outs};"));
+    if o.video {
+        // cuts join back to back; 叠化 / 推移 overlap by what each side borrowed, so the total stays the same
+        let mut acc = "v0".to_string();
+        let mut acc_len = seg_len[0];
+        for i in 1..n {
+            let next = if i + 1 == n { "vc".to_string() } else { format!("vj{i}") };
+            match tl.clips[i].transition.filter(|t| t.kind.overlaps() && ov[i] > 0.) {
+                Some(t) => {
+                    let kind = if t.kind == TransitionKind::Slide { "slideleft" } else { "fade" };
+                    graph.push_str(&format!("[{acc}][v{i}]xfade=transition={kind}:duration={:.3}:offset={:.3}[{next}];", ov[i], (acc_len - ov[i]).max(0.)));
+                    acc_len += seg_len[i] - ov[i];
+                }
+                None => {
+                    graph.push_str(&format!("[{acc}][v{i}]concat=n=2:v=1:a=0[{next}];"));
+                    acc_len += seg_len[i];
+                }
+            }
+            acc = next;
+        }
+        if n == 1 {
+            graph.push_str("[v0]null[vc];");
+        }
+    }
+    if o.audio {
+        let ain: String = (0..n).map(|i| format!("[a{i}]")).collect();
+        graph.push_str(&format!("{ain}concat=n={n}:v=0:a=1[ac];"));
+    }
+    let _ = concat_in;
 
     let mut video_out = None;
     if o.video {
@@ -582,9 +658,9 @@ mod tests {
         let b = analyze(tools, new_asset(&img).unwrap(), &dir.join("c2"), &|_| {}).unwrap();
         let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"p","name":"测试","created":"2026-11-27T00:00:00+08:00","modified":"2026-11-27T00:00:00+08:00"}"#).unwrap();
         p.timeline.clips = vec![
-            Clip { id: "c1".into(), asset_id: a.id.clone(), src_in: 1.0, src_out: 3.5, locked: false, ai: false, by_ai: false, look: Default::default() },
-            Clip { id: "c2".into(), asset_id: b.id.clone(), src_in: 0.0, src_out: 1.5, locked: false, ai: false, by_ai: false, look: Default::default() },
-            Clip { id: "c3".into(), asset_id: a.id.clone(), src_in: 4.0, src_out: 5.0, locked: false, ai: false, by_ai: false, look: Default::default() },
+            Clip { id: "c1".into(), asset_id: a.id.clone(), src_in: 1.0, src_out: 3.5, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None },
+            Clip { id: "c2".into(), asset_id: b.id.clone(), src_in: 0.0, src_out: 1.5, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None },
+            Clip { id: "c3".into(), asset_id: a.id.clone(), src_in: 4.0, src_out: 5.0, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None },
         ];
         p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 0.2, text: "周末上山，咖啡也不将就：100%".into(), duration: 1.8, audio: None, by_ai: false }];
         p.assets = vec![a, b];
@@ -617,6 +693,35 @@ mod tests {
             assert!((f.iter().product::<f64>() - sp).abs() < 1e-9, "{sp}: {f:?}");
         }
         assert!(atempo(1.0).is_empty());
+    }
+
+    /// 叠化 / 推移 borrow footage past the cut and 闪白 / 黑场 fade through a colour, all without changing
+    /// the timeline's length; overlaps shrink to the footage there is.
+    #[test]
+    fn transitions_keep_the_length() {
+        let Ok(tools) = Tools::locate() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = make_project(dir.path(), &tools);
+        p.timeline.voice.clear();
+        // clips: video 1.0–3.5, image 1.5 s, video 4.0–5.0 (6 s source)
+        p.timeline.clips[1].transition = Some(Transition { kind: TransitionKind::Dissolve, dur: 0.8 });
+        p.timeline.clips[2].transition = Some(Transition { kind: TransitionKind::FlashWhite, dur: 0.4 });
+        let ov = overlaps(&p);
+        assert!((ov[1] - 0.8).abs() < 1e-9, "{ov:?}");
+        assert_eq!(ov[2], 0., "a flash does not overlap");
+        // a slide into the last clip, which has 4 s of footage before it but the image before it is short
+        p.timeline.clips[2].transition = Some(Transition { kind: TransitionKind::Slide, dur: 1.5 });
+        let ov = overlaps(&p);
+        assert!((ov[2] - 0.8).abs() < 1e-9, "limited to 80% of the 1 s clip: {ov:?}");
+        let total = p.timeline.duration();
+        for (k, kind) in [(0, TransitionKind::Slide), (1, TransitionKind::FadeBlack)] {
+            p.timeline.clips[2].transition = Some(Transition { kind, dur: 0.6 });
+            let out = dir.path().join(format!("t{k}.mp4"));
+            let opts = ExportOptions { out: out.clone(), resolution: Resolution::P720, fps: 30, burn_subtitles: false, write_srt: false, loudnorm: false };
+            let r = export(&tools, &p, &opts, &dir.path().join(format!("w{k}")), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+            let info = probe(&tools, &r.path).unwrap();
+            assert!((info.duration - total).abs() < 0.2, "{kind:?}: {} vs {total}", info.duration);
+        }
     }
 
     /// Speed, framing, motion, colour and sound settings export at the timeline's length; a whole-picture
