@@ -1,0 +1,177 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"aicut/server/internal/vendors"
+)
+
+var segIDRe = regexp.MustCompile(`片段 id=([^，]+)，`)
+
+// fakeModel answers like an OpenAI-compatible service, a little sloppily (fences, numbers, free words).
+func fakeModel(t *testing.T, calls *atomic.Int32) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer mk-test-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error": {"message": "bad key"}}`))
+			return
+		}
+		calls.Add(1)
+		switch r.URL.Path {
+		case "/v1/audio/transcriptions":
+			if err := r.ParseMultipartForm(1 << 20); err != nil || r.FormValue("model") != "fake-asr" || r.MultipartForm.File["file"] == nil {
+				t.Errorf("transcription form: %v %v", err, r.Form)
+			}
+			w.Write([]byte(`{"text": "水温九十二度 慢慢绕圈", "segments": [{"start": 1.0, "end": 3.0, "text": "水温九十二度"}, {"start": 20.5, "end": 22.5, "text": "慢慢绕圈"}]}`))
+		case "/v1/chat/completions":
+			var body struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"messages"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			if body.Model != "fake-vl" {
+				t.Errorf("model %q", body.Model)
+			}
+			last := string(body.Messages[len(body.Messages)-1].Content)
+			reply := func(content string) {
+				b, _ := json.Marshal(map[string]any{
+					"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
+					"usage":   map[string]int{"prompt_tokens": 1000, "completion_tokens": 200},
+				})
+				w.Write(b)
+			}
+			if !strings.HasPrefix(last, "[") { // the summary: plain text
+				reply("户外手冲咖啡的全过程，适合剪成产品使用场景短片。")
+				return
+			}
+			if strings.Contains(last, "boom") {
+				w.WriteHeader(http.StatusInternalServerError)
+				w.Write([]byte(`{"error": {"message": "overloaded"}}`))
+				return
+			}
+			images := strings.Count(last, "data:image/jpeg;base64,")
+			var segs []string
+			for i, m := range segIDRe.FindAllStringSubmatch(last, -1) {
+				if strings.Contains(last, "drop-one") && i == 1 && len(segIDRe.FindAllString(last, -1)) > 1 {
+					continue // leave one out: the server must ask again for it alone
+				}
+				segs = append(segs, fmt.Sprintf(`{"id": %q, "label": "「画面 %s」", "description": "手冲壶注水，杯口冒热气。", "tags": "注水, 滤杯，热气",
+					"shot": "中近景", "camera": "固定", "people": 1, "ocr": "无", "watermark": "", "quality": "非常清晰", "use": "产品特写镜头"}`, m[1], m[1]))
+			}
+			if images == 0 {
+				t.Error("no images sent")
+			}
+			reply("```json\n{\"segments\": [" + strings.Join(segs, ",") + "]}\n```")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+}
+
+type analyzeResp struct {
+	Segments []struct {
+		ID, Label, Shot, Quality, Use, People, OCR, Transcript string
+		Tags                                                   []string
+	}
+	Summary    string
+	Transcript []struct {
+		Start, End float64
+		Text       string
+	}
+	Model       string
+	CreditsUsed int64 `json:"credits_used"`
+}
+
+func analyzeReq(name string, n int, dur float64) map[string]any {
+	var segs []map[string]any
+	for i := range n {
+		segs = append(segs, map[string]any{"id": fmt.Sprintf("s%02d", i), "start": float64(i * 5), "end": float64(i*5 + 5),
+			"frames": []string{"aGVsbG8=", "aGVsbG8=", "aGVsbG8="}})
+	}
+	return map[string]any{"asset": map[string]any{"name": name, "duration": dur, "width": 1920, "height": 1080},
+		"segments": segs, "audio_base64": "AAAAAAAA"}
+}
+
+func TestAnalyzeSegments(t *testing.T) {
+	e := setup(t, "tk-test-key")
+	ctx := context.Background()
+	var calls atomic.Int32
+	m := fakeModel(t, &calls)
+	defer m.Close()
+
+	var er errResp
+	if st := e.do("POST", "/v1/analyze/segments", analyzeReq("冲煮实拍 B.mp4", 8, 40), &er); st != http.StatusServiceUnavailable || er.Error.Code != "service_unavailable" {
+		t.Fatalf("without a model: %d %+v", st, er)
+	}
+	if _, err := e.vend.Update(ctx, vendors.Model, "test", vendors.Edit{Enabled: true, Base: m.URL + "/v1", NewKey: "mk-test-key",
+		Options: map[string]string{"vision_model": "fake-vl", "audio_model": "fake-asr", "price_in": "1", "price_out": "2", "concurrency": "3"}}); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := e.vend.Check(ctx, vendors.Model); err != nil || !strings.Contains(msg, "fake-vl") {
+		t.Fatalf("check: %q %v", msg, err)
+	}
+
+	// 8 segments → 2 batches, plus the speech and the summary.
+	calls.Store(0)
+	var res analyzeResp
+	if st := e.do("POST", "/v1/analyze/segments", analyzeReq("冲煮实拍 B.mp4", 8, 40), &res); st != http.StatusOK {
+		t.Fatalf("analyze: %d", st)
+	}
+	if len(res.Segments) != 8 || calls.Load() != 4 {
+		t.Fatalf("segments %d, calls %d", len(res.Segments), calls.Load())
+	}
+	s0 := res.Segments[0]
+	if s0.ID != "s00" || s0.Label != "画面 s00" || s0.Shot != "近景" || s0.Quality != "清晰" || s0.Use != "产品特写" || s0.People != "1" || s0.OCR != "" ||
+		strings.Join(s0.Tags, "|") != "注水|滤杯|热气" {
+		t.Fatalf("cleaned insight: %+v", s0)
+	}
+	if s0.Transcript != "水温九十二度" || res.Segments[4].Transcript != "慢慢绕圈" || res.Segments[1].Transcript != "" || len(res.Transcript) != 2 {
+		t.Fatalf("speech: %+v %+v", res.Segments, res.Transcript)
+	}
+	if res.Summary == "" || res.Model != "fake-vl + fake-asr" || res.CreditsUsed != 1 {
+		t.Fatalf("summary %q model %q credits %d", res.Summary, res.Model, res.CreditsUsed)
+	}
+	var credits int64
+	var cost float64
+	e.pool.QueryRow(ctx, `select credits from users where id = $1`, e.user.ID).Scan(&credits)
+	e.pool.QueryRow(ctx, `select coalesce(sum(cost_usd), 0)::float8 from provider_calls where provider = 'model' and user_id = $1`, e.user.ID).Scan(&cost)
+	if credits != 4 || cost < 0.004 {
+		t.Fatalf("credits %d, recorded cost %f", credits, cost)
+	}
+
+	// A batch that leaves a segment out gets it asked again on its own.
+	if st := e.do("POST", "/v1/analyze/segments", analyzeReq("drop-one.mp4", 3, 15), &res); st != http.StatusOK || len(res.Segments) != 3 || res.Segments[1].Label != "画面 s01" {
+		t.Fatalf("drop-one: %d %+v", st, res.Segments)
+	}
+
+	// The model keeps failing: 502, nothing charged.
+	e.pool.QueryRow(ctx, `select credits from users where id = $1`, e.user.ID).Scan(&credits)
+	if st := e.do("POST", "/v1/analyze/segments", analyzeReq("boom.mp4", 2, 10), &er); st != http.StatusBadGateway || er.Error.Code != "upstream_error" {
+		t.Fatalf("failing model: %d %+v", st, er)
+	}
+	var after int64
+	e.pool.QueryRow(ctx, `select credits from users where id = $1`, e.user.ID).Scan(&after)
+	if after != credits {
+		t.Fatalf("charged for a failed analysis: %d → %d", credits, after)
+	}
+
+	// Not enough credits for an hour of video; bad requests.
+	if st := e.do("POST", "/v1/analyze/segments", analyzeReq("long.mp4", 2, 3600), &er); st != http.StatusPaymentRequired {
+		t.Fatalf("insufficient: %d %+v", st, er)
+	}
+	bad := analyzeReq("x.mp4", 2, 10)
+	bad["segments"].([]map[string]any)[1]["id"] = "s00"
+	if st := e.do("POST", "/v1/analyze/segments", bad, &er); st != http.StatusBadRequest {
+		t.Fatalf("duplicate ids: %d", st)
+	}
+}

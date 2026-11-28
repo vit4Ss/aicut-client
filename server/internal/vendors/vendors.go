@@ -5,16 +5,19 @@ package vendors
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"aicut/server/internal/llm"
 	"aicut/server/internal/pexels"
 	"aicut/server/internal/providers"
 	"aicut/server/internal/secrets"
@@ -24,6 +27,7 @@ import (
 const (
 	TikHub = "tikhub"
 	Pexels = "pexels"
+	Model  = "model"
 )
 
 // Vendor describes one service the server can call.
@@ -32,12 +36,55 @@ type Vendor struct {
 	Title       string
 	Use         string // what it is for, shown in the console
 	DefaultBase string
-	KeyURL      string // where to get a key
+	KeyURL      string   // where to get a key
+	Fields      []Field  // settings besides address and key
+	Presets     []Preset // ready-made address + options the console can fill in
+}
+
+// Field is one extra setting, kept in vendor_settings.options.
+type Field struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Placeholder string `json:"placeholder"`
+	Hint        string `json:"hint"`
+	Required    bool   `json:"required"`
+}
+
+type Preset struct {
+	Name    string            `json:"name"`
+	Base    string            `json:"base"`
+	KeyURL  string            `json:"key_url"`
+	Options map[string]string `json:"options"`
 }
 
 var Catalog = []Vendor{
-	{TikHub, "TikHub", "抖音链接解析、抖音关键词搜索、原画质地址", "https://api.tikhub.io", "https://user.tikhub.io"},
-	{Pexels, "Pexels", "正版素材搜索（可商用，免费申请）", "https://api.pexels.com", "https://www.pexels.com/api/"},
+	{Name: TikHub, Title: "TikHub", Use: "抖音链接解析、抖音关键词搜索、原画质地址", DefaultBase: "https://api.tikhub.io", KeyURL: "https://user.tikhub.io"},
+	{Name: Pexels, Title: "Pexels", Use: "正版素材搜索（可商用，免费申请）", DefaultBase: "https://api.pexels.com", KeyURL: "https://www.pexels.com/api/"},
+	{
+		Name: Model, Title: "AI 模型", Use: "AI 分析素材：看画面写描述、景别、屏幕文字，可选识别口播。任何 OpenAI 兼容接口都行",
+		DefaultBase: "https://dashscope.aliyuncs.com/compatible-mode/v1", KeyURL: "https://bailian.console.aliyun.com/",
+		Fields: []Field{
+			{Key: "vision_model", Label: "看画面的模型", Placeholder: "例如 qwen3-vl-plus", Required: true,
+				Hint: "要支持图片输入。填服务商控制台里的模型名（火山方舟也可以填推理接入点 ID）"},
+			{Key: "audio_model", Label: "口播识别模型（可选）", Placeholder: "留空 = 不识别口播",
+				Hint: "服务商的兼容接口要支持 /audio/transcriptions（比如 OpenAI 的 whisper-1）；不支持就留空，分析照常，只是没有口播"},
+			{Key: "concurrency", Label: "同时请求数", Placeholder: "4", Hint: "一条素材分几批发给模型，同时发几批；服务商限流时调小"},
+			{Key: "price_in", Label: "输入价格（美元 / 百万 tokens）", Placeholder: "0", Hint: "只用来在「成本和收入」里估算成本"},
+			{Key: "price_out", Label: "输出价格（美元 / 百万 tokens）", Placeholder: "0", Hint: "同上"},
+		},
+		Presets: []Preset{
+			{Name: "阿里云百炼（北京）", Base: "https://dashscope.aliyuncs.com/compatible-mode/v1", KeyURL: "https://bailian.console.aliyun.com/",
+				Options: map[string]string{"vision_model": "qwen3-vl-plus"}},
+			{Name: "阿里云百炼（新加坡）", Base: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", KeyURL: "https://bailian.console.alibabacloud.com/",
+				Options: map[string]string{"vision_model": "qwen3-vl-plus"}},
+			{Name: "火山方舟（豆包）", Base: "https://ark.cn-beijing.volces.com/api/v3", KeyURL: "https://console.volcengine.com/ark",
+				Options: map[string]string{"vision_model": "doubao-seed-1-6-vision-250815"}},
+			{Name: "Google Gemini", Base: "https://generativelanguage.googleapis.com/v1beta/openai", KeyURL: "https://aistudio.google.com/apikey",
+				Options: map[string]string{"vision_model": "gemini-2.5-flash"}},
+			{Name: "OpenAI", Base: "https://api.openai.com/v1", KeyURL: "https://platform.openai.com/api-keys",
+				Options: map[string]string{"vision_model": "gpt-4.1-mini", "audio_model": "whisper-1"}},
+		},
+	},
 }
 
 func find(name string) (Vendor, bool) {
@@ -57,11 +104,24 @@ type Setting struct {
 	Key       string
 	KeyHint   string
 	KeyBroken bool // a key is stored but does not open with this master key
+	Options   map[string]string
 	UpdatedAt *time.Time
 	UpdatedBy string
 }
 
-func (s Setting) Ready() bool { return s.Enabled && s.Key != "" }
+func (s Setting) Opt(key string) string { return strings.TrimSpace(s.Options[key]) }
+
+// missing names the first required setting left empty ("" when all are there).
+func (s Setting) missing() string {
+	for _, f := range s.Fields {
+		if f.Required && s.Opt(f.Key) == "" {
+			return f.Label
+		}
+	}
+	return ""
+}
+
+func (s Setting) Ready() bool { return s.Enabled && s.Key != "" && s.missing() == "" }
 
 func (s Setting) URL() string {
 	if s.Base != "" {
@@ -77,6 +137,8 @@ func (s Setting) Status() string {
 		return "主密钥对不上，请重新填写 Key"
 	case s.KeyHint == "":
 		return "未配置"
+	case s.missing() != "":
+		return "还没填「" + s.missing() + "」"
 	case !s.Enabled:
 		return "已停用"
 	}
@@ -101,6 +163,7 @@ func New(pool *pgxpool.Pool, box *secrets.Box, rec providers.Recorder) *Store {
 	return &Store{DB: pool, Box: box, Rec: rec, http: map[string]*http.Client{
 		TikHub: {Timeout: 60 * time.Second},
 		Pexels: {Timeout: 30 * time.Second},
+		Model:  {Timeout: 120 * time.Second},
 	}}
 }
 
@@ -131,7 +194,7 @@ func (s *Store) List(ctx context.Context) ([]Setting, error) {
 }
 
 func (s *Store) load(ctx context.Context) (map[string]Setting, error) {
-	rows, err := s.DB.Query(ctx, `select name, enabled, base_url, api_key, key_hint, updated_at, updated_by from vendor_settings`)
+	rows, err := s.DB.Query(ctx, `select name, enabled, base_url, api_key, key_hint, options, updated_at, updated_by from vendor_settings`)
 	if err != nil {
 		return nil, err
 	}
@@ -140,9 +203,9 @@ func (s *Store) load(ctx context.Context) (map[string]Setting, error) {
 	for rows.Next() {
 		var name, base, hint, by string
 		var enabled bool
-		var sealed []byte
+		var sealed, opts []byte
 		var at time.Time
-		if err := rows.Scan(&name, &enabled, &base, &sealed, &hint, &at, &by); err != nil {
+		if err := rows.Scan(&name, &enabled, &base, &sealed, &hint, &opts, &at, &by); err != nil {
 			return nil, err
 		}
 		v, ok := find(name)
@@ -150,6 +213,7 @@ func (s *Store) load(ctx context.Context) (map[string]Setting, error) {
 			continue
 		}
 		st := Setting{Vendor: v, Enabled: enabled, Base: base, KeyHint: hint, UpdatedAt: &at, UpdatedBy: by}
+		json.Unmarshal(opts, &st.Options)
 		if sealed != nil {
 			if plain, err := s.Box.Open(sealed, ad(name)); err == nil {
 				st.Key = string(plain)
@@ -181,6 +245,7 @@ type Edit struct {
 	Base     string
 	NewKey   string
 	ClearKey bool
+	Options  map[string]string // nil keeps them; only the vendor's Fields are kept
 }
 
 func hint(key string) string {
@@ -244,16 +309,35 @@ func (s *Store) Update(ctx context.Context, name, by string, e Edit) (string, er
 			changes = append(changes, "接口地址改成 "+base)
 		}
 	}
+	opts := map[string]string{}
+	for _, f := range cur.Fields {
+		v := cur.Opt(f.Key)
+		if e.Options != nil {
+			v = strings.TrimSpace(e.Options[f.Key])
+		}
+		if v != "" {
+			opts[f.Key] = v
+		}
+		if v != cur.Opt(f.Key) {
+			if v == "" {
+				changes = append(changes, "清空"+f.Label)
+			} else {
+				changes = append(changes, f.Label+"改成 "+v)
+			}
+		}
+	}
+	optJSON, _ := json.Marshal(opts)
 	if len(changes) == 0 {
 		return "", nil
 	}
 	if keepKey {
-		_, err = s.DB.Exec(ctx, `insert into vendor_settings (name, enabled, base_url, updated_by) values ($1, $2, $3, $4)
-			on conflict (name) do update set enabled = $2, base_url = $3, updated_at = now(), updated_by = $4`, name, e.Enabled, base, by)
+		_, err = s.DB.Exec(ctx, `insert into vendor_settings (name, enabled, base_url, updated_by, options) values ($1, $2, $3, $4, $5)
+			on conflict (name) do update set enabled = $2, base_url = $3, updated_at = now(), updated_by = $4, options = $5`,
+			name, e.Enabled, base, by, optJSON)
 	} else {
-		_, err = s.DB.Exec(ctx, `insert into vendor_settings (name, enabled, base_url, api_key, key_hint, updated_by) values ($1, $2, $3, $4, $5, $6)
-			on conflict (name) do update set enabled = $2, base_url = $3, api_key = $4, key_hint = $5, updated_at = now(), updated_by = $6`,
-			name, e.Enabled, base, keyArg, hintArg, by)
+		_, err = s.DB.Exec(ctx, `insert into vendor_settings (name, enabled, base_url, api_key, key_hint, updated_by, options) values ($1, $2, $3, $4, $5, $6, $7)
+			on conflict (name) do update set enabled = $2, base_url = $3, api_key = $4, key_hint = $5, updated_at = now(), updated_by = $6, options = $7`,
+			name, e.Enabled, base, keyArg, hintArg, by, optJSON)
 	}
 	if err != nil {
 		return "", err
@@ -286,6 +370,34 @@ func (s *Store) PexelsClient(ctx context.Context) (*pexels.Client, error) {
 	return c, nil
 }
 
+// ModelClient returns the AI 模型 client and how many calls it may run at once, or nil when it is
+// off or not set up.
+func (s *Store) ModelClient(ctx context.Context) (*llm.Client, int, error) {
+	st, err := s.Get(ctx, Model)
+	if err != nil || !st.Ready() {
+		return nil, 0, err
+	}
+	return s.modelClient(st), st.concurrency(), nil
+}
+
+func (s *Store) modelClient(st Setting) *llm.Client {
+	c := llm.New(st.URL(), st.Key, s.Rec)
+	c.HTTP = s.http[Model]
+	c.Model = st.Opt("vision_model")
+	c.AudioModel = st.Opt("audio_model")
+	c.PriceIn, _ = strconv.ParseFloat(st.Opt("price_in"), 64)
+	c.PriceOut, _ = strconv.ParseFloat(st.Opt("price_out"), 64)
+	return c
+}
+
+func (s Setting) concurrency() int {
+	n, err := strconv.Atoi(s.Opt("concurrency"))
+	if err != nil || n < 1 {
+		return 4
+	}
+	return min(n, 16)
+}
+
 // Check makes one cheap call with the saved key and says whether it works.
 func (s *Store) Check(ctx context.Context, name string) (string, error) {
 	st, err := s.Get(ctx, name)
@@ -305,6 +417,8 @@ func (s *Store) Check(ctx context.Context, name string) (string, error) {
 	case Pexels:
 		c := pexels.New(st.URL(), st.Key, s.Rec)
 		return c.Check(ctx)
+	case Model:
+		return s.modelClient(st).Check(ctx)
 	}
 	return "", fmt.Errorf("unknown vendor %q", name)
 }

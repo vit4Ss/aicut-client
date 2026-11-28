@@ -499,25 +499,38 @@ func (a *Admin) taskCancel(w http.ResponseWriter, r *http.Request, s session) {
 // ---- providers (服务商)
 
 type vendorView struct {
-	Name        string     `json:"name"`
-	Title       string     `json:"title"`
-	Use         string     `json:"use"`
-	DefaultBase string     `json:"default_base"`
-	KeyURL      string     `json:"key_url"`
-	Enabled     bool       `json:"enabled"`
-	Base        string     `json:"base"`
-	KeyHint     string     `json:"key_hint"`
-	KeyBroken   bool       `json:"key_broken"`
-	Ready       bool       `json:"ready"`
-	Status      string     `json:"status"`
-	UpdatedAt   *time.Time `json:"updated_at"`
-	UpdatedBy   string     `json:"updated_by"`
+	Name        string            `json:"name"`
+	Title       string            `json:"title"`
+	Use         string            `json:"use"`
+	DefaultBase string            `json:"default_base"`
+	KeyURL      string            `json:"key_url"`
+	Enabled     bool              `json:"enabled"`
+	Base        string            `json:"base"`
+	KeyHint     string            `json:"key_hint"`
+	KeyBroken   bool              `json:"key_broken"`
+	Ready       bool              `json:"ready"`
+	Status      string            `json:"status"`
+	UpdatedAt   *time.Time        `json:"updated_at"`
+	UpdatedBy   string            `json:"updated_by"`
+	Fields      []vendors.Field   `json:"fields"`
+	Options     map[string]string `json:"options"`
+	Presets     []vendors.Preset  `json:"presets"`
 }
 
 func viewVendors(list []vendors.Setting) []vendorView {
 	out := make([]vendorView, len(list))
 	for i, v := range list {
-		out[i] = vendorView{v.Name, v.Title, v.Use, v.DefaultBase, v.KeyURL, v.Enabled, v.Base, v.KeyHint, v.KeyBroken, v.Ready(), v.Status(), v.UpdatedAt, v.UpdatedBy}
+		out[i] = vendorView{v.Name, v.Title, v.Use, v.DefaultBase, v.KeyURL, v.Enabled, v.Base, v.KeyHint, v.KeyBroken, v.Ready(), v.Status(),
+			v.UpdatedAt, v.UpdatedBy, v.Fields, v.Options, v.Presets}
+		if out[i].Fields == nil {
+			out[i].Fields = []vendors.Field{}
+		}
+		if out[i].Options == nil {
+			out[i].Options = map[string]string{}
+		}
+		if out[i].Presets == nil {
+			out[i].Presets = []vendors.Preset{}
+		}
 	}
 	return out
 }
@@ -533,16 +546,17 @@ func (a *Admin) vendors(w http.ResponseWriter, r *http.Request, s session) {
 
 func (a *Admin) vendorSave(w http.ResponseWriter, r *http.Request, s session) {
 	var in struct {
-		Enabled bool   `json:"enabled"`
-		Base    string `json:"base"`
-		Key     string `json:"key"`
-		Clear   bool   `json:"clear"`
+		Enabled bool              `json:"enabled"`
+		Base    string            `json:"base"`
+		Key     string            `json:"key"`
+		Clear   bool              `json:"clear"`
+		Options map[string]string `json:"options"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	name := r.PathValue("name")
-	what, err := a.Vendors.Update(r.Context(), name, s.Username, vendors.Edit{Enabled: in.Enabled, Base: in.Base, NewKey: in.Key, ClearKey: in.Clear})
+	what, err := a.Vendors.Update(r.Context(), name, s.Username, vendors.Edit{Enabled: in.Enabled, Base: in.Base, NewKey: in.Key, ClearKey: in.Clear, Options: in.Options})
 	if err != nil {
 		bad(w, err.Error())
 		return

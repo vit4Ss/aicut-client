@@ -102,6 +102,24 @@ export interface Vendor {
   status: string
   updated_at: string | null
   updated_by: string
+  fields: VendorField[]
+  options: Record<string, string>
+  presets: VendorPreset[]
+}
+
+export interface VendorField {
+  key: string
+  label: string
+  placeholder: string
+  hint: string
+  required: boolean
+}
+
+export interface VendorPreset {
+  name: string
+  base: string
+  key_url: string
+  options: Record<string, string>
 }
 
 export interface DayTotal {

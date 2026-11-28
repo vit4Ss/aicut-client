@@ -18,6 +18,7 @@ import (
 	"aicut/server/internal/api"
 	"aicut/server/internal/billing"
 	"aicut/server/internal/dbtest"
+	"aicut/server/internal/providers"
 	"aicut/server/internal/secrets"
 	"aicut/server/internal/tasks"
 	"aicut/server/internal/vendors"
@@ -76,6 +77,7 @@ type env struct {
 	srv   *httptest.Server
 	token string
 	user  accounts.User
+	vend  *vendors.Store
 }
 
 func setup(t *testing.T, tikKey string) *env {
@@ -89,7 +91,7 @@ func setup(t *testing.T, tikKey string) *env {
 	key := make([]byte, 32)
 	rand.Read(key)
 	box, _ := secrets.New(key)
-	vend := vendors.New(pool, box, nil)
+	vend := vendors.New(pool, box, providers.DBRecorder{DB: pool, Log: log})
 	if _, err := vend.Update(ctx, vendors.TikHub, "test", vendors.Edit{Enabled: true, Base: th.URL, NewKey: tikKey}); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +109,7 @@ func setup(t *testing.T, tikKey string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{t, pool, bill, srv, tok, u}
+	return &env{t, pool, bill, srv, tok, u, vend}
 }
 
 func (e *env) do(method, path string, body any, out any) int {

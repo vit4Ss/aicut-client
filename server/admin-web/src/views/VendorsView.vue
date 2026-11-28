@@ -4,13 +4,15 @@ import { ElMessage } from 'element-plus'
 import { api, tryRun } from '@/api'
 import { fmtTime, initial, vendorType } from '@/format'
 import { ri } from '@/ri'
-import type { Message, Vendor } from '@/types'
+import type { Message, Vendor, VendorPreset } from '@/types'
 
 interface Draft {
   enabled: boolean
   base: string
   key: string
   clear: boolean
+  options: Record<string, string>
+  preset: string
   saving: boolean
   testing: boolean
 }
@@ -25,7 +27,10 @@ async function load() {
   if (res) {
     vendors.value = res.vendors
     hasBox.value = res.has_box
-    for (const v of res.vendors) drafts[v.name] = { enabled: v.enabled, base: v.base, key: '', clear: false, saving: false, testing: false }
+    for (const v of res.vendors) {
+      const preset = v.presets.find((p) => p.base === (v.base || v.default_base))?.name ?? ''
+      drafts[v.name] = { enabled: v.enabled, base: v.base, key: '', clear: false, options: { ...v.options }, preset, saving: false, testing: false }
+    }
   }
   loading.value = false
 }
@@ -34,12 +39,29 @@ onMounted(load)
 async function save(v: Vendor) {
   const d = drafts[v.name]!
   d.saving = true
-  const res = await tryRun(() => api.put<Message>(`/vendors/${v.name}`, { enabled: d.enabled, base: d.base, key: d.key, clear: d.clear }))
+  const res = await tryRun(() =>
+    api.put<Message>(`/vendors/${v.name}`, { enabled: d.enabled, base: d.base, key: d.key, clear: d.clear, options: d.options }),
+  )
   d.saving = false
   if (res) {
     ElMessage.success(res.message)
     load()
   }
+}
+
+// A preset fills the address and model names; the key stays as typed.
+function applyPreset(v: Vendor, name: string) {
+  const p = v.presets.find((x: VendorPreset) => x.name === name)
+  const d = drafts[v.name]
+  if (!p || !d) return
+  d.base = p.base === v.default_base ? '' : p.base
+  for (const f of v.fields) if (f.key in p.options || f.key.endsWith('_model')) d.options[f.key] = p.options[f.key] ?? ''
+  ElMessage.info(`已按「${p.name}」填好地址和模型名，填上 Key 后保存，再点测试`)
+}
+
+function keyURL(v: Vendor) {
+  const d = drafts[v.name]
+  return v.presets.find((p) => p.name === d?.preset)?.key_url || v.key_url
 }
 
 async function test(v: Vendor) {
@@ -64,14 +86,19 @@ async function test(v: Vendor) {
     </el-alert>
 
     <div class="grid g2">
-      <div v-for="v in vendors" :key="v.name" class="art-card vendor-card">
+      <div v-for="v in vendors" :key="v.name" class="art-card vendor-card" :class="{ wide: v.fields.length > 0 }">
         <div class="card-head">
           <span class="vlogo" :class="v.name">{{ initial(v.title) }}</span>
-          <div><h2>{{ v.title }}</h2><p>{{ v.use }}</p></div>
-          <span class="sp" />
+          <div class="vendor-title"><h2>{{ v.title }}</h2><p>{{ v.use }}</p></div>
           <el-tag :type="vendorType(v)"><i class="dot" />{{ v.status }}</el-tag>
         </div>
-        <el-form novalidate v-if="drafts[v.name]" label-position="top" @submit.prevent="save(v)">
+        <el-form novalidate v-if="drafts[v.name]" label-position="top" class="vendor-form" @submit.prevent="save(v)">
+          <el-form-item v-if="v.presets.length" label="服务商">
+            <el-select v-model="drafts[v.name]!.preset" placeholder="选一家，自动填地址和模型名" @change="(n: string) => applyPreset(v, n)">
+              <el-option v-for="p in v.presets" :key="p.name" :label="p.name" :value="p.name" />
+            </el-select>
+            <div class="form-hint">模型名是常见的例子，以服务商控制台里的为准；保存后点「测试」确认能用</div>
+          </el-form-item>
           <el-form-item label="接口地址">
             <el-input v-model="drafts[v.name]!.base" :placeholder="v.default_base" clearable />
             <div class="form-hint">留空就用默认地址</div>
@@ -85,7 +112,11 @@ async function test(v: Vendor) {
               :placeholder="v.key_hint ? '不换就留空' : '粘贴 Key'"
               :prefix-icon="ri('key')"
             />
-            <div class="form-hint">没有 Key？<a :href="v.key_url" target="_blank" rel="noreferrer">去 {{ v.title }} 申请</a></div>
+            <div class="form-hint">没有 Key？<a :href="keyURL(v)" target="_blank" rel="noreferrer">去{{ drafts[v.name]!.preset || ' ' + v.title + ' ' }}申请</a></div>
+          </el-form-item>
+          <el-form-item v-for="f in v.fields" :key="f.key" :label="f.label" :required="f.required">
+            <el-input v-model="drafts[v.name]!.options[f.key]" :placeholder="f.placeholder" clearable />
+            <div v-if="f.hint" class="form-hint">{{ f.hint }}</div>
           </el-form-item>
           <div class="row" style="gap: 24px; margin-bottom: 18px">
             <el-switch v-model="drafts[v.name]!.enabled" active-text="启用" />

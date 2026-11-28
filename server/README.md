@@ -2,7 +2,7 @@
 
 Go + PostgreSQL。给客户端提供 `/v1` 接口（约定见 `../docs/后端接口.md`），自带管理后台 `/admin`（概览、用户、任务、价格和积分、成本和收入、服务商、操作日志）。设计说明见 `../docs/产品设计.md` 第 9 章。
 
-服务商的 Key（TikHub、Pexels……）在管理后台「服务商」页填，加密后存在数据库里，不进代码仓库、不进客户端，也不写在 `.env` 里。
+服务商的 Key（TikHub、Pexels、AI 模型……）在管理后台「服务商」页填，加密后存在数据库里，不进代码仓库、不进客户端，也不写在 `.env` 里。
 `.env` 只放三项：域名、数据库密码、主密钥 `AICUT_SECRET_KEY`（加密服务商 Key 用）。数据库或备份泄露，没有主密钥也解不开 Key。
 
 ## 已经做了的
@@ -13,9 +13,10 @@ Go + PostgreSQL。给客户端提供 `/v1` 接口（约定见 `../docs/后端接
 | `GET /v1/pricing` | 全部价格（在管理后台改） |
 | `POST /v1/link/resolve` | 抖音分享文本 / 链接（一次最多 50 条）→ 作品信息 + 下载地址，客户端自己从抖音 CDN 下载；可选原画质 |
 | `POST /v1/videos/search` | 关键词搜索：抖音（TikHub 视频搜索 V3，可筛低粉爆款等）或正版素材库（Pexels） |
+| `POST /v1/analyze/segments` | AI 分析素材：关键帧分批交给后台「服务商 · AI 模型」里配置的模型（任何 OpenAI 兼容接口），可选口播识别；按素材分钟数计费，失败不扣 |
 | `GET /v1/tasks/{id}`、`POST /v1/tasks/{id}/cancel` | 长任务查询、取消（取消退积分） |
 
-AI 分析、提示词搜索、配音等接口先返回 `501 not_implemented`，按 `docs/产品设计.md` 第 12 章的分期接上。
+初剪规划、提示词搜索、配音等接口先返回 `501 not_implemented`，按 `docs/产品设计.md` 第 12 章的分期接上。
 
 ## 本地开发
 
@@ -63,7 +64,7 @@ docker compose up -d --build
 docker compose run --rm server admin-create -username admin
 ```
 
-然后登录 `https://域名/admin` →「服务商」，填 TikHub、Pexels 的 Key，点「测试」确认能用。改 Key 马上生效，不用重启。
+然后登录 `https://域名/admin` →「服务商」，填 TikHub、Pexels 的 Key；「AI 模型」先选一家服务商（自动填地址和模型名），再填 Key。都点「测试」确认能用。改 Key 马上生效，不用重启。
 
 主密钥 `AICUT_SECRET_KEY` 另外存一份。丢了或者换了：数据库不受影响，只是「服务商」页会显示「主密钥对不上」，把 Key 重新填一遍即可。
 

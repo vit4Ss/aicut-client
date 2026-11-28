@@ -365,7 +365,12 @@ html .el-alert { border-radius: 8px; }
 .token-result .el-alert { text-align: left; }
 
 /* vendor cards */
-.vendor-card .card-head h2 { display: flex; align-items: center; gap: 8px; }
+.vendor-card .card-head { flex-wrap: nowrap; align-items: flex-start; }
+.vendor-card .vendor-title { flex: 1; min-width: 0; }
+.vendor-card.wide { grid-column: 1 / -1; }
+.vendor-card.wide .vendor-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+.vendor-card.wide .vendor-form > .row { grid-column: 1 / -1; }
+@media (max-width: 1000px) { .vendor-card.wide .vendor-form { grid-template-columns: minmax(0, 1fr); } }
 .vendor-meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--art-card-border); flex-wrap: wrap; }
 .vendor-meta .text-muted { font-size: 12px; }
 

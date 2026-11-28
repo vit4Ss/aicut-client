@@ -210,7 +210,7 @@ func TestAdminFlow(t *testing.T) {
 		}
 	}
 	c.json("GET", "/admin/api/vendors", nil, &vend)
-	if len(vend.Vendors) != 2 || vend.Vendors[0].Title != "TikHub" || vend.Vendors[0].Status != "未配置" {
+	if len(vend.Vendors) != 3 || vend.Vendors[0].Title != "TikHub" || vend.Vendors[0].Status != "未配置" || vend.Vendors[2].Name != "model" {
 		t.Fatalf("vendors: %+v", vend)
 	}
 	if st, body := c.do("PUT", "/admin/api/vendors/pexels", map[string]any{"base": "ftp://x", "key": pexKey, "enabled": true}); st != http.StatusBadRequest || !strings.Contains(body, "接口地址要填完整的网址") {
@@ -239,6 +239,20 @@ func TestAdminFlow(t *testing.T) {
 	c.json("POST", "/admin/api/vendors/pexels/test", nil, &test)
 	if test.OK || !strings.Contains(test.Message, "不认这个 Key") {
 		t.Fatalf("bad key test: %+v", test)
+	}
+
+	// AI 模型: extra settings go with the key; without a model name it is not ready.
+	c.json("PUT", "/admin/api/vendors/model", map[string]any{"base": px.URL, "key": "mk-model-key-5678", "enabled": true, "options": map[string]string{"price_in": "0.5"}}, nil)
+	c.json("GET", "/admin/api/vendors", nil, &vend)
+	if vend.Vendors[2].Status != "还没填「看画面的模型」" {
+		t.Fatalf("model without a model name: %+v", vend.Vendors[2])
+	}
+	if body := c.json("PUT", "/admin/api/vendors/model", map[string]any{"base": px.URL, "enabled": true, "options": map[string]string{"vision_model": "qwen3-vl-plus", "price_in": "0.5", "bogus": "x"}}, nil); !strings.Contains(body, "看画面的模型改成 qwen3-vl-plus") {
+		t.Fatalf("model save: %s", body)
+	}
+	raw = c.json("GET", "/admin/api/vendors", nil, &vend)
+	if vend.Vendors[2].Status != "可用" || !strings.Contains(raw, `"vision_model":"qwen3-vl-plus"`) || strings.Contains(raw, "bogus") || strings.Contains(raw, "mk-model-key") {
+		t.Fatalf("model after save: %s", raw)
 	}
 
 	// Change log, costs, tasks, overview.
