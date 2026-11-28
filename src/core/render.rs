@@ -278,13 +278,15 @@ fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, 
     let mut g = String::new();
     let speed = if still || (sp - 1.).abs() < 1e-6 { "setpts=PTS-STARTPTS".to_string() } else { format!("setpts=(PTS-STARTPTS)/{sp:.4}") };
     let framed = format!("vf{i}");
+    // the blurred background is blurred small: much cheaper, looks the same
+    let (qw, qh) = (even(w as f64 / 4.), even(h as f64 / 4.));
     match look.fit {
         Fit::Fill => g.push_str(&format!(
             "[{k}:v]{speed},scale={zw}:{zh}:force_original_aspect_ratio=increase,crop={w}:{h}:x=(iw-{w})*{px:.3}:y=(ih-{h})*{py:.3},setsar=1[{framed}];"
         )),
         Fit::Fit => g.push_str(&format!(
             "[{k}:v]{speed},split[fa{i}][fb{i}];\
-             [fa{i}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=20:2,eq=brightness=-0.08[bg{i}];\
+             [fa{i}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},scale={qw}:{qh},gblur=sigma=6,scale={w}:{h},lutyuv=y='val*0.85'[bg{i}];\
              [fb{i}]scale={zw}:{zh}:force_original_aspect_ratio=decrease[fg{i}];\
              [bg{i}][fg{i}]overlay=x=(W-w)*{px:.3}:y=(H-h)*{py:.3},setsar=1[{framed}];"
         )),
@@ -302,8 +304,15 @@ fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, 
         Motion::PanLeft => chain.push_str(&zp("1.12", &format!("(iw-iw/zoom)*(1-on/{frames})"))),
         Motion::PanRight => chain.push_str(&zp("1.12", &format!("(iw-iw/zoom)*on/{frames}"))),
     }
+    // colour with LGPL filters only (the shipped FFmpeg has no eq / boxblur): brightness and contrast on luma
+    // with lutyuv, saturation with hue
     if let Some((b, c, s)) = look.eq() {
-        chain.push_str(&format!("eq=brightness={b:.3}:contrast={c:.3}:saturation={s:.3},"));
+        if b.abs() > 1e-6 || (c - 1.).abs() > 1e-6 {
+            chain.push_str(&format!("lutyuv=y='clip((val-128)*{c:.3}+128+{:.1},0,255)',", b * 255.));
+        }
+        if (s - 1.).abs() > 1e-6 {
+            chain.push_str(&format!("hue=s={s:.3},"));
+        }
     }
     if let Some((r, bl)) = look.tint() {
         chain.push_str(&format!("colorchannelmixer=rr={r:.3}:bb={bl:.3},"));
@@ -655,7 +664,9 @@ pub fn export(tools: &Tools, p: &Project, opts: &ExportOptions, work: &Path, pro
             return Ok(ExportResult { path: opts.out.clone(), encoder: enc.clone(), duration: total, size_bytes: size, srt: srt_path });
         }
         std::fs::remove_file(&tmp).ok();
-        last_err = tail.iter().rev().find(|l| !l.trim().is_empty() && !l.starts_with("  ")).cloned().unwrap_or_default();
+        // the last few meaningful lines: FFmpeg's real complaint usually comes just before the summary line
+        let meaningful: Vec<&String> = tail.iter().filter(|l| !l.trim().is_empty() && !l.starts_with("  ")).collect();
+        last_err = meaningful.iter().rev().take(3).rev().map(|l| l.trim().to_string()).collect::<Vec<_>>().join(" / ");
         log::warn!("encoder {enc} failed: {last_err}");
     }
     bail!("导出失败：{last_err}")
