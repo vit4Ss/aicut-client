@@ -1,19 +1,19 @@
 //! 03 初剪编辑台 for a real project: material panel / player (frame under the playhead) / clip & narration
 //! properties on top, timeline below. Ripple edits with undo; drag the ruler to scrub, drag clip edges to trim.
 
-use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Window};
+use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
 use crate::app::{AicutApp, Page, Step};
 use crate::core::model::{Asset, AssetKind, Project};
 use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
-use crate::editor_ops::Drag;
+use crate::editor_ops::{Drag, Pick};
 use crate::screens::assets_real::input_box;
 use crate::screens::panels::{pane_header, prop_tabs, tool_icon, TRACK_HEAD};
 use crate::theme::Theme;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 
-actions!(editor, [DeleteClip, Undo, Redo, Split, PrevFrame, NextFrame, PrevClip, NextClip, PlayPause]);
+actions!(editor, [DeleteClip, Undo, Redo, Split, PrevFrame, NextFrame, PrevClip, NextClip, PlayPause, CopyClips, PasteClips, DuplicateClips, SelectAllClips, ClearSelection]);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys(bindings());
@@ -32,6 +32,13 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("up", PrevClip, Some("Editor")),
         KeyBinding::new("down", NextClip, Some("Editor")),
         KeyBinding::new("space", PlayPause, Some("Editor")),
+        KeyBinding::new("secondary-c", CopyClips, Some("Editor")),
+        KeyBinding::new("secondary-v", PasteClips, Some("Editor")),
+        KeyBinding::new("secondary-d", DuplicateClips, Some("Editor")),
+        KeyBinding::new("secondary-a", SelectAllClips, Some("Editor")),
+        KeyBinding::new("escape", ClearSelection, Some("Editor")),
+        // the text input handles its own copy / paste / select all; Ctrl+D must not copy clips while typing
+        KeyBinding::new("secondary-d", gpui::NoAction, Some("TextInput")),
         // typing a space in the narration box must not start playback
         KeyBinding::new("space", gpui::NoAction, Some("TextInput")),
     ]
@@ -186,7 +193,7 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
     }
     let searching = !app.ed.search.is_empty();
     div()
-        .w(px(420.))
+        .w(px(side_widths(window).0))
         .flex_none()
         .flex()
         .flex_col()
@@ -273,11 +280,26 @@ fn voice_all_button(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Op
 
 // ---------------------------------------------------------------- player
 
-fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+/// Widths of the material and properties panes: narrower on small windows so the player keeps room.
+pub fn side_widths(window: &Window) -> (f32, f32) {
+    let vw = f32::from(window.viewport_size().width);
+    if vw < 1360. {
+        (340., 330.)
+    } else if vw < 1600. {
+        (380., 370.)
+    } else {
+        (420., 400.)
+    }
+}
+
+fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let tl = &p.timeline;
     let total = tl.duration();
     let (w, h) = p.brief.aspect.size_1080();
-    let (bw, bh) = (520., 350.);
+    // the stage fills what the side panes leave: header 40, margins, controls 46
+    let (lw, rw) = side_widths(window);
+    let bw = (f32::from(window.viewport_size().width) - lw - rw - 48.).max(240.);
+    let bh = (top_h - 40. - 12. - 46. - 16.).max(160.);
     let k = (bw / w as f32).min(bh / h as f32);
     let mut frame = div().relative().w(px(w as f32 * k)).h(px(h as f32 * k)).bg(gpui::rgb(0x000000)).overflow_hidden().rounded(px(4.));
     if let Some(f) = &app.ed.play_frame {
@@ -388,7 +410,7 @@ fn step_clip(app: &mut AicutApp, dir: i32, cx: &mut Context<AicutApp>) {
 
 fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let tl = &p.timeline;
-    let base = div().w(px(400.)).flex_none().flex().flex_col().bg(t.panel).border_l_1().border_color(t.line).child(prop_tabs(&["镜头与旁白"], 0, t));
+    let base = div().w(px(side_widths(window).1)).flex_none().flex().flex_col().bg(t.panel).border_l_1().border_color(t.line).child(prop_tabs(&["镜头与旁白"], 0, t));
     let Some(i) = app.ed.sel_clip.filter(|i| *i < tl.clips.len()) else {
         return base.child(div().p(px(18.)).child(hint("在时间线上选一个镜头", t)));
     };
@@ -464,6 +486,15 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                         .items_center()
                         .gap(px(8.))
                         .child(button("del-line", "删除这句", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_line(cx))));
+                    if v.by_ai {
+                        row = row.child(
+                            button("keep-line", "AI 写的 · 保留", Some("sparkles"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(li) = this.ed.sel_line {
+                                    this.keep_ai_line(li, cx);
+                                }
+                            })),
+                        );
+                    }
                     if remote && !v.text.trim().is_empty() {
                         let id = v.id.clone();
                         let voicing = app.ed.voicing.is_some();
@@ -515,6 +546,35 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                     .child(hint(format!("{:.1}–{:.1} 秒 · {:.1} 秒", c0, c1, c.duration()), t)),
             )
             .child(row("来源", a.map(|a| a.name.clone()).unwrap_or_else(|| "素材已移除".into())))
+            .when(app.selected().len() > 1, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(12.))
+                        .text_color(t.text2)
+                        .child(format!("还选中了 {} 个镜头", app.selected().len() - 1))
+                        .child(button("multi-del", "一起删除", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
+                        .child(button("multi-dup", "复制一份", Some("plus"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.duplicate(cx)))),
+                )
+            })
+            .when(c.by_ai, |d| {
+                d.child(
+                    div()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .bg(t.amber_soft)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(12.))
+                        .child(icon("sparkles", 13., t.amber))
+                        .child(div().flex_1().min_w_0().child("AI 选的镜头，看一下合不合适；改了它或点「保留」后标记消失"))
+                        .child(button("keep-ai", "保留", Some("check"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| this.keep_ai_clip(i, cx)))),
+                )
+            })
             .child(lock_note)
             .child(
                 div()
@@ -613,12 +673,14 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 .when(sel, |d| d.border_2().border_color(t.accent))
                 .text_size(px(12.))
                 .text_color(t.text2)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     let start = this.project.as_ref().and_then(|p| p.timeline.voice.get(li)).map(|v| v.start).unwrap_or(0.);
                     this.set_playhead(start + 0.05, cx);
                     this.ed.sel_line = Some(li);
                     this.sync_line_input(cx);
+                    this.start_drag(Drag::Line { line: li, x0: f32::from(e.position.x), orig: start, moving: false }, cx);
                 }))
+                .when(v.by_ai, |d| d.child(icon("sparkles", 11., t.amber)))
                 .child(icon("text", 11., t.text3))
                 .child(div().flex_1().min_w_0().truncate().child(if v.text.is_empty() { "（空）".to_string() } else { v.text.clone() })),
         );
@@ -628,6 +690,8 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
         let a = asset(p, &c.asset_id);
         let cw = (c.duration() as f32 * z - 2.).max(4.);
         let sel = app.ed.sel_clip == Some(i);
+        let in_sel = sel || app.ed.sel_more.contains(&i);
+        let moving = matches!(app.ed.drag, Some(Drag::Move { clip, moving: true, .. }) if clip == i);
         let n = ((cw / 48.).ceil() as usize).max(1);
         let mut clip = div()
             .id(("clip", i))
@@ -641,7 +705,14 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
             .overflow_hidden()
             .bg(t.raised)
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.select_clip(i, cx)));
+            .when(moving, |d| d.opacity(0.35))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                let how = if e.modifiers.shift { Pick::Range } else if e.modifiers.secondary() { Pick::Toggle } else { Pick::One };
+                this.pick_clip(i, how, cx);
+                if how == Pick::One {
+                    this.start_drag(Drag::Move { clip: i, x0: f32::from(e.position.x), moving: false }, cx);
+                }
+            }));
         if let Some(a) = a {
             for f in strip_frames(a, c.src_in, c.src_out, n) {
                 clip = clip.child(img(f).flex_1().h(px(hv)).object_fit(ObjectFit::Cover));
@@ -655,8 +726,16 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
         if c.ai {
             clip = clip.child(badge("AI").absolute().right(px(5.)).top(px(5.)));
         }
+        if c.by_ai {
+            // placed by AI, not reviewed yet: a stripe on top and a sparkle
+            clip = clip
+                .child(div().absolute().left_0().right_0().top_0().h(px(3.)).bg(t.amber))
+                .child(div().absolute().left(px(5.)).bottom(px(5.)).size(px(18.)).rounded(px(4.)).bg(gpui::rgba(0x00000099)).flex().items_center().justify_center().child(icon("sparkles", 11., t.amber)));
+        }
         if sel {
             clip = clip.child(div().absolute().inset_0().rounded(px(6.)).border_2().border_color(t.accent));
+        } else if in_sel {
+            clip = clip.child(div().absolute().inset_0().rounded(px(6.)).bg(gpui::rgba(0x4f7cff33)).border_2().border_color(t.accent));
         }
         content = content.child(clip);
         // trim handles on the selected, unlocked clip
@@ -676,7 +755,9 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             let x = f32::from(e.position.x);
-                            this.start_drag(if is_in { Drag::TrimIn { clip: i, last_x: x } } else { Drag::TrimOut { clip: i, last_x: x } }, cx);
+                            let Some(c) = this.project.as_ref().and_then(|p| p.timeline.clips.get(i)) else { return };
+                            let orig = (c.src_in, c.src_out);
+                            this.start_drag(if is_in { Drag::TrimIn { clip: i, x0: x, orig } } else { Drag::TrimOut { clip: i, x0: x, orig } }, cx);
                         })),
                 );
             }
@@ -720,6 +801,19 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
             .child(div().min_w_0().truncate().text_color(t.text3).child("说话时会自动压低，导出时混进去")),
     };
     content = content.child(lane);
+    // where a dragged clip will land, and the line something snapped to
+    if let (Some(Drag::Move { clip, moving: true, .. }), Some(at)) = (app.ed.drag, app.ed.drop_at) {
+        content = content.child(div().absolute().top(px(yv - 6.)).left(px(x(starts[at.min(starts.len() - 1)]) - 2.)).w(px(4.)).h(px(hv + 12.)).rounded(px(2.)).bg(t.accent));
+        if let Some(c) = tl.clips.get(clip) {
+            let gw = (c.duration() as f32 * z).clamp(24., 240.);
+            content = content.child(
+                div().absolute().top(px(yv + 10.)).left(px(x(app.ed.drag_t) - gw / 2.)).w(px(gw)).h(px(hv - 20.)).rounded(px(6.)).bg(t.accent_soft).border_2().border_color(t.accent).opacity(0.85),
+            );
+        }
+    }
+    if let Some(sa) = app.ed.snap_at {
+        content = content.child(div().absolute().top(px(26.)).left(px(x(sa) - 0.5)).w(px(1.)).h(px(end - 26.)).bg(t.amber));
+    }
     // playhead
     let ph = x(app.ed.playhead);
     content = content
@@ -739,6 +833,13 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
 
     let can_undo = app.ed.history.can_undo();
     let can_redo = app.ed.history.can_redo();
+    let ai_n = tlops::ai_marks(tl);
+    let nsel = app.selected().len();
+    let status = match (nsel > 1, app.ed.history.undo_label()) {
+        (true, _) => format!("选中 {nsel} 个镜头 · Delete 删除、Ctrl+C 复制、Ctrl+D 复制一份、Esc 取消"),
+        (false, Some(l)) => format!("{} 个镜头 · {:.1} 秒 · Ctrl+Z 撤销「{l}」", tl.clips.len(), total),
+        (false, None) => format!("{} 个镜头 · {:.1} 秒 · 拖动镜头换顺序，Ctrl/Shift 多选，Ctrl+滚轮缩放", tl.clips.len(), total),
+    };
     let toolbar = div()
         .h(px(42.))
         .flex_none()
@@ -765,7 +866,28 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                         .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
                 )
                 .when_some(voice_all_button(app, t, cx), |d, b| d.child(b))
-                .child(hint(format!("{} 个镜头 · {:.1} 秒 · 快捷键：Delete 删除、Ctrl+B 分割、Ctrl+Z 撤销、←→ 逐帧、↑↓ 切镜头", tl.clips.len(), total), t).ml(px(8.))),
+                .when(ai_n > 0, |d| {
+                    d.child(
+                        div()
+                            .id("ai-review")
+                            .ml(px(6.))
+                            .h(px(26.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .rounded(px(13.))
+                            .bg(t.amber_soft)
+                            .text_size(px(12.))
+                            .text_color(t.text)
+                            .cursor_pointer()
+                            .child(icon("sparkles", 12., t.amber))
+                            .child(format!("AI 改了 {ai_n} 处，待你确认"))
+                            .child(div().text_color(t.accent).child("全部保留"))
+                            .on_click(cx.listener(|this, _, _, cx| this.keep_all_ai(cx))),
+                    )
+                })
+                .child(hint(status, t).ml(px(8.))),
         )
         .child(
             div()
@@ -795,7 +917,33 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 .px(px(16.))
                 .flex()
                 .child(heads)
-                .child(div().id("tl-scroll").flex_1().min_w_0().h_full().overflow_x_scroll().track_scroll(&app.ed.scroll).child(content)),
+                .child(
+                    div()
+                        .id("tl-scroll")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_x_scroll()
+                        .track_scroll(&app.ed.scroll)
+                        // Ctrl + wheel zooms around the pointer
+                        .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
+                            if !(e.modifiers.secondary() || e.modifiers.control) {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
+                            if dy == 0. {
+                                return;
+                            }
+                            let x = f32::from(e.position.x);
+                            let t_at = x_to_time(this, x);
+                            this.zoom(if dy > 0. { 1.15 } else { 1. / 1.15 }, cx);
+                            let off = -(t_at as f32 * this.ed.zoom - (x - AREA_X));
+                            let cur = this.ed.scroll.offset();
+                            this.ed.scroll.set_offset(gpui::point(px(off.min(0.)), cur.y));
+                        }))
+                        .child(content),
+                ),
         )
 }
 
@@ -850,9 +998,26 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         .on_action(cx.listener(|this, _: &PrevClip, _, cx| step_clip(this, -1, cx)))
         .on_action(cx.listener(|this, _: &NextClip, _, cx| step_clip(this, 1, cx)))
         .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_play(cx)))
+        .on_action(cx.listener(|this, _: &CopyClips, _, cx| this.copy_selected(cx)))
+        .on_action(cx.listener(|this, _: &PasteClips, _, cx| this.paste(cx)))
+        .on_action(cx.listener(|this, _: &DuplicateClips, _, cx| this.duplicate(cx)))
+        .on_action(cx.listener(|this, _: &SelectAllClips, _, cx| this.select_all(cx)))
+        .on_action(cx.listener(|this, _: &ClearSelection, _, cx| {
+            this.ed.sel_more.clear();
+            cx.notify();
+        }))
         // clicks anywhere in the editor give it the keyboard (an input clicked inside takes it back right after)
         .capture_any_mouse_down(cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
-        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+            if let Some(Drag::Splitter { y0, orig }) = this.ed.drag {
+                // dragging the bar between the player and the timeline
+                let vh = f32::from(window.viewport_size().height);
+                let base = crate::ui::top_h(window, TOP_H);
+                let want = orig + (f32::from(e.position.y) - y0);
+                this.ed.top_extra = (want - base).clamp(-(base - 260.), (vh - 44. - 56. - 200. - base).max(0.));
+                cx.notify();
+                return;
+            }
             if this.ed.drag.is_some() {
                 let x = f32::from(e.position.x);
                 let t = x_to_time(this, x);
@@ -864,7 +1029,9 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     if p.timeline.clips.is_empty() {
         return root.child(empty(app, &p, t, cx));
     }
-    root.child(div().h(px(crate::ui::top_h(window, TOP_H))).flex_none().flex().child(material_pane(app, &p, window, t, cx)).child(player_pane(app, &p, t, cx)).child(props_pane(app, &p, window, t, cx)))
+    let top = editor_top_h(app, window);
+    root.child(div().h(px(top)).flex_none().flex().child(material_pane(app, &p, window, t, cx)).child(player_pane(app, &p, top, window, t, cx)).child(props_pane(app, &p, window, t, cx)))
+        .child(splitter(t, cx))
         .child(timeline_pane(app, &p, t, cx))
 }
 
@@ -885,4 +1052,26 @@ mod tests {
         let (b, _) = km.bindings_for_input(&space, &in_input);
         assert!(b.is_empty(), "space goes to the text input");
     }
+}
+
+/// Height of the player row: the usual share of the window, plus what the user dragged the splitter by.
+fn editor_top_h(app: &AicutApp, window: &Window) -> f32 {
+    (crate::ui::top_h(window, TOP_H) + app.ed.top_extra).max(260.)
+}
+
+/// The bar between the player row and the timeline: drag it to give either more room.
+fn splitter(t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    div()
+        .id("editor-splitter")
+        .h(px(6.))
+        .flex_none()
+        .cursor(gpui::CursorStyle::ResizeUpDown)
+        .bg(t.panel)
+        .hover(|s| s.bg(t.raised2))
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            let orig = editor_top_h(this, window);
+            this.ed.drag = Some(Drag::Splitter { y0: f32::from(e.position.y), orig });
+            cx.notify();
+        }))
 }

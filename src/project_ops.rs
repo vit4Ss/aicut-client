@@ -572,10 +572,11 @@ impl AicutApp {
                         app.edit_project(cx, |p| {
                             p.timeline.clips = clips;
                             p.timeline.voice = voice;
+                            crate::reference_ops::mark_ai(&mut p.timeline);
                         });
                         app.reset_editor(cx);
                         if !before.clips.is_empty() {
-                            app.ed.history.record(&before); // 重新生成 can be undone
+                            app.ed.history.record(&before, "生成初剪"); // 重新生成 can be undone
                         }
                         app.refresh_projects();
                         let how = match (&fallback, remote) {

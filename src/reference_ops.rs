@@ -93,7 +93,7 @@ fn playable(r: &Reference) -> Option<Project> {
     };
     let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"ref","name":"参考片","created":"2026-01-01T00:00:00+08:00","modified":"2026-01-01T00:00:00+08:00"}"#).ok()?;
     p.brief.aspect = aspect;
-    p.timeline = Timeline { clips: vec![Clip { id: "c".into(), asset_id: asset.id.clone(), src_in: 0., src_out: r.duration, locked: false, ai: false }], ..Default::default() };
+    p.timeline = Timeline { clips: vec![Clip { id: "c".into(), asset_id: asset.id.clone(), src_in: 0., src_out: r.duration, locked: false, ai: false, by_ai: false }], ..Default::default() };
     p.assets = vec![asset];
     Some(p)
 }
@@ -397,10 +397,11 @@ impl AicutApp {
                 app.edit_project(cx, |p| {
                     p.timeline.clips = built.clips;
                     p.timeline.voice = voice;
+                    mark_ai(&mut p.timeline);
                 });
                 app.reset_editor(cx);
                 if !before.clips.is_empty() {
-                    app.ed.history.record(&before);
+                    app.ed.history.record(&before, "按参考片生成");
                 }
                 app.refresh_projects();
                 let mut msg = format!("已按参考片结构生成初剪：{n} 个镜头，共 {secs:.1} 秒{voice_note}");
@@ -729,4 +730,14 @@ fn fetch_douyin(remote: &crate::ai::client::RemoteAi, link: &str, dir: &std::pat
     let out = dir.join("source.mp4");
     crate::core::download::fetch(&dl.url, &dl.headers, &out, &|_, _| {}, &AtomicBool::new(false)).map_err(|e| Some(format!("下载失败：{e:#}")))?;
     Ok((out, video))
+}
+
+/// Mark everything on a timeline AI just built as not reviewed yet (pinned shots are the user's choice).
+pub fn mark_ai(tl: &mut crate::core::model::Timeline) {
+    for c in &mut tl.clips {
+        c.by_ai = !c.locked;
+    }
+    for v in &mut tl.voice {
+        v.by_ai = true;
+    }
 }

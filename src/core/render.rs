@@ -505,11 +505,11 @@ mod tests {
         let b = analyze(tools, new_asset(&img).unwrap(), &dir.join("c2"), &|_| {}).unwrap();
         let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"p","name":"测试","created":"2026-11-27T00:00:00+08:00","modified":"2026-11-27T00:00:00+08:00"}"#).unwrap();
         p.timeline.clips = vec![
-            Clip { id: "c1".into(), asset_id: a.id.clone(), src_in: 1.0, src_out: 3.5, locked: false, ai: false },
-            Clip { id: "c2".into(), asset_id: b.id.clone(), src_in: 0.0, src_out: 1.5, locked: false, ai: false },
-            Clip { id: "c3".into(), asset_id: a.id.clone(), src_in: 4.0, src_out: 5.0, locked: false, ai: false },
+            Clip { id: "c1".into(), asset_id: a.id.clone(), src_in: 1.0, src_out: 3.5, locked: false, ai: false, by_ai: false },
+            Clip { id: "c2".into(), asset_id: b.id.clone(), src_in: 0.0, src_out: 1.5, locked: false, ai: false, by_ai: false },
+            Clip { id: "c3".into(), asset_id: a.id.clone(), src_in: 4.0, src_out: 5.0, locked: false, ai: false, by_ai: false },
         ];
-        p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 0.2, text: "周末上山，咖啡也不将就：100%".into(), duration: 1.8, audio: None }];
+        p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 0.2, text: "周末上山，咖啡也不将就：100%".into(), duration: 1.8, audio: None, by_ai: false }];
         p.assets = vec![a, b];
         p
     }

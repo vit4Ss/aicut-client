@@ -721,7 +721,7 @@ impl AicutApp {
         let a = &it.asset;
         let mut p = self.store_free_project(a);
         let (start, end) = (start.max(0.), if end > start { end } else { a.duration.max(start + 0.5) });
-        p.timeline.clips = vec![crate::core::model::Clip { id: "c".into(), asset_id: a.id.clone(), src_in: start, src_out: end, locked: false, ai: false }];
+        p.timeline.clips = vec![crate::core::model::Clip { id: "c".into(), asset_id: a.id.clone(), src_in: start, src_out: end, locked: false, ai: false, by_ai: false }];
         match crate::core::preview::Playback::start(&tools, &p, 0., 640, 30, true) {
             Ok(pb) => {
                 self.lib.playing = Some(pb);

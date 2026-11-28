@@ -116,7 +116,7 @@ impl Ai {
                     .voice
                     .into_iter()
                     .filter(|l| !l.text.trim().is_empty())
-                    .map(|l| VoiceLine { id: new_id("v"), start: l.start.max(0.), duration: estimate_speech_seconds(&l.text), text: l.text, audio: None })
+                    .map(|l| VoiceLine { id: new_id("v"), start: l.start.max(0.), duration: estimate_speech_seconds(&l.text), text: l.text, audio: None, by_ai: false })
                     .collect())
             }
         }
@@ -152,13 +152,13 @@ pub fn clips_from_plan(project: &Project, resp: types::PlanCutResponse) -> Resul
         if src_out - src_in < 0.2 {
             continue;
         }
-        clips.push(Clip { id: new_id("c"), asset_id: asset.id.clone(), src_in, src_out, locked: project.pinned.contains(&seg.id), ai: false });
+        clips.push(Clip { id: new_id("c"), asset_id: asset.id.clone(), src_in, src_out, locked: project.pinned.contains(&seg.id), ai: false, by_ai: false });
     }
     let voice = resp
         .voice
         .into_iter()
         .filter(|l| !l.text.trim().is_empty())
-        .map(|l| VoiceLine { id: new_id("v"), start: l.start.max(0.), duration: estimate_speech_seconds(&l.text), text: l.text, audio: None })
+        .map(|l| VoiceLine { id: new_id("v"), start: l.start.max(0.), duration: estimate_speech_seconds(&l.text), text: l.text, audio: None, by_ai: false })
         .collect();
     Ok((clips, voice))
 }

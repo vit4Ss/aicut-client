@@ -83,7 +83,7 @@ pub fn shift(tl: &mut Timeline, i: usize, dir: i32) -> usize {
 
 /// Insert a piece of a source after clip `after` (None = at the end). Returns its index.
 pub fn insert(tl: &mut Timeline, after: Option<usize>, asset_id: &str, src_in: f64, src_out: f64) -> usize {
-    let c = Clip { id: new_id("c"), asset_id: asset_id.to_string(), src_in, src_out: src_out.max(src_in + MIN_CLIP), locked: false, ai: false };
+    let c = Clip { id: new_id("c"), asset_id: asset_id.to_string(), src_in, src_out: src_out.max(src_in + MIN_CLIP), locked: false, ai: false, by_ai: false };
     let at = after.map(|i| (i + 1).min(tl.clips.len())).unwrap_or(tl.clips.len());
     tl.clips.insert(at, c);
     at
@@ -106,33 +106,103 @@ pub fn source_len(p: &Project, asset_id: &str) -> f64 {
     p.assets.iter().find(|a| a.id == asset_id).map(|a| if a.duration > 0. { a.duration } else { 3. }).unwrap_or(0.)
 }
 
-/// Snapshot-based undo history for the timeline.
+/// Move clip `from` so it lands at boundary `to` (0 = first … len = after the last), counted on the timeline
+/// before the move. Returns the clip's new index.
+pub fn move_clip(tl: &mut Timeline, from: usize, to: usize) -> usize {
+    if from >= tl.clips.len() {
+        return from;
+    }
+    let c = tl.clips.remove(from);
+    let at = if to > from { to - 1 } else { to }.min(tl.clips.len());
+    tl.clips.insert(at, c);
+    at
+}
+
+/// The boundary (0..=len) nearest timeline time `t`: where a dragged clip would drop.
+pub fn drop_index(tl: &Timeline, t: f64) -> usize {
+    let s = starts(tl);
+    (0..s.len()).min_by(|&a, &b| (s[a] - t).abs().total_cmp(&(s[b] - t).abs())).unwrap_or(0)
+}
+
+/// Remove the clips at these indices (any order, duplicates ignored); locked ones stay. Returns how many went.
+pub fn remove_many(tl: &mut Timeline, idx: &[usize]) -> usize {
+    let mut v: Vec<usize> = idx.iter().copied().filter(|&i| i < tl.clips.len() && !tl.clips[i].locked).collect();
+    v.sort_unstable();
+    v.dedup();
+    for &i in v.iter().rev() {
+        tl.clips.remove(i);
+    }
+    v.len()
+}
+
+/// Insert copies of `clips` (new ids, not locked, not marked as AI's) at index `at`. Returns their indices.
+pub fn insert_clips(tl: &mut Timeline, at: usize, clips: &[Clip]) -> std::ops::Range<usize> {
+    let at = at.min(tl.clips.len());
+    for (k, c) in clips.iter().enumerate() {
+        tl.clips.insert(at + k, Clip { id: new_id("c"), locked: false, by_ai: false, ..c.clone() });
+    }
+    at..at + clips.len()
+}
+
+/// Times things snap to: clip boundaries and narration starts / ends.
+pub fn snap_points(tl: &Timeline) -> Vec<f64> {
+    let mut v = starts(tl);
+    for l in &tl.voice {
+        v.push(l.start);
+        v.push(l.start + l.duration);
+    }
+    v
+}
+
+/// `t` moved onto the nearest of `points` when closer than `tol` seconds.
+pub fn snap(t: f64, points: &[f64], tol: f64) -> f64 {
+    points.iter().copied().filter(|p| (p - t).abs() <= tol).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs())).unwrap_or(t)
+}
+
+/// How many clips and lines AI placed or changed that nobody has reviewed yet.
+pub fn ai_marks(tl: &Timeline) -> usize {
+    tl.clips.iter().filter(|c| c.by_ai).count() + tl.voice.iter().filter(|v| v.by_ai).count()
+}
+
+/// Snapshot-based undo history for the timeline. Every step has a name (「分割」「生成初剪」…), so undo can
+/// say what it takes back; AI steps are steps like any other.
 #[derive(Default, Debug)]
 pub struct History {
-    undo: Vec<Timeline>,
-    redo: Vec<Timeline>,
+    undo: Vec<(Timeline, String)>,
+    redo: Vec<(Timeline, String)>,
 }
 
 impl History {
     const LIMIT: usize = 100;
 
     /// Call before changing the timeline.
-    pub fn record(&mut self, before: &Timeline) {
-        self.undo.push(before.clone());
+    pub fn record(&mut self, before: &Timeline, label: &str) {
+        self.undo.push((before.clone(), label.to_string()));
         if self.undo.len() > Self::LIMIT {
             self.undo.remove(0);
         }
         self.redo.clear();
     }
-    pub fn undo(&mut self, current: &Timeline) -> Option<Timeline> {
-        let prev = self.undo.pop()?;
-        self.redo.push(current.clone());
-        Some(prev)
+    pub fn undo(&mut self, current: &Timeline) -> Option<(Timeline, String)> {
+        let (prev, label) = self.undo.pop()?;
+        self.redo.push((current.clone(), label.clone()));
+        Some((prev, label))
     }
-    pub fn redo(&mut self, current: &Timeline) -> Option<Timeline> {
-        let next = self.redo.pop()?;
-        self.undo.push(current.clone());
-        Some(next)
+    pub fn redo(&mut self, current: &Timeline) -> Option<(Timeline, String)> {
+        let (next, label) = self.redo.pop()?;
+        self.undo.push((current.clone(), label.clone()));
+        Some((next, label))
+    }
+    /// Forget the last recorded step (a drag that ended up changing nothing).
+    pub fn pop_last(&mut self) {
+        self.undo.pop();
+    }
+    pub fn undo_label(&self) -> Option<&str> {
+        self.undo.last().map(|(_, l)| l.as_str())
+    }
+    #[allow(dead_code)]
+    pub fn redo_label(&self) -> Option<&str> {
+        self.redo.last().map(|(_, l)| l.as_str())
     }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -152,7 +222,7 @@ mod tests {
 
     fn tl(lens: &[(f64, f64)]) -> Timeline {
         Timeline {
-            clips: lens.iter().map(|(a, b)| Clip { id: new_id("c"), asset_id: "a".into(), src_in: *a, src_out: *b, locked: false, ai: false }).collect(),
+            clips: lens.iter().map(|(a, b)| Clip { id: new_id("c"), asset_id: "a".into(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false }).collect(),
             ..Default::default()
         }
     }
@@ -196,7 +266,7 @@ mod tests {
     fn shift_insert_replace_and_history() {
         let mut t = tl(&[(0., 1.), (2., 3.)]);
         let mut h = History::default();
-        h.record(&t);
+        h.record(&t, "移动镜头");
         assert_eq!(shift(&mut t, 0, 1), 1);
         assert_eq!(t.clips[0].src_in, 2.);
         assert_eq!(shift(&mut t, 1, 1), 1, "can't move past the end");
@@ -205,10 +275,55 @@ mod tests {
         assert_eq!(t.clips[1].asset_id, "b");
         replace(&mut t, 1, "c", 10., 11.);
         assert_eq!((t.clips[1].src_in, t.clips[1].src_out), (10., 11.), "shorter source: clip shrinks to fit");
-        let undone = h.undo(&t).unwrap();
+        let (undone, _) = h.undo(&t).unwrap();
         assert_eq!(undone.clips.len(), 2);
         assert!(h.can_redo());
-        let redone = h.redo(&undone).unwrap();
+        let (redone, _) = h.redo(&undone).unwrap();
         assert_eq!(redone.clips.len(), 3);
+    }
+
+    #[test]
+    fn move_drop_copy_and_snap() {
+        let mut t = tl(&[(0., 1.), (0., 2.), (0., 3.)]); // starts 0, 1, 3, end 6
+        let ids: Vec<String> = t.clips.iter().map(|c| c.id.clone()).collect();
+        assert_eq!(drop_index(&t, 2.6), 2);
+        assert_eq!(drop_index(&t, 5.0), 3);
+        // first clip to the end
+        assert_eq!(move_clip(&mut t, 0, 3), 2);
+        assert_eq!(t.clips.iter().map(|c| c.id.clone()).collect::<Vec<_>>(), vec![ids[1].clone(), ids[2].clone(), ids[0].clone()]);
+        // and back to the front
+        assert_eq!(move_clip(&mut t, 2, 0), 0);
+        assert_eq!(t.clips[0].id, ids[0]);
+        // dropping where it already is changes nothing
+        assert_eq!(move_clip(&mut t, 1, 2), 1);
+        assert_eq!(t.clips[1].id, ids[1]);
+
+        // copies get new ids and lose lock / AI marks; locked clips survive a multi-delete
+        t.clips[0].locked = true;
+        t.clips[1].by_ai = true;
+        let copy = vec![t.clips[0].clone(), t.clips[1].clone()];
+        let r = insert_clips(&mut t, 3, &copy);
+        assert_eq!(r, 3..5);
+        assert!(t.clips[3].id != ids[0] && !t.clips[3].locked && !t.clips[4].by_ai);
+        assert_eq!(remove_many(&mut t, &[4, 0, 3, 3]), 2);
+        assert_eq!(t.clips.len(), 3);
+        assert!(t.clips[0].locked);
+
+        let pts = snap_points(&t);
+        assert_eq!(snap(1.07, &pts, 0.1), 1.0);
+        assert_eq!(snap(1.5, &pts, 0.1), 1.5);
+    }
+
+    #[test]
+    fn history_names_its_steps() {
+        let mut h = History::default();
+        let a = tl(&[(0., 1.)]);
+        let b = tl(&[(0., 2.)]);
+        h.record(&a, "生成初剪");
+        assert_eq!(h.undo_label(), Some("生成初剪"));
+        let (back, label) = h.undo(&b).unwrap();
+        assert_eq!((back.clips[0].src_out, label.as_str()), (1., "生成初剪"));
+        assert_eq!(h.redo_label(), Some("生成初剪"));
+        assert_eq!(h.redo(&back).unwrap().0.clips[0].src_out, 2.);
     }
 }

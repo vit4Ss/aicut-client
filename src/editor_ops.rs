@@ -19,14 +19,45 @@ const PLAY_FPS: u32 = 30;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Drag {
     Playhead,
-    /// Dragging clip `clip`'s left / right edge; `last_x` is the mouse x at the previous event.
-    TrimIn { clip: usize, last_x: f32 },
-    TrimOut { clip: usize, last_x: f32 },
+    /// Dragging clip `clip`'s left / right edge from window x `x0`; `orig` = its (src_in, src_out) then.
+    TrimIn { clip: usize, x0: f32, orig: (f64, f64) },
+    TrimOut { clip: usize, x0: f32, orig: (f64, f64) },
+    /// Pressing on a clip body: becomes a move once the pointer travels a few pixels.
+    Move { clip: usize, x0: f32, moving: bool },
+    /// Dragging narration line `line` along the timeline; `orig` = its start then.
+    Line { line: usize, x0: f32, orig: f64, moving: bool },
+    /// The bar between the player and the timeline; `orig` = the player row's height then.
+    Splitter { y0: f32, orig: f32 },
 }
+
+/// How a click on a clip changes the selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    One,
+    /// Ctrl-click: add / remove this clip.
+    Toggle,
+    /// Shift-click: everything from the current clip to this one.
+    Range,
+}
+
+/// Snap distance on the timeline, in pixels.
+const SNAP_PX: f32 = 8.;
 
 pub struct EditState {
     pub playhead: f64,
+    /// The clip the properties panel shows (the last one clicked).
     pub sel_clip: Option<usize>,
+    /// Other selected clips (Ctrl / Shift click); `sel_clip` is always selected too.
+    pub sel_more: std::collections::BTreeSet<usize>,
+    /// Ctrl+C: clips to paste.
+    pub clipboard: Vec<crate::core::model::Clip>,
+    /// While a clip is dragged: the boundary it would drop at, and the pointer's timeline x.
+    pub drop_at: Option<usize>,
+    pub drag_t: f64,
+    /// A snap line shown while dragging (timeline seconds).
+    pub snap_at: Option<f64>,
+    /// Extra height the user gave the player row by dragging the splitter (pixels, may be negative).
+    pub top_extra: f32,
     /// Pixels per second on the timeline.
     pub zoom: f32,
     pub history: tlops::History,
@@ -68,6 +99,12 @@ impl Default for EditState {
         Self {
             playhead: 0.,
             sel_clip: Some(0),
+            sel_more: Default::default(),
+            clipboard: Vec::new(),
+            drop_at: None,
+            drag_t: 0.,
+            snap_at: None,
+            top_extra: 0.,
             zoom: 80.,
             history: Default::default(),
             drag: None,
@@ -102,11 +139,11 @@ impl AicutApp {
         self.project.as_ref().map(|p| &p.timeline)
     }
 
-    /// Change the timeline with undo support, then save.
-    pub fn edit_timeline(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Timeline)) {
+    /// Change the timeline as one undo step named `label`, then save.
+    pub fn edit_timeline(&mut self, label: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Timeline)) {
         self.stop_play(cx);
         let Some(before) = self.timeline().cloned() else { return };
-        self.ed.history.record(&before);
+        self.ed.history.record(&before, label);
         self.edit_project(cx, |p| f(&mut p.timeline));
         self.clamp_editor(cx);
     }
@@ -120,6 +157,7 @@ impl AicutApp {
                 self.ed.sel_clip = n.checked_sub(1);
             }
         }
+        self.ed.sel_more.retain(|&i| i < n);
         self.ed.playhead = self.ed.playhead.clamp(0., total);
         self.request_preview(cx);
         cx.notify();
@@ -130,6 +168,7 @@ impl AicutApp {
         self.ed.history.clear();
         self.ed.playhead = 0.;
         self.ed.sel_clip = self.timeline().filter(|t| !t.clips.is_empty()).map(|_| 0);
+        self.ed.sel_more.clear();
         self.ed.preview = None;
         if let Some(old) = self.ed.scrub_frame.take() {
             cx.defer(move |cx| cx.drop_image(old, None));
@@ -144,7 +183,7 @@ impl AicutApp {
         let total = self.timeline().map(|t| t.duration()).unwrap_or(0.);
         self.ed.playhead = t.clamp(0., total);
         if let Some((i, _)) = self.timeline().and_then(|tl| tlops::clip_at(tl, self.ed.playhead)) {
-            if self.ed.sel_clip != Some(i) {
+            if self.ed.sel_clip != Some(i) && self.ed.sel_more.is_empty() {
                 self.ed.sel_clip = Some(i);
                 self.pick_line_for_clip(cx);
             }
@@ -153,20 +192,69 @@ impl AicutApp {
         cx.notify();
     }
 
+    /// All selected clips, in timeline order.
+    pub fn selected(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = self.ed.sel_more.iter().copied().chain(self.ed.sel_clip).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
     pub fn select_clip(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.pick_clip(i, Pick::One, cx)
+    }
+
+    pub fn pick_clip(&mut self, i: usize, how: Pick, cx: &mut Context<Self>) {
         let Some(tl) = self.timeline() else { return };
         if i >= tl.clips.len() {
             return;
         }
+        match how {
+            Pick::One => self.ed.sel_more.clear(),
+            Pick::Toggle => {
+                if self.ed.sel_clip == Some(i) || self.ed.sel_more.contains(&i) {
+                    self.ed.sel_more.remove(&i);
+                    if self.ed.sel_clip == Some(i) {
+                        self.ed.sel_clip = self.ed.sel_more.iter().next_back().copied();
+                        if let Some(j) = self.ed.sel_clip {
+                            self.ed.sel_more.remove(&j);
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
+                if let Some(j) = self.ed.sel_clip {
+                    self.ed.sel_more.insert(j);
+                }
+            }
+            Pick::Range => {
+                let from = self.ed.sel_clip.unwrap_or(i);
+                self.ed.sel_more = (from.min(i)..=from.max(i)).collect();
+            }
+        }
+        let tl = self.timeline().unwrap();
         let start = tlops::starts(tl)[i];
         self.stop_play(cx);
-        let Some(tl) = self.timeline() else { return };
+        let tl = self.timeline().unwrap();
         let into = (tl.clips[i].duration() * 0.3).min(0.5);
         self.ed.sel_clip = Some(i);
+        self.ed.sel_more.remove(&i);
         // Put the playhead a little into the clip so the preview shows it.
         self.ed.playhead = start + into;
         self.pick_line_for_clip(cx);
         self.request_preview(cx);
+        cx.notify();
+    }
+
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        let n = self.timeline().map(|t| t.clips.len()).unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        self.ed.sel_more = (0..n).collect();
+        let keep = self.ed.sel_clip.unwrap_or(0);
+        self.ed.sel_clip = Some(keep);
+        self.ed.sel_more.remove(&keep);
         cx.notify();
     }
 
@@ -192,37 +280,130 @@ impl AicutApp {
             return;
         }
         let mut new_index = None;
-        self.edit_timeline(cx, |tl| new_index = tlops::split(tl, t));
+        self.edit_timeline("分割", cx, |tl| new_index = tlops::split(tl, t));
         self.ed.sel_clip = new_index;
+        self.ed.sel_more.clear();
         cx.notify();
     }
 
+    /// Delete every selected clip (locked ones stay); the rest close up.
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(i) = self.ed.sel_clip else { return };
-        if self.selected_locked(cx) {
+        let sel = self.selected();
+        if sel.is_empty() {
             return;
         }
-        self.edit_timeline(cx, |tl| {
-            if i < tl.clips.len() {
-                tl.clips.remove(i);
-            }
+        let locked = sel.iter().filter(|&&i| self.timeline().and_then(|t| t.clips.get(i)).is_some_and(|c| c.locked)).count();
+        if locked == sel.len() {
+            self.selected_locked(cx);
+            return;
+        }
+        let first = sel[0];
+        let label = if sel.len() > 1 { format!("删除 {} 个镜头", sel.len() - locked) } else { "删除镜头".to_string() };
+        self.edit_timeline(&label, cx, |tl| {
+            tlops::remove_many(tl, &sel);
         });
+        self.ed.sel_more.clear();
+        let n = self.timeline().map(|t| t.clips.len()).unwrap_or(0);
+        self.ed.sel_clip = if n == 0 { None } else { Some(first.min(n - 1)) };
+        if locked > 0 {
+            self.notify_user(format!("{locked} 个锁定的镜头没有删除"), false, cx);
+        }
+        cx.notify();
     }
 
     pub fn move_selected(&mut self, dir: i32, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_clip else { return };
         let mut to = i;
-        self.edit_timeline(cx, |tl| to = tlops::shift(tl, i, dir));
+        self.edit_timeline("移动镜头", cx, |tl| to = tlops::shift(tl, i, dir));
         self.select_clip(to, cx);
     }
 
     pub fn toggle_lock(&mut self, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_clip else { return };
-        self.edit_timeline(cx, |tl| {
+        self.edit_timeline("锁定镜头", cx, |tl| {
             if let Some(c) = tl.clips.get_mut(i) {
                 c.locked = !c.locked;
+                c.by_ai = false; // locking it is a decision about it
             }
         });
+    }
+
+    /// Ctrl+C: remember the selected clips.
+    pub fn copy_selected(&mut self, cx: &mut Context<Self>) {
+        let sel = self.selected();
+        let Some(tl) = self.timeline() else { return };
+        self.ed.clipboard = sel.iter().filter_map(|&i| tl.clips.get(i).cloned()).collect();
+        if !self.ed.clipboard.is_empty() {
+            self.notify_user(format!("已复制 {} 个镜头，Ctrl+V 粘贴到选中镜头后面", self.ed.clipboard.len()), false, cx);
+        }
+    }
+
+    /// Ctrl+V: the copied clips go after the selected clip (or at the end).
+    pub fn paste(&mut self, cx: &mut Context<Self>) {
+        if self.ed.clipboard.is_empty() {
+            return;
+        }
+        let clips = self.ed.clipboard.clone();
+        let at = self.selected().last().map(|i| i + 1).unwrap_or(usize::MAX);
+        let mut r = 0..0;
+        self.edit_timeline("粘贴", cx, |tl| r = tlops::insert_clips(tl, at, &clips));
+        self.ed.sel_more = r.clone().collect();
+        if let Some(last) = r.clone().last() {
+            self.ed.sel_more.remove(&last);
+            self.select_after_edit(last, cx);
+        }
+    }
+
+    /// Ctrl+D: a copy of the selected clips right after them.
+    pub fn duplicate(&mut self, cx: &mut Context<Self>) {
+        let keep = std::mem::take(&mut self.ed.clipboard);
+        self.copy_quiet();
+        self.paste(cx);
+        self.ed.clipboard = keep;
+    }
+
+    fn copy_quiet(&mut self) {
+        let sel = self.selected();
+        if let Some(tl) = self.timeline() {
+            self.ed.clipboard = sel.iter().filter_map(|&i| tl.clips.get(i).cloned()).collect();
+        }
+    }
+
+    fn select_after_edit(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.ed.sel_clip = Some(i);
+        if let Some(start) = self.timeline().map(|tl| tlops::starts(tl)[i]) {
+            self.ed.playhead = start + 0.05;
+        }
+        self.request_preview(cx);
+        cx.notify();
+    }
+
+    /// 「保留」: the AI change on this clip is fine; drop its mark.
+    pub fn keep_ai_clip(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.edit_project(cx, |p| {
+            if let Some(c) = p.timeline.clips.get_mut(i) {
+                c.by_ai = false;
+            }
+        });
+        cx.notify();
+    }
+
+    pub fn keep_ai_line(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.edit_project(cx, |p| {
+            if let Some(v) = p.timeline.voice.get_mut(i) {
+                v.by_ai = false;
+            }
+        });
+        cx.notify();
+    }
+
+    /// 「全部保留」: every AI change reviewed.
+    pub fn keep_all_ai(&mut self, cx: &mut Context<Self>) {
+        self.edit_project(cx, |p| {
+            p.timeline.clips.iter_mut().for_each(|c| c.by_ai = false);
+            p.timeline.voice.iter_mut().for_each(|v| v.by_ai = false);
+        });
+        cx.notify();
     }
 
     /// Trim the selected clip's in (`which_in`) or out point by `delta` seconds.
@@ -233,40 +414,108 @@ impl AicutApp {
         }
         let Some(p) = self.project.as_ref() else { return };
         let len = tlops::source_len(p, &p.timeline.clips[i].asset_id);
-        self.edit_timeline(cx, |tl| {
+        self.edit_timeline("裁剪", cx, |tl| {
             if which_in {
                 tlops::trim_in(tl, i, delta, len);
             } else {
                 tlops::trim_out(tl, i, delta, len);
             }
+            tl.clips[i].by_ai = false;
         });
     }
 
-    /// Mouse drag on the timeline. `x` is the window x of the pointer; `x_to_time` converts it.
+    fn snap_tol(&self) -> f64 {
+        (SNAP_PX / self.ed.zoom) as f64
+    }
+
+    /// Mouse drag on the timeline. `x` is the window x of the pointer, `time` the timeline time under it.
     pub fn drag_to(&mut self, x: f32, time: f64, cx: &mut Context<Self>) {
         let Some(drag) = self.ed.drag else { return };
+        self.ed.drag_t = time;
         match drag {
-            Drag::Playhead => self.set_playhead(time, cx),
-            Drag::TrimIn { clip, last_x } | Drag::TrimOut { clip, last_x } => {
-                let delta = ((x - last_x) / self.ed.zoom) as f64;
-                if delta.abs() < 1e-4 {
-                    return;
-                }
+            Drag::Playhead => {
+                // the playhead snaps to cuts and narration starts
+                let pts = self.timeline().map(tlops::snap_points).unwrap_or_default();
+                let t = tlops::snap(time, &pts, self.snap_tol());
+                self.ed.snap_at = (t != time).then_some(t);
+                self.set_playhead(t, cx);
+            }
+            Drag::TrimIn { clip, x0, orig } | Drag::TrimOut { clip, x0, orig } => {
+                let is_in = matches!(drag, Drag::TrimIn { .. });
                 let Some(p) = self.project.as_ref() else { return };
                 let Some(c) = p.timeline.clips.get(clip) else { return };
                 let len = tlops::source_len(p, &c.asset_id);
-                let is_in = matches!(drag, Drag::TrimIn { .. });
+                let start = tlops::starts(&p.timeline)[clip];
+                let mut delta = ((x - x0) / self.ed.zoom) as f64;
+                // the out edge snaps to the playhead and narration (the in edge stays where the clip starts)
+                self.ed.snap_at = None;
+                if !is_in {
+                    let mut pts: Vec<f64> = p.timeline.voice.iter().flat_map(|l| [l.start, l.start + l.duration]).collect();
+                    pts.push(self.ed.playhead);
+                    let edge = start + (orig.1 + delta - orig.0);
+                    let snapped = tlops::snap(edge, &pts, self.snap_tol());
+                    if snapped != edge {
+                        delta += snapped - edge;
+                        self.ed.snap_at = Some(snapped);
+                    }
+                }
                 // History was recorded when the drag started; edit without recording again.
                 self.edit_project(cx, |p| {
+                    let tl = &mut p.timeline;
+                    tl.clips[clip].src_in = orig.0;
+                    tl.clips[clip].src_out = orig.1;
                     if is_in {
-                        // Dragging the left edge right shortens the clip: the in point moves right.
-                        tlops::trim_in(&mut p.timeline, clip, delta, len);
+                        // dragging the left edge right shortens the clip: the in point moves right
+                        tlops::trim_in(tl, clip, delta, len);
                     } else {
-                        tlops::trim_out(&mut p.timeline, clip, delta, len);
+                        tlops::trim_out(tl, clip, delta, len);
                     }
+                    tl.clips[clip].by_ai = false;
                 });
-                self.ed.drag = Some(if is_in { Drag::TrimIn { clip, last_x: x } } else { Drag::TrimOut { clip, last_x: x } });
+                // show the edge being trimmed
+                let (s, d) = self.timeline().map(|tl| (tlops::starts(tl)[clip], tl.clips[clip].duration())).unwrap_or((0., 0.));
+                self.ed.playhead = if is_in { s } else { s + (d - 1. / 30.).max(0.) };
                 self.clamp_editor(cx);
+            }
+            Drag::Move { clip, x0, moving } => {
+                if !moving && (x - x0).abs() < 5. {
+                    return;
+                }
+                self.ed.drag = Some(Drag::Move { clip, x0, moving: true });
+                self.ed.drop_at = self.timeline().map(|tl| tlops::drop_index(tl, time));
+                cx.notify();
+            }
+            Drag::Splitter { .. } => {}
+            Drag::Line { line, x0, orig, moving } => {
+                if !moving && (x - x0).abs() < 5. {
+                    return;
+                }
+                if !moving {
+                    if let Some(tl) = self.timeline().cloned() {
+                        self.ed.history.record(&tl, "移动旁白");
+                    }
+                }
+                self.ed.drag = Some(Drag::Line { line, x0, orig, moving: true });
+                let Some(tl) = self.timeline() else { return };
+                let total = tl.duration();
+                let want = (orig + ((x - x0) / self.ed.zoom) as f64).clamp(0., (total - 0.2).max(0.));
+                let mut pts = tlops::starts(tl);
+                pts.push(self.ed.playhead);
+                let start = tlops::snap(want, &pts, self.snap_tol());
+                self.ed.snap_at = (start != want).then_some(start);
+                self.edit_project(cx, |p| {
+                    if let Some(v) = p.timeline.voice.get_mut(line) {
+                        v.start = start;
+                    }
+                    p.timeline.voice.sort_by(|a, b| a.start.total_cmp(&b.start));
+                });
+                // keep the dragged line selected after the sort
+                let id = self.timeline().and_then(|t| t.voice.iter().position(|v| (v.start - start).abs() < 1e-9));
+                if let Some(li) = id {
+                    self.ed.drag = Some(Drag::Line { line: li, x0, orig, moving: true });
+                    self.ed.sel_line = Some(li);
+                }
+                cx.notify();
             }
         }
     }
@@ -275,7 +524,7 @@ impl AicutApp {
         self.stop_play(cx);
         if matches!(d, Drag::TrimIn { .. } | Drag::TrimOut { .. }) {
             if let Some(tl) = self.timeline().cloned() {
-                self.ed.history.record(&tl);
+                self.ed.history.record(&tl, "裁剪");
             }
         }
         self.ed.drag = Some(d);
@@ -283,10 +532,26 @@ impl AicutApp {
     }
 
     pub fn end_drag(&mut self, cx: &mut Context<Self>) {
-        if self.ed.drag.take().is_some() {
-            self.refresh_projects();
-            cx.notify();
+        let Some(d) = self.ed.drag.take() else { return };
+        self.ed.snap_at = None;
+        // a trim handle pressed and let go without moving: no undo step
+        if let Drag::TrimIn { clip, orig, .. } | Drag::TrimOut { clip, orig, .. } = d {
+            if self.timeline().and_then(|t| t.clips.get(clip)).is_some_and(|c| c.src_in == orig.0 && c.src_out == orig.1) {
+                self.ed.history.pop_last();
+            }
         }
+        if let Drag::Move { clip, moving: true, .. } = d {
+            let to = self.ed.drop_at.take().unwrap_or(clip);
+            if to != clip && to != clip + 1 {
+                let mut at = clip;
+                self.edit_timeline("移动镜头", cx, |tl| at = tlops::move_clip(tl, clip, to));
+                self.ed.sel_more.clear();
+                self.select_after_edit(at, cx);
+            }
+        }
+        self.ed.drop_at = None;
+        self.refresh_projects();
+        cx.notify();
     }
 
     /// Add a segment after the selected clip (or at the end).
@@ -296,7 +561,7 @@ impl AicutApp {
         let len = (end - start).min(3.0);
         let a = start + ((end - start) - len) / 2.;
         let mut idx = 0;
-        self.edit_timeline(cx, |tl| idx = tlops::insert(tl, after, &asset_id, a, a + len));
+        self.edit_timeline("添加片段", cx, |tl| idx = tlops::insert(tl, after, &asset_id, a, a + len));
         self.select_clip(idx, cx);
         self.refresh_projects();
     }
@@ -306,30 +571,35 @@ impl AicutApp {
         if self.selected_locked(cx) {
             return;
         }
-        self.edit_timeline(cx, |tl| tlops::replace(tl, i, &asset_id, start, end));
+        self.edit_timeline("替换镜头", cx, |tl| {
+            tlops::replace(tl, i, &asset_id, start, end);
+            tl.clips[i].by_ai = false;
+        });
         self.select_clip(i, cx);
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         let Some(cur) = self.timeline().cloned() else { return };
-        if let Some(prev) = self.ed.history.undo(&cur) {
+        if let Some((prev, label)) = self.ed.history.undo(&cur) {
             self.edit_project(cx, |p| p.timeline = prev);
             self.clamp_editor(cx);
             self.sync_line_input(cx);
+            self.notify_user(format!("已撤销：{label}"), false, cx);
         }
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
         let Some(cur) = self.timeline().cloned() else { return };
-        if let Some(next) = self.ed.history.redo(&cur) {
+        if let Some((next, label)) = self.ed.history.redo(&cur) {
             self.edit_project(cx, |p| p.timeline = next);
             self.clamp_editor(cx);
             self.sync_line_input(cx);
+            self.notify_user(format!("已重做：{label}"), false, cx);
         }
     }
 
     pub fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
-        self.ed.zoom = (self.ed.zoom * factor).clamp(20., 400.);
+        self.ed.zoom = (self.ed.zoom * factor).clamp(12., 600.);
         cx.notify();
     }
 
@@ -362,8 +632,8 @@ impl AicutApp {
         let Some(tl) = self.timeline() else { return };
         let start = tlops::starts(tl)[i] + 0.1;
         let mut idx = 0;
-        self.edit_timeline(cx, |tl| {
-            tl.voice.push(VoiceLine { id: new_id("v"), start, text: String::new(), duration: 0., audio: None });
+        self.edit_timeline("添加旁白", cx, |tl| {
+            tl.voice.push(VoiceLine { id: new_id("v"), start, text: String::new(), duration: 0., audio: None, by_ai: false });
             tl.voice.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
             idx = tl.voice.iter().position(|v| (v.start - start).abs() < 1e-9 && v.text.is_empty()).unwrap_or(0);
         });
@@ -373,7 +643,7 @@ impl AicutApp {
 
     pub fn delete_line(&mut self, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_line else { return };
-        self.edit_timeline(cx, |tl| {
+        self.edit_timeline("删除旁白", cx, |tl| {
             if i < tl.voice.len() {
                 tl.voice.remove(i);
             }
@@ -390,6 +660,7 @@ impl AicutApp {
                 v.duration = crate::ai::estimate_speech_seconds(&text);
                 v.text = text;
                 v.audio = None;
+                v.by_ai = false; // typed by the user
             }
         });
     }
@@ -419,8 +690,13 @@ impl AicutApp {
                         let keep = app.ed.sel_line;
                         app.ed.sel_line = Some(i);
                         app.set_line_text(resp.text.clone(), cx);
+                        app.edit_project(cx, |p| {
+                            if let Some(v) = p.timeline.voice.get_mut(i) {
+                                v.by_ai = true;
+                            }
+                        });
                         if let Some(b) = before {
-                            app.ed.history.record(&b); // 改短 can be undone
+                            app.ed.history.record(&b, "AI 改短"); // 改短 can be undone
                         }
                         app.ed.sel_line = keep;
                         app.sync_line_input(cx);
@@ -616,12 +892,12 @@ impl AicutApp {
             return;
         }
         let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "配乐".into());
-        self.edit_timeline(cx, |tl| tl.music = Some(MusicTrack { name, path: Some(path), duck_db: 0. }));
+        self.edit_timeline("选择配乐", cx, |tl| tl.music = Some(MusicTrack { name, path: Some(path), duck_db: 0. }));
         self.notify_user("已加入配乐，预览和导出都会带上", false, cx);
     }
 
     pub fn remove_music(&mut self, cx: &mut Context<Self>) {
-        self.edit_timeline(cx, |tl| tl.music = None);
+        self.edit_timeline("移除配乐", cx, |tl| tl.music = None);
     }
 
     // ------------------------------------------------------------------ playback

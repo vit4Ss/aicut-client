@@ -388,15 +388,15 @@ mod tests {
     use crate::core::model::*;
 
     fn clip(a: &str, i: f64, o: f64) -> Clip {
-        Clip { id: new_id("c"), asset_id: a.into(), src_in: i, src_out: o, locked: false, ai: false }
+        Clip { id: new_id("c"), asset_id: a.into(), src_in: i, src_out: o, locked: false, ai: false, by_ai: false }
     }
 
     fn project() -> Project {
         let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"p","name":"测试","created":"2026-11-27T00:00:00+08:00","modified":"2026-11-27T00:00:00+08:00"}"#).unwrap();
         p.timeline.clips = vec![clip("a", 1., 3.), clip("b", 0., 1.5), clip("a", 4., 5.)];
         p.timeline.voice = vec![
-            VoiceLine { id: "v1".into(), start: 0.2, text: "一".into(), duration: 1.0, audio: None },
-            VoiceLine { id: "v2".into(), start: 2.5, text: "二".into(), duration: 1.5, audio: None },
+            VoiceLine { id: "v1".into(), start: 0.2, text: "一".into(), duration: 1.0, audio: None, by_ai: false },
+            VoiceLine { id: "v2".into(), start: 2.5, text: "二".into(), duration: 1.5, audio: None, by_ai: false },
         ];
         p
     }
@@ -517,7 +517,7 @@ mod tests {
             assert!(s.success());
             path
         };
-        p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 1.0, text: "说".into(), duration: 0.5, audio: Some(tone("v.wav", 300, "0.5")) }];
+        p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 1.0, text: "说".into(), duration: 0.5, audio: Some(tone("v.wav", 300, "0.5")), by_ai: false }];
         p.timeline.music = Some(MusicTrack { name: "bgm".into(), path: Some(tone("m.wav", 800, "1")), duck_db: 0. });
         let out = command(&tools.ffmpeg).args(audio_args(&p, 0.).unwrap()).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

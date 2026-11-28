@@ -307,7 +307,7 @@ impl AicutApp {
             .iter()
             .filter_map(|(id, a, b)| {
                 let asset = p.assets.iter().find(|x| x.lib.as_deref() == Some(id.as_str()))?;
-                Some(Clip { id: new_id("c"), asset_id: asset.id.clone(), src_in: *a, src_out: *b, locked: false, ai: false })
+                Some(Clip { id: new_id("c"), asset_id: asset.id.clone(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false })
             })
             .collect();
         if clips.is_empty() {
@@ -318,11 +318,14 @@ impl AicutApp {
         let before = p.timeline.clone();
         self.edit_project(cx, |p| {
             p.timeline.clips = clips;
+            for c in &mut p.timeline.clips {
+                c.by_ai = true; // picked by the search: marked until reviewed
+            }
             p.timeline.voice.clear();
         });
         self.reset_editor(cx);
         if !before.clips.is_empty() {
-            self.ed.history.record(&before); // can be undone in the editor
+            self.ed.history.record(&before, "按提示词出初剪"); // can be undone in the editor
         }
         self.refresh_projects();
         self.open(Overlay::None, cx);

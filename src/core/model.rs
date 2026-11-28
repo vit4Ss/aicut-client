@@ -341,6 +341,10 @@ pub struct Clip {
     /// Produced by AI 补镜 rather than the user's own footage.
     #[serde(default)]
     pub ai: bool,
+    /// Put here or changed by an AI step (生成初剪, 按提示词出初剪, 换镜头…) and not reviewed yet: the
+    /// timeline marks it until the user keeps it or edits it by hand.
+    #[serde(default)]
+    pub by_ai: bool,
 }
 
 impl Clip {
@@ -359,6 +363,9 @@ pub struct VoiceLine {
     pub duration: f64,
     #[serde(default)]
     pub audio: Option<PathBuf>,
+    /// Written or changed by AI (生成初剪, AI 改短) and not reviewed yet.
+    #[serde(default)]
+    pub by_ai: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
