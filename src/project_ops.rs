@@ -34,6 +34,8 @@ pub struct Inputs {
     pub export_name: gpui::Entity<TextInput>,
     /// 参考片复刻: share link of the reference video.
     pub ref_link: gpui::Entity<TextInput>,
+    /// 剪辑页素材面板: search by picture.
+    pub ed_search: gpui::Entity<TextInput>,
 }
 
 #[derive(Clone, Debug)]
@@ -57,6 +59,7 @@ impl AicutApp {
             api_token: cx.new(|cx| TextInput::new(cx, self.settings.api.token.clone(), "后端发给这台电脑的访问令牌", &t).masked()),
             line: mk(cx, "输入这句旁白"),
             lib_search: mk(cx, "描述你要的画面，比如：杯口冒热气的特写，3 秒以内"),
+            ed_search: mk(cx, "按画面找片段，比如：杯口冒热气的特写"),
             folder_name: mk(cx, "文件夹名称"),
             link_text: mk(cx, "粘贴抖音分享文本，比如：7.43 复制打开抖音，看看【…的作品】… https://v.douyin.com/…/"),
             find_query: mk(cx, "输入关键词，比如：露营咖啡"),
@@ -144,6 +147,11 @@ impl AicutApp {
             }
             InputEvent::Submit(s) => this.lib_search_now(s.trim().to_string(), cx),
             _ => {}
+        }));
+        self.subs.push(cx.subscribe(&inputs.ed_search, |this, _, e: &InputEvent, cx| {
+            if let InputEvent::Changed(s) = e {
+                this.ed_search_changed(s.trim().to_string(), cx);
+            }
         }));
         self.subs.push(cx.subscribe(&inputs.link_text, |this, _, e: &InputEvent, cx| match e {
             InputEvent::Changed(s) => this.link_text_changed(s.clone(), cx),

@@ -199,17 +199,9 @@ impl AicutApp {
         cx.notify();
     }
 
-    /// Library items the lines are matched against: the project's footage, or the whole library.
-    fn prompt_scope_ids(&self) -> Option<Vec<String>> {
-        if self.pc.whole_library {
-            return None;
-        }
-        Some(self.project.as_ref().map(|p| p.assets.iter().filter_map(|a| a.lib.clone()).collect()).unwrap_or_default())
-    }
-
     /// Items in scope that AI 分析 has not described yet (found by name only).
     pub fn prompt_unanalyzed(&self) -> Vec<String> {
-        let scope = self.prompt_scope_ids();
+        let scope = self.scope_ids(self.pc.whole_library);
         self.lib
             .items()
             .iter()
@@ -219,18 +211,31 @@ impl AicutApp {
             .collect()
     }
 
-    pub fn prompt_recompute(&mut self) {
-        let scope = self.prompt_scope_ids();
-        let st = &self.lib;
-        let items: Vec<Searchable> = st
+    /// Library items to search: the open project's footage, or (whole) the whole library.
+    pub fn scope_ids(&self, whole: bool) -> Option<Vec<String>> {
+        if whole {
+            return None;
+        }
+        Some(self.project.as_ref().map(|p| p.assets.iter().filter_map(|a| a.lib.clone()).collect()).unwrap_or_default())
+    }
+
+    /// The local prompt search (core::search) over the project's footage or the whole library, for each query.
+    pub fn local_search(&self, qs: &[&Query], whole: bool) -> Vec<Vec<Hit>> {
+        let scope = self.scope_ids(whole);
+        let items: Vec<Searchable> = self
+            .lib
             .items()
             .iter()
             .filter(|i| i.asset.is_ready() && !i.missing && i.asset.kind != crate::core::model::AssetKind::Audio)
             .filter(|i| scope.as_ref().is_none_or(|s| s.iter().any(|x| x == i.id())))
             .map(|i| Searchable { id: i.id(), title: i.title(), asset: &i.asset, lines: &i.transcript, analyzed: i.analyzed() })
             .collect();
+        qs.iter().map(|q| if q.is_empty() { Vec::new() } else { search::search(&items, q) }).collect()
+    }
+
+    pub fn prompt_recompute(&mut self) {
         let parsed: Vec<(Query, Option<f64>)> = self.pc.lines.iter().map(|l| parse_line(&l.text)).collect();
-        let hits: Vec<Vec<Hit>> = parsed.iter().map(|(q, _)| if q.is_empty() { Vec::new() } else { search::search(&items, q) }).collect();
+        let hits = self.local_search(&parsed.iter().map(|(q, _)| q).collect::<Vec<_>>(), self.pc.whole_library);
         let choices: Vec<usize> = self.pc.lines.iter().map(|l| l.choice).collect();
         self.pc.picks = assign(&hits, &choices)
             .into_iter()
@@ -243,6 +248,43 @@ impl AicutApp {
                 LinePick { q, cands, chosen }
             })
             .collect();
+    }
+
+    // ---- 剪辑页素材面板: search by picture
+
+    pub fn ed_search_changed(&mut self, q: String, cx: &mut Context<Self>) {
+        self.ed.search = q;
+        self.ed_recompute();
+        cx.notify();
+    }
+
+    pub fn ed_search_scope(&mut self, whole: bool, cx: &mut Context<Self>) {
+        self.ed.search_whole = whole;
+        self.ed_recompute();
+        cx.notify();
+    }
+
+    pub fn ed_recompute(&mut self) {
+        let q = search::parse(&self.ed.search);
+        let mut hits = self.local_search(&[&q], self.ed.search_whole).pop().unwrap_or_default();
+        hits.truncate(60);
+        self.ed.hits = hits;
+        self.ed.search_q = q;
+    }
+
+    /// 加入 (after the selected clip) or 替换 the selected clip with a search result; library footage is
+    /// added to the project first.
+    pub fn ed_use_hit(&mut self, i: usize, replace: bool, cx: &mut Context<Self>) {
+        let Some(h) = self.ed.hits.get(i).cloned() else { return };
+        self.add_to_project(std::slice::from_ref(&h.id), cx);
+        let Some(aid) = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.lib.as_deref() == Some(h.id.as_str()))).map(|a| a.id.clone()) else {
+            return self.notify_user("片段没能加进项目", true, cx);
+        };
+        if replace {
+            self.replace_selected(aid, h.start, h.end, cx);
+        } else {
+            self.add_segment(aid, h.start, h.end, cx);
+        }
     }
 
     /// Cut the chosen segments in order into the timeline (footage from the library is added to the project).

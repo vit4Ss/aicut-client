@@ -70,7 +70,71 @@ fn strip_frames(a: &Asset, src_in: f64, src_out: f64, n: usize) -> Vec<std::path
 
 // ---------------------------------------------------------------- material panel
 
-fn material_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+/// Search results in the material panel: matching segments from this project or the whole library.
+fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let has_sel = app.ed.sel_clip.is_some();
+    let mut list = div().flex().flex_col().gap(px(8.));
+    if app.ed.hits.is_empty() {
+        let none = if app.ed.search_whole { "素材库里没找到，换个说法试试" } else { "本项目里没找到，可以切到「整个素材库」" };
+        return list.child(div().pt(px(30.)).flex().justify_center().child(hint(none, t)));
+    }
+    for (i, h) in app.ed.hits.iter().enumerate() {
+        let Some(it) = app.lib.get(&h.id) else { continue };
+        let seg = it.asset.segments.iter().find(|s| s.id == h.seg);
+        let pic = seg.and_then(|s| s.thumb.clone()).or_else(|| it.asset.poster.clone());
+        let label = seg.map(|s| if s.described() { s.description.clone() } else { s.label.clone() }).unwrap_or_default();
+        let mut cover = div().relative().w(px(112.)).h(px(64.)).flex_none().rounded(px(6.)).overflow_hidden().bg(t.raised2);
+        if let Some(th) = pic {
+            cover = cover.child(img(th).size_full().object_fit(ObjectFit::Cover));
+        }
+        cover = cover.child(badge(format!("{:.1}s", h.duration())).absolute().right(px(4.)).bottom(px(4.)));
+        let in_project = app.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| a.lib.as_deref() == Some(h.id.as_str())));
+        let actions = div()
+            .flex()
+            .gap(px(12.))
+            .text_size(px(12.))
+            .child(
+                div()
+                    .id(("ed-hit-add", i))
+                    .cursor_pointer()
+                    .text_color(t.accent)
+                    .child("+ 加入")
+                    .on_click(cx.listener(move |this, _, _, cx| this.ed_use_hit(i, false, cx))),
+            )
+            .when(has_sel, |d| {
+                d.child(
+                    div()
+                        .id(("ed-hit-rep", i))
+                        .cursor_pointer()
+                        .text_color(t.text2)
+                        .child("替换")
+                        .on_click(cx.listener(move |this, _, _, cx| this.ed_use_hit(i, true, cx))),
+                )
+            })
+            .when(!in_project, |d| d.child(div().text_color(t.text3).child("来自素材库")));
+        list = list.child(
+            div()
+                .flex()
+                .gap(px(10.))
+                .child(cover)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(div().text_size(px(12.)).truncate().child(label))
+                        .child(div().text_size(px(11.)).text_color(t.text3).truncate().child(h.why(&app.ed.search_q)))
+                        .child(div().text_size(px(11.)).text_color(t.text3).truncate().child(it.title().to_string()))
+                        .child(actions),
+                ),
+        );
+    }
+    list
+}
+
+fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let has_sel = app.ed.sel_clip.is_some();
     let mut grid = div().flex().flex_wrap().gap(px(10.));
     for a in p.assets.iter().filter(|a| a.is_ready() && a.kind != AssetKind::Audio) {
@@ -120,6 +184,7 @@ fn material_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
             );
         }
     }
+    let searching = !app.ed.search.is_empty();
     div()
         .w(px(420.))
         .flex_none()
@@ -138,12 +203,36 @@ fn material_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 .gap(px(10.))
                 .px(px(12.))
                 .py(px(10.))
+                .child(crate::screens::assets_real::input_box(&app.inputs().ed_search, 32., window, cx, t))
+                .when(searching, |d| {
+                    let chip = |id: &'static str, label: &'static str, on: bool| {
+                        div()
+                            .id(id)
+                            .h(px(24.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.))
+                            .text_size(px(12.))
+                            .cursor_pointer()
+                            .bg(if on { t.accent } else { t.raised })
+                            .text_color(if on { gpui::rgb(0xffffff).into() } else { t.text2 })
+                            .child(label)
+                    };
+                    d.child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .child(chip("ed-scope-p", "本项目", !app.ed.search_whole).on_click(cx.listener(|this, _, _, cx| this.ed_search_scope(false, cx))))
+                            .child(chip("ed-scope-l", "整个素材库", app.ed.search_whole).on_click(cx.listener(|this, _, _, cx| this.ed_search_scope(true, cx)))),
+                    )
+                })
                 .child(
                     div()
                         .flex()
                         .justify_between()
                         .text_size(px(12.))
-                        .child(div().text_color(t.text2).child("本项目的片段"))
+                        .child(div().text_color(t.text2).child(if searching { format!("找到 {} 段", app.ed.hits.len()) } else { "本项目的片段".to_string() }))
                         .child(
                             div()
                                 .id("ed-import")
@@ -157,7 +246,7 @@ fn material_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                                 .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
                         ),
                 )
-                .child(div().id("ed-grid").flex_1().min_h_0().overflow_y_scroll().child(grid)),
+                .child(div().id("ed-grid").flex_1().min_h_0().overflow_y_scroll().child(if searching { search_results(app, t, cx) } else { grid })),
         )
 }
 
@@ -724,7 +813,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     if p.timeline.clips.is_empty() {
         return root.child(empty(app, &p, t, cx));
     }
-    root.child(div().h(px(TOP_H)).flex_none().flex().child(material_pane(app, &p, t, cx)).child(player_pane(app, &p, t, cx)).child(props_pane(app, &p, window, t, cx)))
+    root.child(div().h(px(TOP_H)).flex_none().flex().child(material_pane(app, &p, window, t, cx)).child(player_pane(app, &p, t, cx)).child(props_pane(app, &p, window, t, cx)))
         .child(timeline_pane(app, &p, t, cx))
 }
 

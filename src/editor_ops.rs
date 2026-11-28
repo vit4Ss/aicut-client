@@ -41,6 +41,11 @@ pub struct EditState {
     pub playing: Option<Playback>,
     pub play_frame: Option<Arc<RenderImage>>,
     pub play_gen: u64,
+    /// 素材面板 search: what was typed, where to look, what came back.
+    pub search: String,
+    pub search_whole: bool,
+    pub search_q: crate::core::search::Query,
+    pub hits: Vec<crate::core::search::Hit>,
 }
 
 impl Default for EditState {
@@ -59,6 +64,10 @@ impl Default for EditState {
             playing: None,
             play_frame: None,
             play_gen: 0,
+            search: String::new(),
+            search_whole: false,
+            search_q: Default::default(),
+            hits: Vec::new(),
         }
     }
 }

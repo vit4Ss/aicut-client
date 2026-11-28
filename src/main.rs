@@ -224,6 +224,17 @@ fn main() {
                             if flags.iter().any(|f| f == "--ref-generate") {
                                 app.generate_from_reference(cx);
                             }
+                            // `--ed-search <q> [--ed-search-all]`: the editor's footage panel searching by picture (CI).
+                            if let Some(q) = flags.iter().position(|f| f == "--ed-search").and_then(|i| flags.get(i + 1)).cloned() {
+                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.ed.search_whole = flags.iter().any(|f| f == "--ed-search-all");
+                                app.inputs().ed_search.clone().update(cx, |i, cx| i.set_text(q.clone(), cx));
+                                app.ed_search_changed(q, cx);
+                                // `--ed-search-add`: put the first result after the selected clip
+                                if flags.iter().any(|f| f == "--ed-search-add") {
+                                    app.ed_use_hit(0, false, cx);
+                                }
+                            }
                             // `--play`: start preview playback in the editor (CI screenshot of a live frame).
                             if flags.iter().any(|f| f == "--play") {
                                 app.start_play(cx);
