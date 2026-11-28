@@ -138,6 +138,7 @@ func serve(cfg config.Config, log *slog.Logger) error {
 	mux.Handle("/admin/", adm.Handler())
 	mux.Handle("/v1/app/", rel.Handler())
 	mux.Handle("/download", rel.Handler())
+	mux.Handle("/download/", rel.Handler())
 	mux.Handle("/", apiSrv.Handler())
 
 	srv := &http.Server{
