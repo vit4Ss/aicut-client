@@ -79,6 +79,11 @@ Shot 'real-editor-dark' @('--theme', 'dark', '--open-latest', '--generate') 12
 Shot 'real-editor-light' @('--theme', 'light', '--open-latest') 10
 Shot 'real-editor-playing-dark' @('--theme', 'dark', '--open-latest', '--play') 6
 Get-Content 'screenshots\real-editor-playing-dark.log' | Select-String -Pattern 'preview|audio' | ForEach-Object { Write-Host "  $_" }
+# 剪辑 v0.13: multi-select, the 速度与声音 tab, then a look on the first clip (画面 tab + framed preview), played
+Shot 'editor-multi-dark' @('--theme', 'dark', '--open-latest', '--ed-select-all') 8
+Shot 'editor-speed-light' @('--theme', 'light', '--open-latest', '--ed-tab', '2') 8
+Shot 'editor-look-dark' @('--theme', 'dark', '--open-latest', '--ed-look') 10
+Shot 'editor-look-playing-dark' @('--theme', 'dark', '--open-latest', '--play') 8
 Shot 'settings-ai-dark' @('--theme', 'dark', '--screen', 'settings-ai') 8
 Shot 'settings-general-light' @('--theme', 'light', '--screen', 'settings') 8
 Shot 'settings-library-dark' @('--theme', 'dark', '--screen', 'settings-library') 8

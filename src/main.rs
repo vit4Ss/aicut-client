@@ -255,6 +255,27 @@ fn main() {
                                 let ids: Vec<String> = app.project.as_ref().map(|p| p.timeline.voice.iter().filter(|v| v.audio.is_none()).map(|v| v.id.clone()).collect()).unwrap_or_default();
                                 app.voice_lines(ids, cx);
                             }
+                            // `--ed-tab N`: open the properties tab N (1 画面, 2 速度与声音); `--ed-look`: give the first clip a
+                            // look (whole picture, 推镜, 暖色, 1.5×) and show it; `--ed-select-all`: select every clip (CI).
+                            if let Some(n) = flags.iter().position(|f| f == "--ed-tab").and_then(|i| flags.get(i + 1)).and_then(|n| n.parse::<usize>().ok()) {
+                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.ed.prop_tab = n.min(2);
+                            }
+                            if flags.iter().any(|f| f == "--ed-look") {
+                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.select_clip(0, cx);
+                                app.set_look("调整画面", cx, |l| {
+                                    l.fit = crate::core::model::Fit::Fit;
+                                    l.motion = crate::core::model::Motion::PushIn;
+                                    l.filter = crate::core::model::Filter::Warm;
+                                    l.speed = 1.5;
+                                });
+                                app.ed.prop_tab = 1;
+                            }
+                            if flags.iter().any(|f| f == "--ed-select-all") {
+                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.select_all(cx);
+                            }
                             // `--play`: start preview playback in the editor (CI screenshot of a live frame).
                             if flags.iter().any(|f| f == "--play") {
                                 app.start_play(cx);

@@ -45,7 +45,7 @@ pub fn from_time(p: &Project, t0: f64) -> Project {
     let Some((i, off)) = tlops::clip_at(tl, t0) else { return q };
     tl.clips.drain(..i);
     if let Some(first) = tl.clips.first_mut() {
-        first.src_in = (first.src_in + off).min(first.src_out);
+        first.src_in = (first.src_in + off * first.look.speed()).min(first.src_out);
     }
     // a sliver of less than a frame is not worth decoding
     if tl.clips.first().is_some_and(|c| c.duration() < 0.02) && tl.clips.len() > 1 {
@@ -388,7 +388,7 @@ mod tests {
     use crate::core::model::*;
 
     fn clip(a: &str, i: f64, o: f64) -> Clip {
-        Clip { id: new_id("c"), asset_id: a.into(), src_in: i, src_out: o, locked: false, ai: false, by_ai: false }
+        Clip { id: new_id("c"), asset_id: a.into(), src_in: i, src_out: o, locked: false, ai: false, by_ai: false, look: Default::default() }
     }
 
     fn project() -> Project {

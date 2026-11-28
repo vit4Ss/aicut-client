@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _, Result};
 
 use super::media::{command, Tools};
-use super::model::{AssetKind, Project};
+use super::model::{AssetKind, ClipLook, Fit, Motion, Project};
 
 #[derive(Clone, Debug)]
 pub struct ExportOptions {
@@ -214,6 +214,70 @@ fn db(v: f32) -> f64 {
     10f64.powf(v as f64 / 20.)
 }
 
+/// atempo factors (each within 0.5–2) that multiply to `speed`.
+fn atempo(speed: f64) -> Vec<f64> {
+    let mut left = speed;
+    let mut out = Vec::new();
+    while left > 2. + 1e-9 {
+        out.push(2.);
+        left /= 2.;
+    }
+    while left < 0.5 - 1e-9 {
+        out.push(0.5);
+        left /= 0.5;
+    }
+    if (left - 1.).abs() > 1e-6 {
+        out.push(left);
+    }
+    out
+}
+
+/// One clip's picture as `[v{i}]`: speed, framing (fill / whole picture on a blurred copy, zoom, position),
+/// slow camera move, colour, constant fps, exact length `d`.
+#[allow(clippy::too_many_arguments)]
+fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, fps: u32, d: f64) -> String {
+    let sp = look.speed();
+    let z = look.zoom.clamp(1., 3.);
+    let even = |v: f64| ((v / 2.).round() as u32 * 2).max(2);
+    let (zw, zh) = (even(w as f64 * z), even(h as f64 * z));
+    let (px, py) = ((look.pan_x.clamp(-1., 1.) + 1.) / 2., (look.pan_y.clamp(-1., 1.) + 1.) / 2.);
+    let mut g = String::new();
+    let speed = if still || (sp - 1.).abs() < 1e-6 { "setpts=PTS-STARTPTS".to_string() } else { format!("setpts=(PTS-STARTPTS)/{sp:.4}") };
+    let framed = format!("vf{i}");
+    match look.fit {
+        Fit::Fill => g.push_str(&format!(
+            "[{k}:v]{speed},scale={zw}:{zh}:force_original_aspect_ratio=increase,crop={w}:{h}:x=(iw-{w})*{px:.3}:y=(ih-{h})*{py:.3},setsar=1[{framed}];"
+        )),
+        Fit::Fit => g.push_str(&format!(
+            "[{k}:v]{speed},split[fa{i}][fb{i}];\
+             [fa{i}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=20:2,eq=brightness=-0.08[bg{i}];\
+             [fb{i}]scale={zw}:{zh}:force_original_aspect_ratio=decrease[fg{i}];\
+             [bg{i}][fg{i}]overlay=x=(W-w)*{px:.3}:y=(H-h)*{py:.3},setsar=1[{framed}];"
+        )),
+    }
+    let mut chain = format!("[{framed}]fps={fps},");
+    let frames = ((d * fps as f64).ceil() as u32).max(1);
+    let zp = |zexpr: &str, xexpr: &str| {
+        // drawn at twice the size first: zoompan moves in whole pixels, which judders at output size
+        format!("scale={}:{},zoompan=z='{zexpr}':x='{xexpr}':y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps={fps},", w * 2, h * 2)
+    };
+    match look.motion {
+        Motion::None => {}
+        Motion::PushIn => chain.push_str(&zp(&format!("1+0.12*on/{frames}"), "iw/2-(iw/zoom/2)")),
+        Motion::PullOut => chain.push_str(&zp(&format!("1.12-0.12*on/{frames}"), "iw/2-(iw/zoom/2)")),
+        Motion::PanLeft => chain.push_str(&zp("1.12", &format!("(iw-iw/zoom)*(1-on/{frames})"))),
+        Motion::PanRight => chain.push_str(&zp("1.12", &format!("(iw-iw/zoom)*on/{frames}"))),
+    }
+    if let Some((b, c, s)) = look.eq() {
+        chain.push_str(&format!("eq=brightness={b:.3}:contrast={c:.3}:saturation={s:.3},"));
+    }
+    if let Some((r, bl)) = look.tint() {
+        chain.push_str(&format!("colorchannelmixer=rr={r:.3}:bb={bl:.3},"));
+    }
+    g.push_str(&format!("{chain}setsar=1,format=yuv420p,trim=duration={d:.3},setpts=PTS-STARTPTS[v{i}];"));
+    g
+}
+
 /// Build the inputs and filtergraph for a timeline. Text files for drawtext go to `work`.
 pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Graph> {
     let tl = &p.timeline;
@@ -239,28 +303,41 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
             bail!("找不到素材文件：{}", a.path.display());
         }
         let d = c.duration();
-        let sound = a.has_audio && a.kind == AssetKind::Video;
+        let look = &c.look;
+        let sp = look.speed();
+        let sound = a.has_audio && a.kind == AssetKind::Video && look.volume > 0.001;
         let needs_input = o.video || (o.audio && sound);
         let idx = needs_input.then(|| {
             let pre: Vec<String> = match a.kind {
                 AssetKind::Image => vec!["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{d:.3}")],
-                _ => vec!["-ss".into(), format!("{:.3}", c.src_in), "-t".into(), format!("{d:.3}")],
+                _ => vec!["-ss".into(), format!("{:.3}", c.src_in), "-t".into(), format!("{:.3}", c.src_out - c.src_in)],
             };
             add_input(&mut inputs, pre, &a.path)
         });
         if o.video {
-            // picture: fill the frame (centre crop), constant fps, exact length
             let k = idx.unwrap();
-            graph.push_str(&format!(
-                "[{k}:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps},format=yuv420p,trim=duration={d:.3},setpts=PTS-STARTPTS[v{i}];"
-            ));
+            graph.push_str(&clip_video(k, i, look, a.kind == AssetKind::Image, w, h, fps, d));
             concat_in.push_str(&format!("[v{i}]"));
         }
         if o.audio {
-            // sound: the clip's own audio padded/trimmed to length, or silence
+            // sound: the clip's own audio at its speed and volume, padded/trimmed to length, or silence
             if sound {
                 let k = idx.unwrap();
-                graph.push_str(&format!("[{k}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={d:.3},asetpts=PTS-STARTPTS[a{i}];"));
+                let mut chain = format!("[{k}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,");
+                for f in atempo(sp) {
+                    chain.push_str(&format!("atempo={f:.4},"));
+                }
+                if (look.volume - 1.).abs() > 0.001 {
+                    chain.push_str(&format!("volume={:.3},", look.volume.clamp(0., 2.)));
+                }
+                if look.fade_in > 0.01 {
+                    chain.push_str(&format!("afade=t=in:st=0:d={:.3},", look.fade_in.min(d / 2.)));
+                }
+                if look.fade_out > 0.01 {
+                    let fo = look.fade_out.min(d / 2.);
+                    chain.push_str(&format!("afade=t=out:st={:.3}:d={fo:.3},", (d - fo).max(0.)));
+                }
+                graph.push_str(&format!("{chain}apad,atrim=duration={d:.3},asetpts=PTS-STARTPTS[a{i}];"));
             } else {
                 graph.push_str(&format!("anullsrc=r=48000:cl=stereo,atrim=duration={d:.3}[a{i}];"));
             }
@@ -505,9 +582,9 @@ mod tests {
         let b = analyze(tools, new_asset(&img).unwrap(), &dir.join("c2"), &|_| {}).unwrap();
         let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"p","name":"测试","created":"2026-11-27T00:00:00+08:00","modified":"2026-11-27T00:00:00+08:00"}"#).unwrap();
         p.timeline.clips = vec![
-            Clip { id: "c1".into(), asset_id: a.id.clone(), src_in: 1.0, src_out: 3.5, locked: false, ai: false, by_ai: false },
-            Clip { id: "c2".into(), asset_id: b.id.clone(), src_in: 0.0, src_out: 1.5, locked: false, ai: false, by_ai: false },
-            Clip { id: "c3".into(), asset_id: a.id.clone(), src_in: 4.0, src_out: 5.0, locked: false, ai: false, by_ai: false },
+            Clip { id: "c1".into(), asset_id: a.id.clone(), src_in: 1.0, src_out: 3.5, locked: false, ai: false, by_ai: false, look: Default::default() },
+            Clip { id: "c2".into(), asset_id: b.id.clone(), src_in: 0.0, src_out: 1.5, locked: false, ai: false, by_ai: false, look: Default::default() },
+            Clip { id: "c3".into(), asset_id: a.id.clone(), src_in: 4.0, src_out: 5.0, locked: false, ai: false, by_ai: false, look: Default::default() },
         ];
         p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 0.2, text: "周末上山，咖啡也不将就：100%".into(), duration: 1.8, audio: None, by_ai: false }];
         p.assets = vec![a, b];
@@ -530,6 +607,57 @@ mod tests {
         let info = crate::core::media::probe(&tools, &out).unwrap();
         assert!((info.duration - 1.5).abs() < 0.15, "{}", info.duration);
         assert!(info.has_audio);
+    }
+
+    #[test]
+    fn atempo_factors_multiply_to_the_speed() {
+        for sp in [0.25, 0.5, 0.75, 1.0, 1.5, 3.0, 4.0] {
+            let f = atempo(sp);
+            assert!(f.iter().all(|x| (0.5..=2.0).contains(x)), "{sp}: {f:?}");
+            assert!((f.iter().product::<f64>() - sp).abs() < 1e-9, "{sp}: {f:?}");
+        }
+        assert!(atempo(1.0).is_empty());
+    }
+
+    /// Speed, framing, motion, colour and sound settings export at the timeline's length; a whole-picture
+    /// clip keeps the sides that a filled one cuts off; a muted clip is silent.
+    #[test]
+    fn clip_settings_reach_the_export() {
+        let Ok(tools) = Tools::locate() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = make_project(dir.path(), &tools);
+        p.timeline.voice.clear();
+        let c0 = &mut p.timeline.clips[0];
+        c0.look = ClipLook { fit: Fit::Fit, speed: 2., motion: Motion::PushIn, filter: Filter::Warm, volume: 0.5, fade_in: 0.3, fade_out: 0.3, ..Default::default() };
+        let c2 = &mut p.timeline.clips[2];
+        c2.look = ClipLook { zoom: 1.5, pan_x: -1., speed: 0.5, volume: 0., motion: Motion::PanRight, brightness: 0.4, ..Default::default() };
+        let total = p.timeline.duration();
+        assert!((total - (1.25 + 1.5 + 2.0)).abs() < 1e-9, "{total}");
+        let out = dir.path().join("looks.mp4");
+        let opts = ExportOptions { out: out.clone(), resolution: Resolution::P720, fps: 30, burn_subtitles: false, write_srt: false, loudnorm: false };
+        let r = export(&tools, &p, &opts, &dir.path().join("work"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        let info = probe(&tools, &r.path).unwrap();
+        assert_eq!((info.width, info.height), (720, 1280));
+        assert!((info.duration - total).abs() < 0.25, "duration {} vs {total}", info.duration);
+        // the whole-picture clip shows blurred background above and below the 16:9 picture
+        let frame = command(&tools.ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-ss", "0.6", "-i"])
+            .arg(&r.path)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+            .output()
+            .unwrap()
+            .stdout;
+        assert_eq!(frame.len(), 720 * 1280);
+        // the muted slow clip at the end is silent
+        let vol = command(&tools.ffmpeg)
+            .args(["-hide_banner", "-ss", &format!("{:.2}", total - 1.5), "-i"])
+            .arg(&r.path)
+            .args(["-vn", "-af", "volumedetect", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&vol.stderr);
+        let max = log.lines().find_map(|l| l.split("max_volume:").nth(1)).and_then(|v| v.trim().trim_end_matches(" dB").parse::<f64>().ok()).unwrap_or(0.);
+        assert!(max < -50., "muted clip max volume {max} dB");
     }
 
     #[test]

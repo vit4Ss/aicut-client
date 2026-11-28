@@ -58,6 +58,8 @@ pub struct EditState {
     pub snap_at: Option<f64>,
     /// Extra height the user gave the player row by dragging the splitter (pixels, may be negative).
     pub top_extra: f32,
+    /// Properties pane tab: 0 镜头与旁白, 1 画面, 2 速度与声音.
+    pub prop_tab: usize,
     /// Pixels per second on the timeline.
     pub zoom: f32,
     pub history: tlops::History,
@@ -105,6 +107,7 @@ impl Default for EditState {
             drag_t: 0.,
             snap_at: None,
             top_extra: 0.,
+            prop_tab: 0,
             zoom: 80.,
             history: Default::default(),
             drag: None,
@@ -373,6 +376,34 @@ impl AicutApp {
         self.ed.sel_clip = Some(i);
         if let Some(start) = self.timeline().map(|tl| tlops::starts(tl)[i]) {
             self.ed.playhead = start + 0.05;
+        }
+        self.request_preview(cx);
+        cx.notify();
+    }
+
+    /// Change the picture / speed / sound settings of every selected clip as one undo step. Changing a clip
+    /// AI placed counts as reviewing it.
+    pub fn set_look(&mut self, label: &str, cx: &mut Context<Self>, f: impl Fn(&mut crate::core::model::ClipLook)) {
+        let sel = self.selected();
+        if sel.is_empty() {
+            return;
+        }
+        let keep = self.ed.playhead;
+        let first = sel[0];
+        let old_start = self.timeline().map(|tl| tlops::starts(tl)[first]).unwrap_or(0.);
+        let into = (keep - old_start).max(0.);
+        self.edit_timeline(label, cx, |tl| {
+            for &i in &sel {
+                if let Some(c) = tl.clips.get_mut(i) {
+                    f(&mut c.look);
+                    c.look.speed = c.look.speed(); // keep it in range
+                    c.by_ai = false;
+                }
+            }
+        });
+        // a speed change moves everything after it: keep the playhead in the first changed clip
+        if let Some((s, d)) = self.timeline().map(|tl| (tlops::starts(tl)[first], tl.clips[first].duration())) {
+            self.ed.playhead = s + into.min((d - 0.01).max(0.));
         }
         self.request_preview(cx);
         cx.notify();
@@ -818,6 +849,7 @@ impl AicutApp {
         let Some((src, _aid, at, out)) = self.ed.preview_want.take() else { return };
         let tools = self.tools.clone();
         let pool = self.ed.decoders.clone();
+        let look = self.timeline().and_then(|tl| tlops::clip_at(tl, self.ed.playhead).map(|(i, _)| tl.clips[i].look.clone())).unwrap_or_default();
         self.ed.preview_busy = true;
         enum Got {
             Decoded((u32, u32), Vec<u8>),
@@ -826,7 +858,10 @@ impl AicutApp {
         let job = cx.background_executor().spawn(async move {
             let decoded = pool.lock().map_err(|_| anyhow::anyhow!("decoder pool poisoned")).and_then(|mut p| p.frame_at(&src, at, 960));
             match decoded {
-                Ok(f) => Ok(Got::Decoded((f.width, f.height), f.bgra)),
+                Ok(mut f) => {
+                    crate::core::decode::apply_colour(&mut f.bgra, look.eq(), look.tint());
+                    Ok(Got::Decoded((f.width, f.height), f.bgra))
+                }
                 Err(e) => {
                     log::warn!("in-process decode failed, using ffmpeg: {e:#}");
                     if out.is_file() {

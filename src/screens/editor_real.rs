@@ -4,12 +4,12 @@
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
 use crate::app::{AicutApp, Page, Step};
-use crate::core::model::{Asset, AssetKind, Project};
+use crate::core::model::{Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project};
 use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::{Drag, Pick};
 use crate::screens::assets_real::input_box;
-use crate::screens::panels::{pane_header, prop_tabs, tool_icon, TRACK_HEAD};
+use crate::screens::panels::{pane_header, tool_icon, TRACK_HEAD};
 use crate::theme::Theme;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 
@@ -305,8 +305,9 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
     if let Some(f) = &app.ed.play_frame {
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Fill));
     } else if let Some(f) = &app.ed.scrub_frame {
-        // the source picture, filling the output frame like the export will (centre crop)
-        frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));
+        // the source picture, framed like the export will frame it (fill / whole picture, zoom, position)
+        let look = tlops::clip_at(tl, app.ed.playhead).map(|(i, _)| tl.clips[i].look.clone()).unwrap_or_default();
+        frame = framed(frame, f.clone(), &look, (w as f32 * k, h as f32 * k));
     } else if let Some(f) = &app.ed.preview {
         // Fill the output frame like the export will (centre crop).
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));
@@ -410,10 +411,13 @@ fn step_clip(app: &mut AicutApp, dir: i32, cx: &mut Context<AicutApp>) {
 
 fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let tl = &p.timeline;
-    let base = div().w(px(side_widths(window).1)).flex_none().flex().flex_col().bg(t.panel).border_l_1().border_color(t.line).child(prop_tabs(&["镜头与旁白"], 0, t));
+    let base = div().w(px(side_widths(window).1)).flex_none().flex().flex_col().bg(t.panel).border_l_1().border_color(t.line).child(clip_tabs(app, t, cx));
     let Some(i) = app.ed.sel_clip.filter(|i| *i < tl.clips.len()) else {
         return base.child(div().p(px(18.)).child(hint("在时间线上选一个镜头", t)));
     };
+    if app.ed.prop_tab > 0 {
+        return base.child(look_pane(app, &tl.clips[i], t, cx));
+    }
     let c = &tl.clips[i];
     let a = asset(p, &c.asset_id);
     let starts = tlops::starts(tl);
@@ -1074,4 +1078,166 @@ fn splitter(t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
             this.ed.drag = Some(Drag::Splitter { y0: f32::from(e.position.y), orig });
             cx.notify();
         }))
+}
+
+/// 镜头与旁白 / 画面 / 速度与声音.
+fn clip_tabs(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let mut row = div().h(px(40.)).flex_none().flex().gap(px(22.)).px(px(16.)).border_b_1().border_color(t.line);
+    for (k, name) in ["镜头与旁白", "画面", "速度与声音"].into_iter().enumerate() {
+        let on = app.ed.prop_tab == k;
+        row = row.child(
+            div()
+                .id(("prop-tab", k))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .text_size(px(13.))
+                .text_color(if on { t.text } else { t.text3 })
+                .border_b_2()
+                .border_color(if on { t.accent } else { gpui::transparent_black().into() })
+                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.ed.prop_tab = k;
+                    cx.notify();
+                })),
+        );
+    }
+    row
+}
+
+/// A row of choices for one clip setting; the current one is filled. `set` changes every selected clip.
+fn look_chips<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    opts: &[(&'static str, T)],
+    cur: T,
+    label: &'static str,
+    t: &Theme,
+    cx: &mut Context<AicutApp>,
+    set: fn(&mut ClipLook, T),
+) -> Div {
+    let mut r = div().flex().flex_wrap().gap(px(6.));
+    for (k, (name, v)) in opts.iter().copied().enumerate() {
+        let on = v == cur;
+        r = r.child(
+            div()
+                .id((id, k))
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .cursor_pointer()
+                .border_1()
+                .border_color(if on { t.accent } else { t.line })
+                .bg(if on { t.accent_soft } else { t.raised })
+                .text_color(if on { t.text } else { t.text2 })
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_look(label, cx, move |l| set(l, v)))),
+        );
+    }
+    r
+}
+
+/// −  value  + for a -1…1 setting.
+fn look_stepper(id: &'static str, cur: f64, label: &'static str, t: &Theme, cx: &mut Context<AicutApp>, set: fn(&mut ClipLook, f64)) -> Div {
+    let step = |sid: &'static str, text: &'static str, d: f64| {
+        div()
+            .id(sid)
+            .size(px(26.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .bg(t.raised)
+            .cursor_pointer()
+            .text_size(px(14.))
+            .child(text)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let next = ((cur + d) * 10.).round() / 10.;
+                this.set_look(label, cx, move |l| set(l, next.clamp(-1., 1.)))
+            }))
+    };
+    let _ = id;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(step(match id { "bri" => "bri-m", "con" => "con-m", _ => "sat-m" }, "−", -0.1))
+        .child(div().w(px(40.)).text_size(px(12.)).flex().justify_center().child(if cur.abs() < 0.05 { "0".to_string() } else { format!("{:+.0}", cur * 100.) }))
+        .child(step(match id { "bri" => "bri-p", "con" => "con-p", _ => "sat-p" }, "+", 0.1))
+}
+
+/// The 画面 and 速度与声音 tabs for the selected clip(s).
+fn look_pane(app: &AicutApp, c: &Clip, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let l = c.look.clone();
+    let n = app.selected().len();
+    let section = |title: &str| div().mt(px(6.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string());
+    let field = |name: &str, control: Div| div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(name.to_string())).child(control);
+    let mut body = div().id("look-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(12.)).px(px(18.)).py(px(12.));
+    if n > 1 {
+        body = body.child(hint(format!("改动会用到选中的 {n} 个镜头"), t));
+    }
+    if app.ed.prop_tab == 1 {
+        body = body
+            .child(section("画面"))
+            .child(field("方式", look_chips("fit", &[("填满画面", Fit::Fill), ("完整显示", Fit::Fit)], l.fit, "调整画面", t, cx, |l, v| l.fit = v)))
+            .child(hint(if l.fit == Fit::Fill { "横拍放进竖屏会裁掉两边，用「位置」选留哪一边" } else { "整个画面都在，上下用模糊的画面补齐" }, t))
+            .child(field("放大", look_chips("zoom", &[("不放大", 1.0), ("1.2 倍", 1.2), ("1.5 倍", 1.5), ("2 倍", 2.0)], l.zoom, "放大画面", t, cx, |l, v| l.zoom = v)))
+            .child(field("左右位置", look_chips("panx", &[("靠左", -1.0), ("居中", 0.0), ("靠右", 1.0)], l.pan_x, "调整位置", t, cx, |l, v| l.pan_x = v)))
+            .child(field("上下位置", look_chips("pany", &[("靠上", -1.0), ("居中", 0.0), ("靠下", 1.0)], l.pan_y, "调整位置", t, cx, |l, v| l.pan_y = v)))
+            .child(field(
+                "动效",
+                look_chips("motion", &[("无", Motion::None), ("推镜", Motion::PushIn), ("拉镜", Motion::PullOut), ("向左移", Motion::PanLeft), ("向右移", Motion::PanRight)], l.motion, "画面动效", t, cx, |l, v| l.motion = v),
+            ))
+            .child(section("调色"))
+            .child(field(
+                "滤镜",
+                look_chips("filter", &[("原色", Filter::None), ("明亮", Filter::Bright), ("清新", Filter::Fresh), ("暖色", Filter::Warm), ("电影感", Filter::Film)], l.filter, "滤镜", t, cx, |l, v| l.filter = v),
+            ))
+            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("亮度").child(look_stepper("bri", l.brightness, "调亮度", t, cx, |l, v| l.brightness = v)))
+            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("对比度").child(look_stepper("con", l.contrast, "调对比度", t, cx, |l, v| l.contrast = v)))
+            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("饱和度").child(look_stepper("sat", l.saturation, "调饱和度", t, cx, |l, v| l.saturation = v)));
+    } else {
+        let src = c.src_out - c.src_in;
+        body = body
+            .child(section("速度"))
+            .child(field(
+                "播放速度",
+                look_chips("speed", &[("0.5×", 0.5), ("0.75×", 0.75), ("1×", 1.0), ("1.25×", 1.25), ("1.5×", 1.5), ("2×", 2.0), ("3×", 3.0)], l.speed(), "变速", t, cx, |l, v| l.speed = v),
+            ))
+            .child(hint(format!("素材 {:.1} 秒，在成片里占 {:.1} 秒；声音跟着变速、不变调", src, c.duration()), t))
+            .child(section("声音"))
+            .child(field("原声", look_chips("vol", &[("静音", 0.0), ("小声", 0.5), ("原样", 1.0), ("大声", 1.5)], l.volume, "原声音量", t, cx, |l, v| l.volume = v)))
+            .child(field("淡入", look_chips("fin", &[("无", 0.0), ("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0)], l.fade_in, "淡入", t, cx, |l, v| l.fade_in = v)))
+            .child(field("淡出", look_chips("fout", &[("无", 0.0), ("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0)], l.fade_out, "淡出", t, cx, |l, v| l.fade_out = v)))
+            .child(hint("旁白和配乐在说话时的音量由「配乐」轨控制；这里只管镜头自己的声音", t));
+    }
+    if l != ClipLook::default() {
+        body = body.child(
+            div().mt(px(8.)).child(button("look-reset", "恢复默认", Some("undo"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.set_look("恢复默认", cx, |l| *l = ClipLook::default())))),
+        );
+    }
+    body
+}
+
+/// Place a source picture in an output frame of `size` the way the export's filtergraph does.
+fn framed(frame: Div, img_src: std::sync::Arc<gpui::RenderImage>, look: &ClipLook, size: (f32, f32)) -> Div {
+    let sz = img_src.size(0);
+    let (iw, ih) = (sz.width.0.max(1) as f32, sz.height.0.max(1) as f32);
+    let (fw, fh) = size;
+    let z = look.zoom.clamp(1., 3.) as f32;
+    let (px_, py_) = (((look.pan_x.clamp(-1., 1.) + 1.) / 2.) as f32, ((look.pan_y.clamp(-1., 1.) + 1.) / 2.) as f32);
+    let place = |k: f32| {
+        let (w, h) = (iw * k, ih * k);
+        img(img_src.clone()).absolute().left(px((fw - w) * px_)).top(px((fh - h) * py_)).w(px(w)).h(px(h))
+    };
+    match look.fit {
+        Fit::Fill => frame.child(place((fw / iw).max(fh / ih) * z)),
+        Fit::Fit => frame
+            // the export blurs a filled copy behind the picture; dimmed here
+            .child(img(img_src.clone()).size_full().object_fit(ObjectFit::Cover).opacity(0.45))
+            .child(place((fw / iw).min(fh / ih) * z)),
+    }
 }

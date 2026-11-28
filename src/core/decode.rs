@@ -232,6 +232,26 @@ fn rotate(src: Vec<u8>, w: u32, h: u32, deg: u32) -> (Vec<u8>, u32, u32) {
     }
 }
 
+/// The export's colour settings applied to a BGRA picture, closely enough for the still preview: eq's
+/// brightness / contrast on luma and saturation on colour, then the red / blue gains.
+pub fn apply_colour(bgra: &mut [u8], eq: Option<(f64, f64, f64)>, tint: Option<(f64, f64)>) {
+    if eq.is_none() && tint.is_none() {
+        return;
+    }
+    let (b, c, s) = eq.unwrap_or((0., 1., 1.));
+    let (rr, bb) = tint.unwrap_or((1., 1.));
+    let (b, c, s, rr, bb) = (b as f32, c as f32, s as f32, rr as f32, bb as f32);
+    for px in bgra.chunks_exact_mut(4) {
+        let (bl, g, r) = (px[0] as f32, px[1] as f32, px[2] as f32);
+        let y = 0.299 * r + 0.587 * g + 0.114 * bl;
+        let y2 = ((y / 255. - 0.5) * c + 0.5 + b) * 255.;
+        let f = |v: f32, gain: f32| ((y2 + (v - y) * s) * gain).clamp(0., 255.) as u8;
+        px[2] = f(r, rr);
+        px[1] = f(g, 1.);
+        px[0] = f(bl, bb);
+    }
+}
+
 /// A few open decoders, most recently used first (the clips around the playhead).
 pub struct Pool {
     open: VecDeque<Decoder>,

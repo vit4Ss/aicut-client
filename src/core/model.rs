@@ -345,11 +345,125 @@ pub struct Clip {
     /// timeline marks it until the user keeps it or edits it by hand.
     #[serde(default)]
     pub by_ai: bool,
+    /// Picture, speed and sound settings (属性面板 · 画面 / 速度 / 声音).
+    #[serde(default)]
+    pub look: ClipLook,
 }
 
 impl Clip {
+    /// Length on the timeline: the source piece played at the clip's speed.
     pub fn duration(&self) -> f64 {
-        (self.src_out - self.src_in).max(0.)
+        (self.src_out - self.src_in).max(0.) / self.look.speed()
+    }
+}
+
+/// How a clip's picture sits in the output frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    /// Fill the frame, cutting off what sticks out (default; 横拍转竖屏 crops the sides).
+    #[default]
+    Fill,
+    /// The whole picture, on a blurred copy of itself.
+    Fit,
+}
+
+/// Slow camera moves made from a still frame size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Motion {
+    #[default]
+    None,
+    /// 推镜: slowly closer.
+    PushIn,
+    /// 拉镜: slowly further.
+    PullOut,
+    PanLeft,
+    PanRight,
+}
+
+/// Colour presets (滤镜).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Filter {
+    #[default]
+    None,
+    /// 明亮
+    Bright,
+    /// 清新
+    Fresh,
+    /// 暖色
+    Warm,
+    /// 电影感
+    Film,
+}
+
+/// Per-clip settings. Defaults change nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipLook {
+    pub fit: Fit,
+    /// Extra zoom, 1–3.
+    pub zoom: f64,
+    /// Where the picture sits when it is bigger than the frame: -1 (left / top) … 1 (right / bottom).
+    pub pan_x: f64,
+    pub pan_y: f64,
+    pub motion: Motion,
+    /// Playback speed, 0.25–4 (1 = as shot).
+    pub speed: f64,
+    /// Original sound, 0 (muted) – 2.
+    pub volume: f64,
+    /// Sound fades at the clip's ends, seconds.
+    pub fade_in: f64,
+    pub fade_out: f64,
+    pub filter: Filter,
+    /// -1…1 each; 0 = unchanged.
+    pub brightness: f64,
+    pub contrast: f64,
+    pub saturation: f64,
+}
+
+impl Default for ClipLook {
+    fn default() -> Self {
+        Self { fit: Fit::Fill, zoom: 1., pan_x: 0., pan_y: 0., motion: Motion::None, speed: 1., volume: 1., fade_in: 0., fade_out: 0., filter: Filter::None, brightness: 0., contrast: 0., saturation: 0. }
+    }
+}
+
+impl ClipLook {
+    pub fn speed(&self) -> f64 {
+        if self.speed.is_finite() && self.speed > 0. {
+            self.speed.clamp(0.25, 4.)
+        } else {
+            1.
+        }
+    }
+
+    /// Brightness, contrast and saturation for FFmpeg's eq filter (preset + sliders), None when unchanged.
+    pub fn eq(&self) -> Option<(f64, f64, f64)> {
+        let (pb, pc, ps) = match self.filter {
+            Filter::None => (0., 0., 0.),
+            Filter::Bright => (0.06, 0.05, 0.1),
+            Filter::Fresh => (0.04, -0.02, 0.18),
+            Filter::Warm => (0.02, 0.06, 0.12),
+            Filter::Film => (-0.03, 0.18, -0.22),
+        };
+        let b = (pb + self.brightness * 0.25).clamp(-0.5, 0.5);
+        let c = (1. + pc + self.contrast * 0.5).clamp(0.3, 2.);
+        let s = (1. + ps + self.saturation).clamp(0., 2.5);
+        if b.abs() < 1e-6 && (c - 1.).abs() < 1e-6 && (s - 1.).abs() < 1e-6 {
+            None
+        } else {
+            Some((b, c, s))
+        }
+    }
+
+    /// Warm adds a colour shift on top of eq: (red gain, blue gain).
+    pub fn tint(&self) -> Option<(f64, f64)> {
+        match self.filter {
+            Filter::Warm => Some((1.06, 0.92)),
+            Filter::Film => Some((1.02, 0.96)),
+            _ => None,
+        }
     }
 }
 

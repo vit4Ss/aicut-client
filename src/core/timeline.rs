@@ -35,7 +35,7 @@ pub fn clip_at(tl: &Timeline, t: f64) -> Option<(usize, f64)> {
 
 /// Source time (in the clip's asset) shown at timeline time `t`.
 pub fn source_time_at(tl: &Timeline, t: f64) -> Option<(usize, f64)> {
-    clip_at(tl, t).map(|(i, off)| (i, (tl.clips[i].src_in + off).min(tl.clips[i].src_out)))
+    clip_at(tl, t).map(|(i, off)| (i, (tl.clips[i].src_in + off * tl.clips[i].look.speed()).min(tl.clips[i].src_out)))
 }
 
 /// Split the clip under timeline time `t`. Returns the index of the new right-hand clip.
@@ -46,26 +46,29 @@ pub fn split(tl: &mut Timeline, t: f64) -> Option<usize> {
     if off < MIN_CLIP || c.duration() - off < MIN_CLIP {
         return None;
     }
-    let cut = c.src_in + off;
+    let cut = c.src_in + off * c.look.speed();
     tl.clips[i].src_out = cut;
     let right = Clip { id: new_id("c"), src_in: cut, ..c };
     tl.clips.insert(i + 1, right);
     Some(i + 1)
 }
 
-/// Move the in point by `delta` seconds, staying inside the source and keeping MIN_CLIP. Returns the applied delta.
+/// Move the in point by `delta` timeline seconds (the source moves `delta × speed`), staying inside the source
+/// and keeping MIN_CLIP. Returns the applied source delta.
 pub fn trim_in(tl: &mut Timeline, i: usize, delta: f64, source_len: f64) -> f64 {
     let c = &mut tl.clips[i];
-    let new_in = (c.src_in + delta).clamp(0., (c.src_out - MIN_CLIP).max(0.)).min(source_len);
+    let sp = c.look.speed();
+    let new_in = (c.src_in + delta * sp).clamp(0., (c.src_out - MIN_CLIP * sp).max(0.)).min(source_len);
     let applied = new_in - c.src_in;
     c.src_in = new_in;
     applied
 }
 
-/// Move the out point by `delta` seconds, staying inside the source and keeping MIN_CLIP. Returns the applied delta.
+/// Move the out point by `delta` timeline seconds (see trim_in). Returns the applied source delta.
 pub fn trim_out(tl: &mut Timeline, i: usize, delta: f64, source_len: f64) -> f64 {
     let c = &mut tl.clips[i];
-    let new_out = (c.src_out + delta).clamp(c.src_in + MIN_CLIP, source_len.max(c.src_in + MIN_CLIP));
+    let sp = c.look.speed();
+    let new_out = (c.src_out + delta * sp).clamp(c.src_in + MIN_CLIP * sp, source_len.max(c.src_in + MIN_CLIP * sp));
     let applied = new_out - c.src_out;
     c.src_out = new_out;
     applied
@@ -83,7 +86,7 @@ pub fn shift(tl: &mut Timeline, i: usize, dir: i32) -> usize {
 
 /// Insert a piece of a source after clip `after` (None = at the end). Returns its index.
 pub fn insert(tl: &mut Timeline, after: Option<usize>, asset_id: &str, src_in: f64, src_out: f64) -> usize {
-    let c = Clip { id: new_id("c"), asset_id: asset_id.to_string(), src_in, src_out: src_out.max(src_in + MIN_CLIP), locked: false, ai: false, by_ai: false };
+    let c = Clip { id: new_id("c"), asset_id: asset_id.to_string(), src_in, src_out: src_out.max(src_in + MIN_CLIP), locked: false, ai: false, by_ai: false, look: Default::default() };
     let at = after.map(|i| (i + 1).min(tl.clips.len())).unwrap_or(tl.clips.len());
     tl.clips.insert(at, c);
     at
@@ -92,7 +95,7 @@ pub fn insert(tl: &mut Timeline, after: Option<usize>, asset_id: &str, src_in: f
 /// Replace what clip `i` shows, keeping its length when the new source is long enough.
 pub fn replace(tl: &mut Timeline, i: usize, asset_id: &str, seg_start: f64, seg_end: f64) {
     let c = &mut tl.clips[i];
-    let want = c.duration();
+    let want = c.src_out - c.src_in; // same source length: the clip keeps its timeline length at its speed
     let len = want.min((seg_end - seg_start).max(MIN_CLIP));
     let src_in = seg_start + ((seg_end - seg_start - len) / 2.).max(0.);
     c.asset_id = asset_id.to_string();
@@ -222,7 +225,7 @@ mod tests {
 
     fn tl(lens: &[(f64, f64)]) -> Timeline {
         Timeline {
-            clips: lens.iter().map(|(a, b)| Clip { id: new_id("c"), asset_id: "a".into(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false }).collect(),
+            clips: lens.iter().map(|(a, b)| Clip { id: new_id("c"), asset_id: "a".into(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false, look: Default::default() }).collect(),
             ..Default::default()
         }
     }
@@ -325,5 +328,21 @@ mod tests {
         assert_eq!((back.clips[0].src_out, label.as_str()), (1., "生成初剪"));
         assert_eq!(h.redo_label(), Some("生成初剪"));
         assert_eq!(h.redo(&back).unwrap().0.clips[0].src_out, 2.);
+    }
+
+    #[test]
+    fn speed_changes_timeline_length_not_the_source() {
+        let mut t = tl(&[(0., 4.), (10., 12.)]);
+        t.clips[0].look.speed = 2.;
+        assert_eq!(t.clips[0].duration(), 2.);
+        assert_eq!(starts(&t), vec![0., 2., 4.]);
+        // 1 s into the fast clip is 2 s into its source
+        assert_eq!(source_time_at(&t, 1.), Some((0, 2.)));
+        let r = split(&mut t, 1.).unwrap();
+        assert_eq!((t.clips[0].src_out, t.clips[r].src_in), (2., 2.));
+        assert_eq!(t.clips[r].look.speed, 2., "both halves keep the speed");
+        // trimming by 0.5 timeline seconds moves the source by 1 s
+        trim_out(&mut t, 0, -0.5, 100.);
+        assert_eq!(t.clips[0].src_out, 1.);
     }
 }
