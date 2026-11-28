@@ -186,11 +186,29 @@ impl AicutApp {
         let id = new_id("r");
         let cache = self.ref_cache(&id);
         self.stop_ref_play(cx);
-        self.rf.busy = Some("正在读取链接，由后端拆解镜头…".into());
+        self.rf.busy = Some("正在读取链接：抖音作品先下载到本机再拆解，其他链接由后端拆解…".into());
         self.rf.error = None;
         cx.notify();
         let job = cx.background_executor().spawn(async move {
-            let a = ai.read_reference(&link)?;
+            // 抖音: resolve through the backend (TikHub), download straight from the CDN and take it apart here,
+            // like a local file. Anything else goes to the backend's 参考片拆解.
+            match fetch_douyin(&remote, &link, &cache) {
+                Ok((path, v)) => {
+                    let tools = tools.ok_or_else(|| "找不到 FFmpeg，无法分析参考片".to_string())?;
+                    let mut r = refops::analyze_local(&tools, &path, &cache, &|_| {}).map_err(|e| format!("{e:#}"))?;
+                    r.id = id;
+                    if !v.title.trim().is_empty() {
+                        r.title = v.title.clone();
+                    }
+                    r.author = v.author.name.clone();
+                    r.platform = "抖音".into();
+                    r.link = Some(if v.link.is_empty() { link.clone() } else { v.link.clone() });
+                    return Ok(r);
+                }
+                Err(Some(msg)) => return Err(msg),
+                Err(None) => {}
+            }
+            let a = ai.read_reference(&link).map_err(|e| e.to_string())?;
             let preview = a.preview_url.clone();
             let mut r = refops::from_backend(a, &link);
             r.id = id;
@@ -213,7 +231,7 @@ impl AicutApp {
                     Err(e) => log::warn!("reference preview download failed: {e}"),
                 }
             }
-            Ok::<_, crate::ai::AiError>(r)
+            Ok::<_, String>(r)
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;
@@ -224,7 +242,7 @@ impl AicutApp {
                         app.inputs().ref_link.clone().update(cx, |i, cx| i.set_text("", cx));
                         app.adopt_reference(&pid, r, cx);
                     }
-                    Err(e) => app.rf.error = Some(e.to_string()),
+                    Err(e) => app.rf.error = Some(e),
                 }
                 cx.notify();
             })
@@ -688,4 +706,27 @@ impl AicutApp {
         self.rf.sel = shot;
         self.notify_user("已采用 AI 补镜，导出时这一镜会标注「AI 生成」", false, cx);
     }
+}
+
+
+/// A 抖音 link → the work's info and its video downloaded into `dir`. `Err(None)`: not a 抖音 link (let the
+/// backend take it apart); `Err(Some(why))`: it is one but could not be fetched.
+fn fetch_douyin(remote: &crate::ai::client::RemoteAi, link: &str, dir: &std::path::Path) -> Result<(PathBuf, crate::ai::types::OnlineVideo), Option<String>> {
+    use crate::ai::types::LinkResolveRequest;
+    use crate::ai::AiError;
+    let resp = match remote.resolve_links(&LinkResolveRequest { text: link.to_string(), links: Vec::new(), quality: "default".into() }) {
+        Ok(r) => r,
+        Err(AiError::Server { code, .. }) if code == "no_links" => return Err(None),
+        Err(e) => return Err(Some(e.to_string())),
+    };
+    let item = resp.items.into_iter().next().ok_or(None)?;
+    let video = match (item.ok, item.video) {
+        (true, Some(v)) => v,
+        _ => return Err(Some(item.error.map(|e| e.message).filter(|m| !m.is_empty()).unwrap_or_else(|| "暂时无法读取此链接".into()))),
+    };
+    let dl = video.download.clone().ok_or_else(|| Some("后端没有给下载地址".to_string()))?;
+    std::fs::create_dir_all(dir).map_err(|e| Some(e.to_string()))?;
+    let out = dir.join("source.mp4");
+    crate::core::download::fetch(&dl.url, &dl.headers, &out, &|_, _| {}, &AtomicBool::new(false)).map_err(|e| Some(format!("下载失败：{e:#}")))?;
+    Ok((out, video))
 }
