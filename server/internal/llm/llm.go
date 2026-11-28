@@ -15,6 +15,7 @@ import (
 	"net/textproto"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aicut/server/internal/providers"
 )
@@ -26,8 +27,11 @@ type Client struct {
 	AudioModel string // speech model for /audio/transcriptions; "" = no transcripts
 	// Prices for the cost page, USD per million tokens (0 = unknown).
 	PriceIn, PriceOut float64
-	HTTP              *http.Client
-	Rec               providers.Recorder
+	// Text-to-speech model for /audio/speech and its price in USD per million characters.
+	SpeechModel string
+	PriceChars  float64
+	HTTP        *http.Client
+	Rec         providers.Recorder
 }
 
 func New(base, key string, rec providers.Recorder) *Client {
@@ -263,4 +267,78 @@ func (c *Client) Check(ctx context.Context) (string, error) {
 		msg += "；口播识别模型 " + c.AudioModel + " 在第一次分析带声音的素材时才会用到"
 	}
 	return msg, nil
+}
+
+// Speech turns text into audio through /audio/speech (OpenAI-style). format: "wav" or "mp3".
+// Returns the audio and its content type.
+func (c *Client) Speech(ctx context.Context, text, voice string, speed float64, format string) ([]byte, string, error) {
+	body := map[string]any{"model": c.SpeechModel, "input": text, "voice": voice, "response_format": format}
+	if speed > 0 && speed != 1 {
+		body["speed"] = speed
+	}
+	raw, _ := json.Marshal(body)
+	start := time.Now()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+"/audio/speech", bytes.NewReader(raw))
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.Key)
+	resp, err := c.HTTP.Do(req)
+	status := 0
+	var audio []byte
+	if err == nil {
+		status = resp.StatusCode
+		audio, _ = io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		resp.Body.Close()
+	}
+	ok := err == nil && status/100 == 2 && len(audio) > 0
+	cost := float64(utf8.RuneCountInString(text)) * c.PriceChars / 1e6
+	c.Rec.Record(ctx, providers.Call{Provider: "speech", Endpoint: "speech " + c.SpeechModel, Status: status, OK: ok, Duration: time.Since(start), CostUSD: cost})
+	switch {
+	case err != nil:
+		if ctx.Err() != nil {
+			return nil, "", &Error{Message: "等配音服务回复超时了", Temporary: true}
+		}
+		return nil, "", &Error{Message: "连不上配音服务：" + err.Error(), Temporary: true}
+	case status/100 != 2:
+		return nil, "", statusErr(status, audio)
+	case len(audio) == 0:
+		return nil, "", &Error{Status: status, Message: "配音服务没有返回声音", Temporary: true}
+	}
+	ct := resp.Header.Get("Content-Type")
+	if strings.Contains(ct, "json") {
+		return nil, "", &Error{Status: status, Message: "配音服务返回的不是声音：" + strings.TrimSpace(string(audio[:min(len(audio), 200)]))}
+	}
+	return audio, ct, nil
+}
+
+// WAVSeconds reads the length of a PCM WAV file from its header (0 if it isn't one).
+func WAVSeconds(b []byte) float64 {
+	if len(b) < 12 || string(b[0:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
+		return 0
+	}
+	byteRate, dataLen := 0, -1
+	for i := 12; i+8 <= len(b); {
+		id, size := string(b[i:i+4]), int(uint32(b[i+4])|uint32(b[i+5])<<8|uint32(b[i+6])<<16|uint32(b[i+7])<<24)
+		switch id {
+		case "fmt ":
+			if i+16 <= len(b) {
+				byteRate = int(uint32(b[i+16]) | uint32(b[i+17])<<8 | uint32(b[i+18])<<16 | uint32(b[i+19])<<24)
+			}
+		case "data":
+			dataLen = len(b) - (i + 8)
+			if size > 0 && size < dataLen {
+				dataLen = size
+			}
+		}
+		if id == "data" {
+			break
+		}
+		i += 8 + size + size%2
+	}
+	if byteRate <= 0 || dataLen < 0 {
+		return 0
+	}
+	return float64(dataLen) / float64(byteRate)
 }

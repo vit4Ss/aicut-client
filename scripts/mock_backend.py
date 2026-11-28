@@ -176,6 +176,16 @@ class Handler(BaseHTTPRequestHandler):
             used = max(1, -(-int(asset.get("duration", 0)) // 60))
             return send_json(self, 200, {"segments": segs, "summary": "户外营地手冲咖啡：" + "、".join(x["label"] for x in segs[:4]),
                                          "transcript": lines, "model": "mock-1", "credits_used": used})
+        if self.path == "/v1/voice/synthesize":
+            # silence as long as the line would take to say (16 kHz mono 16-bit WAV)
+            import base64, io, wave
+            secs = max(0.5, len(req.get("text", "")) / 6)
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+                w.writeframes(b"\x00\x00" * int(16000 * secs))
+            return send_json(self, 200, {"audio_base64": base64.b64encode(buf.getvalue()).decode(), "format": "wav",
+                                         "duration": round(secs, 2), "credits_used": 2})
         if self.path == "/v1/voice/shorten":
             n = max(2, int(float(req.get("max_seconds", 2)) * 6))
             text = req.get("text", "")[: n - 1].rstrip("，,。") + "。"

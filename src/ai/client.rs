@@ -62,7 +62,6 @@ impl RemoteAi {
     pub fn plan_cut(&self, req: &PlanCutRequest) -> Result<PlanCutResponse, AiError> {
         self.post("cut/plan", req)
     }
-    #[allow(dead_code)]
     pub fn synthesize(&self, req: &SynthesizeRequest) -> Result<SynthesizeResponse, AiError> {
         self.post("voice/synthesize", req)
     }

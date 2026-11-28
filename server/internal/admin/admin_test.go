@@ -210,7 +210,7 @@ func TestAdminFlow(t *testing.T) {
 		}
 	}
 	c.json("GET", "/admin/api/vendors", nil, &vend)
-	if len(vend.Vendors) != 3 || vend.Vendors[0].Title != "TikHub" || vend.Vendors[0].Status != "未配置" || vend.Vendors[2].Name != "model" {
+	if len(vend.Vendors) != 4 || vend.Vendors[0].Title != "TikHub" || vend.Vendors[0].Status != "未配置" || vend.Vendors[2].Name != "model" {
 		t.Fatalf("vendors: %+v", vend)
 	}
 	if st, body := c.do("PUT", "/admin/api/vendors/pexels", map[string]any{"base": "ftp://x", "key": pexKey, "enabled": true}); st != http.StatusBadRequest || !strings.Contains(body, "接口地址要填完整的网址") {

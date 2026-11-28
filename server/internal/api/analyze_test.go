@@ -271,3 +271,55 @@ func TestVoiceShorten(t *testing.T) {
 		t.Fatalf("empty: %d", st)
 	}
 }
+
+// a 1-second 16 kHz mono 16-bit WAV
+func testWAV() []byte {
+	data := make([]byte, 32000)
+	h := []byte("RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x00\x7d\x00\x00")
+	return append(h, data...)
+}
+
+func TestVoiceSynthesize(t *testing.T) {
+	e := setup(t, "tk-test-key")
+	ctx := context.Background()
+	tts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		if r.URL.Path != "/v1/audio/speech" || r.Header.Get("Authorization") != "Bearer sk-tts" || body["voice"] != "anna" || body["model"] != "tts-1" || body["response_format"] != "wav" {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error": {"message": "bad request"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Write(testWAV())
+	}))
+	defer tts.Close()
+	var er errResp
+	req := map[string]any{"text": "三分钟现冲一杯热咖啡", "voice": "zh_female_natural", "speed": 1.0}
+	if st := e.do("POST", "/v1/voice/synthesize", req, &er); st != http.StatusServiceUnavailable {
+		t.Fatalf("without a voice service: %d", st)
+	}
+	if _, err := e.vend.Update(ctx, vendors.Speech, "test", vendors.Edit{Enabled: true, Base: tts.URL + "/v1", NewKey: "sk-tts",
+		Options: map[string]string{"model": "tts-1", "voice": "anna"}}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`update users set credits = 10`)
+	var res struct {
+		AudioBase64 string `json:"audio_base64"`
+		Format      string
+		Duration    float64
+		CreditsUsed int64 `json:"credits_used"`
+	}
+	if st := e.do("POST", "/v1/voice/synthesize", req, &res); st != http.StatusOK {
+		t.Fatalf("synthesize: %d", st)
+	}
+	if res.Format != "wav" || res.Duration != 1 || res.CreditsUsed != 2 || len(res.AudioBase64) < 1000 {
+		t.Fatalf("%s %v %d (%d bytes)", res.Format, res.Duration, res.CreditsUsed, len(res.AudioBase64))
+	}
+	if msg, err := e.vend.Check(ctx, vendors.Speech); err != nil || !strings.Contains(msg, "anna") {
+		t.Fatalf("check: %q %v", msg, err)
+	}
+	if st := e.do("POST", "/v1/voice/synthesize", map[string]any{"text": ""}, &er); st != http.StatusBadRequest {
+		t.Fatalf("empty: %d", st)
+	}
+}

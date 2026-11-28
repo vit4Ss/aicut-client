@@ -250,6 +250,27 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
         )
 }
 
+/// 「给 N 句旁白配音」 in the toolbar: lines with words and no audio yet (needs the backend).
+fn voice_all_button(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Option<gpui::Stateful<Div>> {
+    if !app.ai().is_remote() {
+        return None;
+    }
+    let tl = &app.project.as_ref()?.timeline;
+    if let Some(j) = &app.ed.voicing {
+        let done = j.total - j.queue.len();
+        return Some(button("voice-all", &format!("正在配音 {done}/{}…", j.total), Some("loader"), BtnKind::Ghost, BtnSize::Sm, t).opacity(0.7));
+    }
+    let ids: Vec<String> = tl.voice.iter().filter(|v| v.audio.is_none() && !v.text.trim().is_empty()).map(|v| v.id.clone()).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let price = app.online.pricing.as_ref().and_then(|p| p.quote("voice", ids.len() as f64)).filter(|c| *c > 0).map(|c| format!(" · 约 {c} 积分")).unwrap_or_default();
+    Some(
+        button("voice-all", &format!("给 {} 句旁白配音{price}", ids.len()), Some("mic"), BtnKind::Ghost, BtnSize::Sm, t)
+            .on_click(cx.listener(move |this, _, _, cx| this.voice_lines(ids.clone(), cx))),
+    )
+}
+
 // ---------------------------------------------------------------- player
 
 fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
@@ -409,6 +430,8 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
             let color = if v.text.trim().is_empty() { t.text3 } else if fits { t.green } else { t.amber };
             let msg = if v.text.trim().is_empty() {
                 "输入这句旁白".to_string()
+            } else if fits && v.audio.is_some() {
+                format!("已配音 {:.1} 秒，对得上画面", v.duration)
             } else if fits {
                 format!("约 {:.1} 秒，对得上画面", v.duration)
             } else {
@@ -438,6 +461,17 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                         .items_center()
                         .gap(px(8.))
                         .child(button("del-line", "删除这句", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_line(cx))));
+                    if remote && !v.text.trim().is_empty() {
+                        let id = v.id.clone();
+                        let voicing = app.ed.voicing.is_some();
+                        let price = app.online.pricing.as_ref().and_then(|p| p.quote("voice", 1.)).filter(|c| *c > 0).map(|c| format!(" · {c} 积分")).unwrap_or_default();
+                        let label = if voicing { "正在配音…".to_string() } else if v.audio.is_some() { format!("重新配音{price}") } else { format!("配音{price}") };
+                        row = row.child(
+                            button("voice-line", &label, Some(if voicing { "loader" } else { "mic" }), BtnKind::Secondary, BtnSize::Sm, t)
+                                .when(voicing, |b| b.opacity(0.6))
+                                .on_click(cx.listener(move |this, _, _, cx| this.voice_lines(vec![id.clone()], cx))),
+                        );
+                    }
                     if !fits && !v.text.trim().is_empty() && room >= 0.5 {
                         row = row.child(if remote {
                             button("shorten-line", &if busy { "正在改短…".to_string() } else { format!("AI 改短到 {:.1} 秒", room) }, Some(if busy { "loader" } else { "sparkles" }), BtnKind::Secondary, BtnSize::Sm, t)
@@ -727,6 +761,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                     button("regen-cut", if app.generating { "正在重新生成…" } else { "重新生成初剪" }, Some("refresh"), BtnKind::Ghost, BtnSize::Sm, t)
                         .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
                 )
+                .when_some(voice_all_button(app, t, cx), |d, b| d.child(b))
                 .child(hint(format!("{} 个镜头 · {:.1} 秒 · 快捷键：Delete 删除、Ctrl+B 分割、Ctrl+Z 撤销、←→ 逐帧、↑↓ 切镜头", tl.clips.len(), total), t).ml(px(8.))),
         )
         .child(

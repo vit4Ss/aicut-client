@@ -242,6 +242,12 @@ fn main() {
                                     app.ed_use_hit(0, false, cx);
                                 }
                             }
+                            // `--voice-all`: 配音 for every narration line without audio (CI, with the mock backend).
+                            if flags.iter().any(|f| f == "--voice-all") {
+                                app.go(Page::Workflow(Step::Editor), cx);
+                                let ids: Vec<String> = app.project.as_ref().map(|p| p.timeline.voice.iter().filter(|v| v.audio.is_none()).map(|v| v.id.clone()).collect()).unwrap_or_default();
+                                app.voice_lines(ids, cx);
+                            }
                             // `--play`: start preview playback in the editor (CI screenshot of a live frame).
                             if flags.iter().any(|f| f == "--play") {
                                 app.start_play(cx);

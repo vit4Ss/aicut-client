@@ -1,5 +1,6 @@
 //! Real editor actions on the root view: playhead, selection, ripple edits with undo, frame preview, narration lines.
 
+use base64::Engine as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,6 +49,15 @@ pub struct EditState {
     pub hits: Vec<crate::core::search::Hit>,
     /// 「AI 改短」 is running for this narration line.
     pub shortening: Option<usize>,
+    /// 配音 in progress: line ids still to voice, how many were asked, how many failed.
+    pub voicing: Option<VoiceJob>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct VoiceJob {
+    pub queue: Vec<String>,
+    pub total: usize,
+    pub failed: Vec<String>,
 }
 
 impl Default for EditState {
@@ -71,6 +81,7 @@ impl Default for EditState {
             search_q: Default::default(),
             hits: Vec::new(),
             shortening: None,
+            voicing: None,
         }
     }
 }
@@ -411,6 +422,83 @@ impl AicutApp {
                     Err(e) => app.notify_user(format!("AI 改短没有成功：{e}"), true, cx),
                 }
                 cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 配音: voice the given lines (by id) one after another through the backend. The audio goes into the
+    /// project folder (voice/<line id>.wav) and its real length replaces the estimate.
+    pub fn voice_lines(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if !self.ai().is_remote() {
+            return self.notify_user("配音要先在「设置 · AI 与云端」里连接后端", true, cx);
+        }
+        if self.ed.voicing.is_some() || ids.is_empty() {
+            return;
+        }
+        self.ed.voicing = Some(VoiceJob { total: ids.len(), queue: ids, failed: Vec::new() });
+        self.voice_next(cx);
+    }
+
+    fn voice_next(&mut self, cx: &mut Context<Self>) {
+        let Some(job) = self.ed.voicing.as_mut() else { return };
+        if job.queue.is_empty() {
+            let job = self.ed.voicing.take().unwrap_or_default();
+            let ok = job.total - job.failed.len();
+            self.refresh_account(cx);
+            if job.failed.is_empty() {
+                self.notify_user(format!("配音完成：{ok} 句。播放就能听到，导出时一起混进去"), false, cx);
+            } else {
+                self.notify_user(format!("配音完成 {ok} 句，{} 句没成功：{}", job.failed.len(), job.failed.join("；")), true, cx);
+            }
+            return cx.notify();
+        }
+        let id = job.queue.remove(0);
+        let (Some(p), crate::ai::Ai::Remote(remote)) = (self.project.clone(), self.ai()) else {
+            self.ed.voicing = None;
+            return;
+        };
+        let Some(line) = p.timeline.voice.iter().find(|v| v.id == id).cloned() else { return self.voice_next(cx) };
+        if line.text.trim().is_empty() {
+            return self.voice_next(cx);
+        }
+        let dir = self.store.project_dir(&p.id).join("voice");
+        let tools = self.tools.clone();
+        let task = cx.background_executor().spawn(async move {
+            let req = crate::ai::types::SynthesizeRequest { text: line.text.clone(), voice: "zh_female_natural".into(), speed: 1.0 };
+            let resp = remote.synthesize(&req).map_err(|e| e.to_string())?;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(resp.audio_base64.as_bytes()).map_err(|e| format!("声音数据不对：{e}"))?;
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let ext = if resp.format.is_empty() { "wav".to_string() } else { resp.format.clone() };
+            let path = dir.join(format!("{}.{ext}", line.id));
+            std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+            // measure it (exact even when the backend could not tell the length)
+            let secs = tools.as_ref().and_then(|t| crate::core::media::probe(t, &path).ok()).map(|i| i.duration).filter(|d| *d > 0.).unwrap_or(resp.duration);
+            Ok::<_, String>((path, secs, line.text))
+        });
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            this.update(cx, |app, cx| {
+                match r {
+                    Ok((path, secs, text)) => {
+                        // only if the line is still there with the same words
+                        app.edit_project(cx, |p| {
+                            if let Some(v) = p.timeline.voice.iter_mut().find(|v| v.id == id && v.text == text) {
+                                v.audio = Some(path);
+                                if secs > 0. {
+                                    v.duration = secs;
+                                }
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        if let Some(j) = app.ed.voicing.as_mut() {
+                            j.failed.push(e);
+                        }
+                    }
+                }
+                app.voice_next(cx);
             })
             .ok();
         })

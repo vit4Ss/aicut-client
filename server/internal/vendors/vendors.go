@@ -28,6 +28,7 @@ const (
 	TikHub = "tikhub"
 	Pexels = "pexels"
 	Model  = "model"
+	Speech = "speech"
 )
 
 // Vendor describes one service the server can call.
@@ -83,6 +84,21 @@ var Catalog = []Vendor{
 				Options: map[string]string{"vision_model": "gemini-2.5-flash"}},
 			{Name: "OpenAI", Base: "https://api.openai.com/v1", KeyURL: "https://platform.openai.com/api-keys",
 				Options: map[string]string{"vision_model": "gpt-4.1-mini", "audio_model": "whisper-1"}},
+		},
+	},
+	{
+		Name: Speech, Title: "配音", Use: "旁白配音（文字转语音）。服务商要支持 OpenAI 的 /audio/speech 接口",
+		DefaultBase: "https://api.openai.com/v1", KeyURL: "https://platform.openai.com/api-keys",
+		Fields: []Field{
+			{Key: "model", Label: "配音模型", Placeholder: "例如 gpt-4o-mini-tts", Required: true, Hint: "填服务商控制台里的语音合成模型名"},
+			{Key: "voice", Label: "音色", Placeholder: "例如 alloy", Required: true, Hint: "服务商的音色名，所有旁白都用它"},
+			{Key: "price_mchars", Label: "价格（美元 / 百万字符）", Placeholder: "0", Hint: "只用来在「成本和收入」里估算成本"},
+		},
+		Presets: []Preset{
+			{Name: "OpenAI", Base: "https://api.openai.com/v1", KeyURL: "https://platform.openai.com/api-keys",
+				Options: map[string]string{"model": "gpt-4o-mini-tts", "voice": "alloy"}},
+			{Name: "硅基流动（CosyVoice）", Base: "https://api.siliconflow.cn/v1", KeyURL: "https://cloud.siliconflow.cn/account/ak",
+				Options: map[string]string{"model": "FunAudioLLM/CosyVoice2-0.5B", "voice": "FunAudioLLM/CosyVoice2-0.5B:anna"}},
 		},
 	},
 }
@@ -164,6 +180,7 @@ func New(pool *pgxpool.Pool, box *secrets.Box, rec providers.Recorder) *Store {
 		TikHub: {Timeout: 60 * time.Second},
 		Pexels: {Timeout: 30 * time.Second},
 		Model:  {Timeout: 120 * time.Second},
+		Speech: {Timeout: 60 * time.Second},
 	}}
 }
 
@@ -390,6 +407,23 @@ func (s *Store) modelClient(st Setting) *llm.Client {
 	return c
 }
 
+// SpeechClient returns the 配音 client and its voice, or nil when it is off or not set up.
+func (s *Store) SpeechClient(ctx context.Context) (*llm.Client, string, error) {
+	st, err := s.Get(ctx, Speech)
+	if err != nil || !st.Ready() {
+		return nil, "", err
+	}
+	return s.speechClient(st), st.Opt("voice"), nil
+}
+
+func (s *Store) speechClient(st Setting) *llm.Client {
+	c := llm.New(st.URL(), st.Key, s.Rec)
+	c.HTTP = s.http[Speech]
+	c.SpeechModel = st.Opt("model")
+	c.PriceChars, _ = strconv.ParseFloat(st.Opt("price_mchars"), 64)
+	return c
+}
+
 func (s Setting) concurrency() int {
 	n, err := strconv.Atoi(s.Opt("concurrency"))
 	if err != nil || n < 1 {
@@ -419,6 +453,12 @@ func (s *Store) Check(ctx context.Context, name string) (string, error) {
 		return c.Check(ctx)
 	case Model:
 		return s.modelClient(st).Check(ctx)
+	case Speech:
+		audio, _, err := s.speechClient(st).Speech(ctx, "你好，这是配音测试。", st.Opt("voice"), 1, "wav")
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Key 可用，%s 用音色 %s 合成了 %d KB 的声音", st.Opt("model"), st.Opt("voice"), len(audio)/1024), nil
 	}
 	return "", fmt.Errorf("unknown vendor %q", name)
 }
