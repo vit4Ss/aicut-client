@@ -714,7 +714,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
             .bg(t.raised)
             .child(div().flex_none().text_color(t.text3).child("还没有配乐"))
             .child(link("music-pick", "选择本地音乐").on_click(cx.listener(|this, _, _, cx| this.pick_music(cx))))
-            .child(div().min_w_0().truncate().text_color(t.text3).child("连接后端后也可以 AI 生成")),
+            .child(div().min_w_0().truncate().text_color(t.text3).child("说话时会自动压低，导出时混进去")),
     };
     content = content.child(lane);
     // playhead
