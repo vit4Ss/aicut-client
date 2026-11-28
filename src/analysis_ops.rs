@@ -233,12 +233,12 @@ impl AicutApp {
                             t.refunded = true;
                         });
                         let title = app.lib.get(&item_id).map(|i| i.title().to_string()).unwrap_or_default();
-                        app.notify_user(format!("「{title}」AI 分析没有成功：{e}"), true, cx);
+                        app.notify_tasks(format!("「{title}」AI 分析没有成功：{e}"), true, cx);
                     }
                 }
                 app.refresh_account(cx);
                 if !app.online.tasks.iter().any(|t| t.kind == TaskKind::Analyze && t.state.active()) {
-                    app.notify_user("AI 分析完成，现在可以按画面搜索了", false, cx);
+                    app.notify_tasks("AI 分析完成，现在可以按画面搜索了", false, cx);
                 }
                 app.kick_ai_analysis(cx);
             })

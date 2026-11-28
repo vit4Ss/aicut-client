@@ -620,7 +620,7 @@ impl AicutApp {
                     t.detail = format!("失败：{msg}");
                 });
                 let title = self.online.tasks.iter().find(|t| t.id == id).map(|t| t.title.clone()).unwrap_or_default();
-                self.notify_user(format!("「{title}」下载失败：{msg}"), true, cx);
+                self.notify_tasks(format!("「{title}」下载失败：{msg}"), true, cx);
                 return;
             }
         };
@@ -677,7 +677,7 @@ impl AicutApp {
         }
         self.kick_lib_analysis(cx);
         if self.active_tasks() == 0 {
-            self.notify_user("下载完成，已加入素材库", false, cx);
+            self.notify_tasks("下载完成，已加入素材库", false, cx);
         }
         cx.notify();
     }

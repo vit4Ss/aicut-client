@@ -382,7 +382,21 @@ impl Render for AicutApp {
                         .gap(px(8.))
                         .text_size(px(13.))
                         .child(crate::ui::icon(if n.error { "alert" } else { "check_circle" }, 16., if n.error { t.amber } else { t.green }))
-                        .child(n.text),
+                        .child(n.text)
+                        .when(n.tasks, |d| {
+                            d.child(
+                                div()
+                                    .id("notice-tasks")
+                                    .ml(px(6.))
+                                    .cursor_pointer()
+                                    .text_color(t.accent)
+                                    .child("查看")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.notice = None;
+                                        this.open(Overlay::Tasks, cx);
+                                    })),
+                            )
+                        }),
                 )
         });
         div()

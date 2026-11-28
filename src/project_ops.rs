@@ -42,6 +42,10 @@ pub struct Inputs {
 pub struct Notice {
     pub text: String,
     pub error: bool,
+    /// Show 「查看」, which opens the 任务中心.
+    pub tasks: bool,
+    /// Tells this notice's timer from a later one's.
+    pub id: u64,
 }
 
 impl AicutApp {
@@ -182,13 +186,26 @@ impl AicutApp {
     }
 
     pub fn notify_user(&mut self, text: impl Into<String>, error: bool, cx: &mut Context<Self>) {
-        self.notice = Some(Notice { text: text.into(), error });
+        self.show_notice(text.into(), error, false, cx);
+    }
+
+    /// A notice about finished background work, with 「查看」 to open the 任务中心.
+    pub fn notify_tasks(&mut self, text: impl Into<String>, error: bool, cx: &mut Context<Self>) {
+        self.show_notice(text.into(), error, true, cx);
+    }
+
+    fn show_notice(&mut self, text: String, error: bool, tasks: bool, cx: &mut Context<Self>) {
+        let id = self.notice.as_ref().map(|n| n.id + 1).unwrap_or(1);
+        self.notice = Some(Notice { text, error, tasks, id });
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
+            cx.background_executor().timer(Duration::from_secs(if error { 9 } else { 6 })).await;
             this.update(cx, |app, cx| {
-                app.notice = None;
-                cx.notify();
+                // a newer notice keeps its own time
+                if app.notice.as_ref().is_some_and(|n| n.id == id) {
+                    app.notice = None;
+                    cx.notify();
+                }
             })
             .ok();
         })
