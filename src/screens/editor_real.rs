@@ -4,7 +4,7 @@
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
 use crate::app::{AicutApp, Page, Step};
-use crate::core::model::{Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project, Transition, TransitionKind};
+use crate::core::model::{Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project, TextItem, TextStyle, Transition, TransitionKind};
 use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::{Drag, Pick};
@@ -312,6 +312,13 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
         // Fill the output frame like the export will (centre crop).
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));
     }
+    // 文字轨 at the playhead (playback frames already have them burnt in)
+    if app.ed.play_frame.is_none() {
+        let (fw, fh) = (w as f32 * k, h as f32 * k);
+        for item in tl.texts.iter().filter(|x| app.ed.playhead >= x.start && app.ed.playhead <= x.end() && !x.text.trim().is_empty()) {
+            frame = frame.child(text_overlay(item, (fw, fh), app.ed.sel_text.is_some_and(|s| tl.texts.get(s).is_some_and(|x| x.id == item.id)), t));
+        }
+    }
     // AI-generated shots are marked like the export marks them.
     if tlops::clip_at(tl, app.ed.playhead).is_some_and(|(i, _)| tl.clips[i].ai) {
         frame = frame.child(badge("AI 生成").absolute().right(px(6.)).top(px(6.)));
@@ -415,6 +422,9 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
     let Some(i) = app.ed.sel_clip.filter(|i| *i < tl.clips.len()) else {
         return base.child(div().p(px(18.)).child(hint("在时间线上选一个镜头", t)));
     };
+    if let Some(k) = app.ed.sel_text.filter(|k| *k < tl.texts.len()) {
+        return base.child(text_pane(app, &tl.texts[k], window, t, cx));
+    }
     if let Some(ti) = app.ed.sel_transition.filter(|ti| *ti > 0 && *ti < tl.clips.len()) {
         return base.child(transition_pane(p, ti, t, cx));
     }
@@ -625,8 +635,8 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
     let total = tl.duration();
     let width = (total as f32 * z + 80.).max(1408. - TRACK_HEAD);
     let x = |s: f64| s as f32 * z;
-    let (ys, yv, yo, ym) = (30., 64., 140., 186.);
-    let (hs, hv, ho, hm) = (28., 68., 38., 32.);
+    let (yt, ys, yv, yo, ym) = (30., 60., 94., 170., 216.);
+    let (ht, hs, hv, ho, hm) = (24., 28., 68., 38., 32.);
     let end = ym + hm;
     let starts = tlops::starts(tl);
 
@@ -655,6 +665,64 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 this.set_playhead(t, cx);
             })),
     );
+    // 文字轨: drag to move, drag the right end to change the length
+    for (k, item) in tl.texts.iter().enumerate() {
+        let w = ((item.duration as f32) * z - 2.).max(10.);
+        let sel = app.ed.sel_text == Some(k);
+        let (fg, plate) = item.style.colours();
+        let tint = plate.unwrap_or(fg);
+        content = content
+            .child(
+                div()
+                    .id(("text", k))
+                    .absolute()
+                    .left(px(x(item.start) + 1.))
+                    .top(px(yt))
+                    .w(px(w))
+                    .h(px(ht))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(5.))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .bg(t.raised)
+                    .border_l_4()
+                    .border_color(gpui::rgb(tint))
+                    .when(sel, |d| d.border_2().border_color(t.accent))
+                    .text_size(px(11.))
+                    .text_color(t.text2)
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.pick_text(k, cx);
+                        let start = this.project.as_ref().and_then(|p| p.timeline.texts.get(k)).map(|x| x.start).unwrap_or(0.);
+                        this.start_drag(Drag::Text { idx: k, x0: f32::from(e.position.x), orig: start, moving: false }, cx);
+                    }))
+                    .when(item.by_ai, |d| d.child(icon("sparkles", 10., t.amber)))
+                    .child(icon("type", 10., t.text3))
+                    .child(div().flex_1().min_w_0().truncate().child(item.text.clone())),
+            )
+            .when(sel, |d| {
+                d.child(
+                    div()
+                        .id(("text-end", k))
+                        .absolute()
+                        .left(px(x(item.end()) - 5.))
+                        .top(px(yt))
+                        .w(px(8.))
+                        .h(px(ht))
+                        .rounded(px(3.))
+                        .bg(t.accent)
+                        .cursor(gpui::CursorStyle::ResizeLeftRight)
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let dur = this.project.as_ref().and_then(|p| p.timeline.texts.get(k)).map(|x| x.duration).unwrap_or(1.);
+                            this.start_drag(Drag::TextEnd { idx: k, x0: f32::from(e.position.x), orig: dur, moving: false }, cx);
+                        })),
+                )
+            });
+    }
     // subtitles (narration text)
     for (li, v) in tl.voice.iter().enumerate() {
         let w = (v.duration.max(0.4) as f32 * z - 2.).max(8.);
@@ -858,6 +926,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
         .w(px(TRACK_HEAD))
         .flex_none()
         .h_full()
+        .child(head("type", yt, ht))
         .child(head("text", ys, hs))
         .child(head("film", yv, hv))
         .child(head("mic", yo, ho))
@@ -892,6 +961,8 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 .child(div().id("tb-split").cursor_pointer().child(tool_icon("scissors", false, t)).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
                 .child(div().id("tb-del").cursor_pointer().child(tool_icon("trash", false, t)).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
                 .child(div().id("tb-lock").cursor_pointer().child(tool_icon("lock", false, t)).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
+                .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
+                .child(button("tb-text", "文字", Some("type"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.add_text(TextStyle::Title, cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
                 .child(
                     button("regen-cut", if app.generating { "正在重新生成…" } else { "重新生成初剪" }, Some("refresh"), BtnKind::Ghost, BtnSize::Sm, t)
@@ -1015,7 +1086,13 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         .size_full()
         .flex()
         .flex_col()
-        .on_action(cx.listener(|this, _: &DeleteClip, _, cx| this.delete_selected(cx)))
+        .on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
+            if this.ed.sel_text.is_some() {
+                this.delete_text(cx)
+            } else {
+                this.delete_selected(cx)
+            }
+        }))
         .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
         .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
         .on_action(cx.listener(|this, _: &Split, _, cx| this.split_at_playhead(cx)))
@@ -1340,4 +1417,110 @@ fn transition_pane(p: &Project, i: usize, t: &Theme, cx: &mut Context<AicutApp>)
             cx.notify();
         }))),
     )
+}
+
+/// A text item drawn over the player like the export draws it (size from the frame height).
+fn text_overlay(item: &TextItem, frame: (f32, f32), selected: bool, t: &Theme) -> Div {
+    let (fw, fh) = frame;
+    let size = (fh * (item.style.size() * item.scale.clamp(0.4, 3.)) as f32).max(6.);
+    let (_, plate) = item.style.colours();
+    let mut label = div()
+        .px(px(if plate.is_some() { size * 0.35 } else { 0. }))
+        .py(px(if plate.is_some() { size * 0.2 } else { 0. }))
+        .rounded(px(2.))
+        .text_size(px(size))
+        .line_height(px(size * 1.25))
+        .font_weight(FontWeight::BOLD)
+        .text_color(gpui::rgb(item.text_color()))
+        .child(item.text.trim().to_string());
+    if let Some(pc) = plate {
+        label = label.bg(gpui::rgb(pc));
+    }
+    if selected {
+        label = label.border_1().border_color(t.accent);
+    }
+    // centred on (x, y): a full-width row at y, shifted by x
+    let dx = (item.x.clamp(0., 1.) as f32 - 0.5) * fw * 2.;
+    div()
+        .absolute()
+        .left(px(dx.min(0.)))
+        .right(px((-dx).min(0.)))
+        .top(px(fh * item.y.clamp(0., 1.) as f32 - size * 0.8))
+        .flex()
+        .justify_center()
+        .child(label)
+}
+
+/// 文字 properties: words, style, size, colour, position, length.
+fn text_pane(app: &AicutApp, item: &TextItem, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let chip = |id: (&'static str, usize), name: &'static str, on: bool| {
+        div()
+            .id(id)
+            .h(px(28.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if on { t.accent } else { t.line })
+            .bg(if on { t.accent_soft } else { t.raised })
+            .text_color(if on { t.text } else { t.text2 })
+            .child(name)
+    };
+    let field = |name: &str, control: Div| div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(name.to_string())).child(control);
+    let mut styles = div().flex().flex_wrap().gap(px(6.));
+    for (n, st) in [TextStyle::Title, TextStyle::Price, TextStyle::Point, TextStyle::Plain].into_iter().enumerate() {
+        styles = styles.child(chip(("tx-st", n), st.label(), item.style == st).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字样式", cx, |x| x.style = st))));
+    }
+    let mut sizes = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("小", 0.75), ("中", 1.0), ("大", 1.35), ("特大", 1.8)].into_iter().enumerate() {
+        sizes = sizes.child(chip(("tx-sz", n), name, (item.scale - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字大小", cx, |x| x.scale = v))));
+    }
+    let mut colours = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("默认", None), ("白", Some(0xffffff)), ("黄", Some(0xffd43b)), ("红", Some(0xe5322d)), ("黑", Some(0x1a1a1a))].into_iter().enumerate() {
+        colours = colours.child(chip(("tx-col", n), name, item.color == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字颜色", cx, |x| x.color = v))));
+    }
+    let mut ys = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("顶部", 0.12), ("偏上", 0.25), ("中间", 0.5), ("偏下", 0.66), ("底部", 0.85)].into_iter().enumerate() {
+        ys = ys.child(chip(("tx-y", n), name, (item.y - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字位置", cx, |x| x.y = v))));
+    }
+    let mut xs = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("靠左", 0.3), ("居中", 0.5), ("靠右", 0.7)].into_iter().enumerate() {
+        xs = xs.child(chip(("tx-x", n), name, (item.x - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字位置", cx, |x| x.x = v))));
+    }
+    let mut durs = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("1 秒", 1.0), ("2 秒", 2.0), ("3 秒", 3.0), ("5 秒", 5.0)].into_iter().enumerate() {
+        durs = durs.child(chip(("tx-d", n), name, (item.duration - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("调整文字时长", cx, |x| x.duration = v))));
+    }
+    div()
+        .id("tx-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(18.))
+        .py(px(12.))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("文字 · {:.1}–{:.1} 秒", item.start, item.end())))
+        .child(input_box(&app.inputs().text_item, 36., window, cx, t))
+        .child(field("样式", styles))
+        .child(field("大小", sizes))
+        .child(field("颜色", colours))
+        .child(field("上下位置", ys))
+        .child(field("左右位置", xs))
+        .child(field("显示多久", durs))
+        .child(hint("在时间线上拖动文字块改开始时间，拖右边的手柄改长短；Delete 删除", t))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(button("tx-del", "删除文字", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_text(cx))))
+                .child(button("tx-back", "回到镜头属性", Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+                    this.ed.sel_text = None;
+                    cx.notify();
+                }))),
+        )
 }

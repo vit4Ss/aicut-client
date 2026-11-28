@@ -57,6 +57,10 @@ pub fn from_time(p: &Project, t0: f64) -> Project {
         v.start -= shift;
     }
     tl.voice.retain(|v| v.start + v.duration.max(0.5) > 0.);
+    for x in &mut tl.texts {
+        x.start -= shift;
+    }
+    tl.texts.retain(|x| x.end() > 0.);
     q
 }
 

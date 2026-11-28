@@ -12,6 +12,8 @@ use anyhow::{bail, Context as _, Result};
 
 use super::media::{command, Tools};
 use super::model::{AssetKind, ClipLook, Fit, Motion, Project, Transition, TransitionKind};
+#[cfg(test)]
+use super::model::{TextItem, TextStyle};
 
 #[derive(Clone, Debug)]
 pub struct ExportOptions {
@@ -428,6 +430,38 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
     let mut video_out = None;
     if o.video {
         let mut vlast = "vc".to_string();
+        // 文字轨 over the picture, under the subtitles
+        let texts: Vec<_> = tl.texts.iter().filter(|x| !x.text.trim().is_empty() && x.start < total).collect();
+        if !texts.is_empty() {
+            let font = subtitle_font().context("找不到中文字体，无法把文字画到画面上")?;
+            let mut chain = format!("[{vlast}]");
+            for (k, x) in texts.iter().enumerate() {
+                let tf = work.join(format!("text_{k}.txt"));
+                std::fs::write(&tf, x.text.trim())?;
+                let size = (h as f64 * x.style.size() * x.scale.clamp(0.4, 3.)).round().max(12.);
+                let (_, plate) = x.style.colours();
+                let deco = match plate {
+                    Some(pc) => format!("box=1:boxcolor=0x{pc:06x}:boxborderw={}", (size * 0.35).round() as u32),
+                    None => format!("borderw={}:bordercolor=black@0.85", (size * 0.08).round().max(2.) as u32),
+                };
+                chain.push_str(&format!(
+                    "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:fontcolor=0x{:06x}:{deco}:line_spacing={}:x=w*{:.4}-text_w/2:y=h*{:.4}-text_h/2:enable='between(t,{:.3},{:.3})',",
+                    filter_escape(&font.to_string_lossy()),
+                    filter_escape(&tf.to_string_lossy()),
+                    size as u32,
+                    x.text_color(),
+                    (size * 0.25).round() as u32,
+                    x.x.clamp(0., 1.),
+                    x.y.clamp(0., 1.),
+                    x.start,
+                    x.end().min(total),
+                ));
+            }
+            chain.pop();
+            chain.push_str("[vtx];");
+            graph.push_str(&chain);
+            vlast = "vtx".to_string();
+        }
         let cues = if o.subtitles { cues(p) } else { Vec::new() };
         if !cues.is_empty() {
             let font = subtitle_font().context("找不到中文字体，无法把字幕烧录到画面（可以只导出 SRT）")?;
@@ -693,6 +727,32 @@ mod tests {
             assert!((f.iter().product::<f64>() - sp).abs() < 1e-9, "{sp}: {f:?}");
         }
         assert!(atempo(1.0).is_empty());
+    }
+
+    /// Text items are drawn where and when they say: the frame differs from one without them at the text's
+    /// place while it shows, and nowhere else.
+    #[test]
+    fn texts_are_drawn_over_the_picture() {
+        let Ok(tools) = Tools::locate() else { return };
+        if subtitle_font().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = make_project(dir.path(), &tools);
+        p.timeline.voice.clear();
+        let opts = |out: PathBuf| ExportOptions { out, resolution: Resolution::P720, fps: 30, burn_subtitles: false, write_srt: false, loudnorm: false };
+        let plain = export(&tools, &p, &opts(dir.path().join("plain.mp4")), &dir.path().join("w0"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        let mut price = TextItem::new(TextStyle::Price, 0.5, "到手价 ¥99 100%");
+        price.y = 0.62;
+        p.timeline.texts = vec![price, TextItem::new(TextStyle::Title, 3.0, "周末上山")];
+        let with = export(&tools, &p, &opts(dir.path().join("text.mp4")), &dir.path().join("w1"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        let gray = |f: &Path, at: &str| {
+            command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-ss", at, "-i"]).arg(f).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).output().unwrap().stdout
+        };
+        let (a, b) = (gray(&with.path, "1.0"), gray(&plain.path, "1.0"));
+        let rows = |y0: usize, y1: usize| (720 * y0..720 * y1).filter(|&i| (a[i] as i32 - b[i] as i32).abs() > 40).count();
+        assert!(rows(740, 850) > 3000, "price tag drawn around y = 0.62: {}", rows(740, 850));
+        assert!(rows(0, 400) < 300, "title not shown yet at 1 s: {}", rows(0, 400));
     }
 
     /// 叠化 / 推移 borrow footage past the cut and 闪白 / 黑场 fade through a colour, all without changing

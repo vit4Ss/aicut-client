@@ -278,6 +278,20 @@ fn main() {
                                 app.set_transition(1, Some(crate::core::model::Transition { kind: crate::core::model::TransitionKind::Dissolve, dur: 0.8 }), false, cx);
                                 app.pick_transition(1, cx);
                             }
+                            // `--ed-text`: a title and a price tag on the timeline, the price tag selected (CI)
+                            if flags.iter().any(|f| f == "--ed-text") {
+                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.set_playhead(0.3, cx);
+                                app.add_text(crate::core::model::TextStyle::Title, cx);
+                                app.set_text_content("周末上山 咖啡也不将就".into(), cx);
+                                app.set_playhead(0.6, cx);
+                                app.add_text(crate::core::model::TextStyle::Price, cx);
+                                app.set_text_content("到手价 ¥99".into(), cx);
+                                let i = app.ed.sel_text;
+                                if let Some(i) = i {
+                                    app.pick_text(i, cx);
+                                }
+                            }
                             if flags.iter().any(|f| f == "--ed-select-all") {
                                 app.go(Page::Workflow(Step::Editor), cx);
                                 app.select_all(cx);

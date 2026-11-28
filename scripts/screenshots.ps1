@@ -84,6 +84,7 @@ Shot 'editor-multi-dark' @('--theme', 'dark', '--open-latest', '--ed-select-all'
 Shot 'editor-speed-light' @('--theme', 'light', '--open-latest', '--ed-tab', '2') 8
 Shot 'editor-look-dark' @('--theme', 'dark', '--open-latest', '--ed-look') 10
 Shot 'editor-transition-light' @('--theme', 'light', '--open-latest', '--ed-transition') 8
+Shot 'editor-text-dark' @('--theme', 'dark', '--open-latest', '--ed-text') 8
 Shot 'editor-look-playing-dark' @('--theme', 'dark', '--open-latest', '--play') 8
 Shot 'settings-ai-dark' @('--theme', 'dark', '--screen', 'settings-ai') 8
 Shot 'settings-general-light' @('--theme', 'light', '--screen', 'settings') 8

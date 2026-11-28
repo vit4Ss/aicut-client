@@ -28,6 +28,9 @@ pub enum Drag {
     Line { line: usize, x0: f32, orig: f64, moving: bool },
     /// The bar between the player and the timeline; `orig` = the player row's height then.
     Splitter { y0: f32, orig: f32 },
+    /// A text item moved along the timeline (`orig` = its start) or made longer / shorter (`orig` = its length).
+    Text { idx: usize, x0: f32, orig: f64, moving: bool },
+    TextEnd { idx: usize, x0: f32, orig: f64, moving: bool },
 }
 
 /// How a click on a clip changes the selection.
@@ -62,6 +65,8 @@ pub struct EditState {
     pub prop_tab: usize,
     /// The cut whose 转场 the properties pane shows (index of the clip after it).
     pub sel_transition: Option<usize>,
+    /// The text item the properties pane shows.
+    pub sel_text: Option<usize>,
     /// Pixels per second on the timeline.
     pub zoom: f32,
     pub history: tlops::History,
@@ -111,6 +116,7 @@ impl Default for EditState {
             top_extra: 0.,
             prop_tab: 0,
             sel_transition: None,
+            sel_text: None,
             zoom: 80.,
             history: Default::default(),
             drag: None,
@@ -216,6 +222,7 @@ impl AicutApp {
             return;
         }
         self.ed.sel_transition = None;
+        self.ed.sel_text = None;
         match how {
             Pick::One => self.ed.sel_more.clear(),
             Pick::Toggle => {
@@ -413,9 +420,84 @@ impl AicutApp {
         cx.notify();
     }
 
+    /// 「文字」: a new text item of `style` at the playhead, selected with its words ready to type.
+    pub fn add_text(&mut self, style: crate::core::model::TextStyle, cx: &mut Context<Self>) {
+        let at = self.ed.playhead;
+        let total = self.timeline().map(|t| t.duration()).unwrap_or(0.);
+        if total <= 0. {
+            return;
+        }
+        let words = match style {
+            crate::core::model::TextStyle::Title => "输入标题",
+            crate::core::model::TextStyle::Price => "到手价 ¥99",
+            crate::core::model::TextStyle::Point => "输入卖点",
+            crate::core::model::TextStyle::Plain => "输入文字",
+        };
+        let mut item = crate::core::model::TextItem::new(style, at.min((total - 0.5).max(0.)), words);
+        item.duration = item.duration.min(total - item.start).max(0.3);
+        let mut idx = 0;
+        self.edit_timeline("添加文字", cx, |tl| {
+            tl.texts.push(item);
+            idx = tl.texts.len() - 1;
+        });
+        self.pick_text(idx, cx);
+    }
+
+    pub fn pick_text(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(item) = self.timeline().and_then(|t| t.texts.get(i)).cloned() else { return };
+        self.ed.sel_text = Some(i);
+        self.ed.sel_transition = None;
+        let input = self.inputs().text_item.clone();
+        input.update(cx, |inp, cx| inp.set_text(item.text.clone(), cx));
+        if self.ed.playhead < item.start || self.ed.playhead > item.end() {
+            self.stop_play(cx);
+            self.ed.playhead = item.start + 0.05;
+            self.request_preview(cx);
+        }
+        cx.notify();
+    }
+
+    /// Typing in the text box (one undo step per text item, not per keystroke).
+    pub fn set_text_content(&mut self, text: String, cx: &mut Context<Self>) {
+        let Some(i) = self.ed.sel_text else { return };
+        if self.timeline().and_then(|t| t.texts.get(i)).is_none_or(|x| x.text == text) {
+            return;
+        }
+        self.edit_project(cx, |p| {
+            if let Some(x) = p.timeline.texts.get_mut(i) {
+                x.text = text;
+                x.by_ai = false;
+            }
+        });
+        cx.notify();
+    }
+
+    /// Change the selected text item's style, position, size or colour as one undo step.
+    pub fn set_text_prop(&mut self, label: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut crate::core::model::TextItem)) {
+        let Some(i) = self.ed.sel_text else { return };
+        self.edit_timeline(label, cx, |tl| {
+            if let Some(x) = tl.texts.get_mut(i) {
+                f(x);
+                x.by_ai = false;
+            }
+        });
+        self.ed.sel_text = Some(i);
+        cx.notify();
+    }
+
+    pub fn delete_text(&mut self, cx: &mut Context<Self>) {
+        let Some(i) = self.ed.sel_text.take() else { return };
+        self.edit_timeline("删除文字", cx, |tl| {
+            if i < tl.texts.len() {
+                tl.texts.remove(i);
+            }
+        });
+    }
+
     /// Show the 转场 at the cut before clip `i` in the properties pane.
     pub fn pick_transition(&mut self, i: usize, cx: &mut Context<Self>) {
         self.ed.sel_transition = Some(i);
+        self.ed.sel_text = None;
         if let Some(s) = self.timeline().map(|tl| tlops::starts(tl)[i]) {
             self.stop_play(cx);
             self.ed.playhead = (s - 0.4).max(0.);
@@ -552,6 +634,43 @@ impl AicutApp {
                 cx.notify();
             }
             Drag::Splitter { .. } => {}
+            Drag::Text { idx, x0, orig, moving } | Drag::TextEnd { idx, x0, orig, moving } => {
+                let is_end = matches!(drag, Drag::TextEnd { .. });
+                if !moving && (x - x0).abs() < 4. {
+                    return;
+                }
+                if !moving {
+                    if let Some(tl) = self.timeline().cloned() {
+                        self.ed.history.record(&tl, if is_end { "调整文字时长" } else { "移动文字" });
+                    }
+                }
+                self.ed.drag = Some(if is_end { Drag::TextEnd { idx, x0, orig, moving: true } } else { Drag::Text { idx, x0, orig, moving: true } });
+                let Some(tl) = self.timeline() else { return };
+                let total = tl.duration();
+                let mut pts = tlops::snap_points(tl);
+                pts.push(self.ed.playhead);
+                let delta = ((x - x0) / self.ed.zoom) as f64;
+                let tol = self.snap_tol();
+                let Some(item) = tl.texts.get(idx).cloned() else { return };
+                let (start, dur) = if is_end {
+                    let end = tlops::snap(item.start + orig + delta, &pts, tol);
+                    self.ed.snap_at = (end != item.start + orig + delta).then_some(end);
+                    (item.start, (end - item.start).clamp(0.3, (total - item.start).max(0.3)))
+                } else {
+                    let want = (orig + delta).clamp(0., (total - 0.3).max(0.));
+                    let s = tlops::snap(want, &pts, tol);
+                    self.ed.snap_at = (s != want).then_some(s);
+                    (s, item.duration)
+                };
+                self.edit_project(cx, |p| {
+                    if let Some(t) = p.timeline.texts.get_mut(idx) {
+                        t.start = start;
+                        t.duration = dur;
+                        t.by_ai = false;
+                    }
+                });
+                cx.notify();
+            }
             Drag::Line { line, x0, orig, moving } => {
                 if !moving && (x - x0).abs() < 5. {
                     return;

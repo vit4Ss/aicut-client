@@ -321,6 +321,106 @@ pub struct Timeline {
     pub voice: Vec<VoiceLine>,
     #[serde(default)]
     pub music: Option<MusicTrack>,
+    /// 文字轨: titles, price tags, selling points drawn over the picture.
+    #[serde(default)]
+    pub texts: Vec<TextItem>,
+}
+
+/// Text presets for 带货 videos.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextStyle {
+    /// 大字标题: big white text with a dark outline.
+    #[default]
+    Title,
+    /// 价格贴: white on a red plate.
+    Price,
+    /// 卖点条: dark text on a yellow plate.
+    Point,
+    /// 普通文字: smaller white text with an outline.
+    Plain,
+}
+
+impl TextStyle {
+    pub fn label(self) -> &'static str {
+        match self {
+            TextStyle::Title => "大字标题",
+            TextStyle::Price => "价格贴",
+            TextStyle::Point => "卖点条",
+            TextStyle::Plain => "普通文字",
+        }
+    }
+    /// Font size as a share of the frame height.
+    pub fn size(self) -> f64 {
+        match self {
+            TextStyle::Title => 0.06,
+            TextStyle::Price => 0.05,
+            TextStyle::Point => 0.038,
+            TextStyle::Plain => 0.034,
+        }
+    }
+    /// (text colour, plate colour) as 0xRRGGBB; no plate = outline instead.
+    pub fn colours(self) -> (u32, Option<u32>) {
+        match self {
+            TextStyle::Title => (0xffffff, None),
+            TextStyle::Price => (0xffffff, Some(0xe5322d)),
+            TextStyle::Point => (0x1a1a1a, Some(0xffd43b)),
+            TextStyle::Plain => (0xffffff, None),
+        }
+    }
+    /// Where a new one goes (share of the frame height, centre of the text).
+    pub fn default_y(self) -> f64 {
+        match self {
+            TextStyle::Title => 0.2,
+            TextStyle::Price => 0.62,
+            TextStyle::Point => 0.5,
+            TextStyle::Plain => 0.3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextItem {
+    pub id: String,
+    /// Timeline start and length, seconds.
+    pub start: f64,
+    pub duration: f64,
+    pub text: String,
+    #[serde(default)]
+    pub style: TextStyle,
+    /// Centre of the text as shares of the frame (0–1).
+    #[serde(default = "half")]
+    pub x: f64,
+    #[serde(default = "half")]
+    pub y: f64,
+    /// Size on top of the style's (1 = as designed).
+    #[serde(default = "one")]
+    pub scale: f64,
+    /// Text colour override (0xRRGGBB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    #[serde(default)]
+    pub by_ai: bool,
+}
+
+fn half() -> f64 {
+    0.5
+}
+
+fn one() -> f64 {
+    1.
+}
+
+impl TextItem {
+    pub fn new(style: TextStyle, start: f64, text: &str) -> Self {
+        Self { id: new_id("t"), start, duration: 2.5, text: text.to_string(), style, x: 0.5, y: style.default_y(), scale: 1., color: None, by_ai: false }
+    }
+    pub fn end(&self) -> f64 {
+        self.start + self.duration
+    }
+    pub fn text_color(&self) -> u32 {
+        self.color.unwrap_or(self.style.colours().0)
+    }
 }
 
 impl Timeline {
