@@ -44,11 +44,12 @@ fn mini(dark: bool, accent: Rgba) -> Div {
 }
 
 fn row(title: &str, desc: Option<&str>, control: impl IntoElement, last: bool, t: &Theme) -> Div {
+    // the text column takes the room left by the control and wraps; the control keeps its width
     let left = match desc {
-        Some(d) => div().flex().flex_col().gap(px(4.)).child(title.to_string()).child(hint(d.to_string(), t)),
-        None => div().child(title.to_string()),
+        Some(d) => div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(title.to_string()).child(hint(d.to_string(), t)),
+        None => div().flex_1().min_w_0().child(title.to_string()),
     };
-    let mut r = div().min_h(px(56.)).flex().items_center().justify_between().gap(px(16.)).child(left).child(control);
+    let mut r = div().min_h(px(56.)).py(px(8.)).flex().items_center().justify_between().gap(px(16.)).child(left).child(div().flex_none().child(control));
     if !last {
         r = r.border_b_1().border_color(t.pop_line);
     }
