@@ -19,7 +19,6 @@ use crate::core::library::{self, LibItem, License, Origin, Source};
 use crate::core::tasks::{self, DownloadJob, Task, TaskKind, TaskState};
 
 /// At most this many downloads at once (设置 · 素材库 will make it adjustable).
-const PARALLEL_DOWNLOADS: usize = 3;
 
 #[derive(Default)]
 pub struct OnlineState {
@@ -539,9 +538,10 @@ impl AicutApp {
 
     pub fn kick_downloads(&mut self, cx: &mut Context<Self>) {
         let mut running = self.online.tasks.iter().filter(|t| t.kind == TaskKind::Download && matches!(t.state, TaskState::Running(_))).count();
+        let parallel = self.settings.library.downloads.clamp(1, 5) as usize;
         let queued: Vec<String> = self.online.tasks.iter().rev().filter(|t| t.kind == TaskKind::Download && t.state == TaskState::Queued).map(|t| t.id.clone()).collect();
         for id in queued {
-            if running >= PARALLEL_DOWNLOADS {
+            if running >= parallel {
                 break;
             }
             self.start_download(&id, cx);
@@ -650,6 +650,10 @@ impl AicutApp {
         it.owned_file = true;
         it.origin = Origin { link: video.link.clone(), platform_id: video.id.clone(), title: video.title.clone(), author: video.author.name.clone(), author_url: video.author.url.clone() };
         let item_id = it.id().to_string();
+        if self.settings.library.auto_analyze {
+            self.lib.auto_ai.push(item_id.clone());
+        }
+        let Some(lib) = self.lib.lib.as_mut() else { return };
         if let Err(e) = lib.put(it) {
             let msg = format!("素材库保存失败：{e:#}");
             self.edit_task(id, |t| t.finish(TaskState::Failed(msg)));

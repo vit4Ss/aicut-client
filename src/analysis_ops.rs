@@ -271,6 +271,45 @@ impl AicutApp {
         cx.notify();
     }
 
+    /// The stretch of the file the trim bar shows: the AI's segment with some room on both sides
+    /// (at least 5 s), widened to the current in/out if those were moved further.
+    pub fn hit_view(&self, h: &Hit) -> (f64, f64) {
+        let Some(it) = self.lib.get(&h.id) else { return (h.start, h.end.max(h.start + 0.5)) };
+        let dur = if it.asset.duration > 0. { it.asset.duration } else { h.end };
+        let (s0, s1) = it.asset.segments.iter().find(|s| s.id == h.seg).map(|s| (s.start, s.end)).unwrap_or((h.start, h.end));
+        let pad = (s1 - s0).max(5.);
+        let (a, b) = ((s0 - pad).max(0.).min(h.start), (s1 + pad).min(dur).max(h.end));
+        if b - a < 0.5 { (a, a + 0.5) } else { (a, b) }
+    }
+
+    pub fn hit_drag_start(&mut self, start: bool, cx: &mut Context<Self>) {
+        let Some(h) = self.lib.sel_hit.and_then(|i| self.lib.hits.get(i)).cloned() else { return };
+        if self.lib.playing.is_some() {
+            self.lib_stop(cx);
+        }
+        self.lib.hit_drag = Some(crate::library_ops::HitDrag { start, view: self.hit_view(&h) });
+        cx.notify();
+    }
+
+    /// x: mouse position in the window; the bar spans the detail panel (flush right) minus its padding.
+    pub fn hit_drag_move(&mut self, x: f32, window_w: f32, cx: &mut Context<Self>) {
+        let Some(d) = self.lib.hit_drag else { return };
+        let Some(i) = self.lib.sel_hit else { return };
+        let (left, width) = trim_bar_geometry(window_w);
+        let frac = ((x - left) / width).clamp(0., 1.) as f64;
+        let Some(h) = self.lib.hits.get_mut(i) else { return };
+        (h.start, h.end) = dragged(h.start, h.end, d.start, d.view, frac);
+        cx.notify();
+    }
+
+    /// Let go of a handle: play from the new start (or the last 2 s up to the new end) to check the cut.
+    pub fn hit_drag_end(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.lib.hit_drag.take() else { return };
+        let Some(h) = self.lib.sel_hit.and_then(|i| self.lib.hits.get(i)).cloned() else { return };
+        let (a, b) = if d.start { (h.start, h.end) } else { ((h.end - 2.).max(h.start), h.end) };
+        self.lib_play(&h.id, a, b, cx);
+    }
+
     /// Back to the segment's own range.
     pub fn reset_hit(&mut self, cx: &mut Context<Self>) {
         let Some(i) = self.lib.sel_hit else { return };
@@ -395,8 +434,42 @@ impl AicutApp {
     }
 }
 
+
+/// New (start, end) when a handle is at `frac` of the bar showing `view`: 0.1 s steps, at least 0.5 s long,
+/// never outside the view.
+pub fn dragged(start: f64, end: f64, is_start: bool, view: (f64, f64), frac: f64) -> (f64, f64) {
+    let t = ((view.0 + frac.clamp(0., 1.) * (view.1 - view.0)) * 10.).round() / 10.;
+    if is_start {
+        (t.clamp(view.0, (end - 0.5).max(view.0)), end)
+    } else {
+        (start, t.clamp((start + 0.5).min(view.1), view.1))
+    }
+}
+
+/// Where the trim bar sits in the window: inside the detail panel, which is flush right.
+pub fn trim_bar_geometry(window_w: f32) -> (f32, f32) {
+    let d = crate::screens::library::DETAIL_W;
+    (window_w - d + 16., d - 32.)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trim_handles() {
+        let view = (10.0, 30.0);
+        // start handle to the middle of the bar → 20 s, rounded to 0.1 s
+        assert_eq!(super::dragged(12., 25., true, view, 0.5), (20., 25.));
+        // can't pass the end (keeps 0.5 s) or leave the view
+        assert_eq!(super::dragged(12., 25., true, view, 0.99), (24.5, 25.));
+        assert_eq!(super::dragged(12., 25., true, view, -1.), (10., 25.));
+        // end handle
+        assert_eq!(super::dragged(12., 25., false, view, 0.123), (12., 12.5));
+        assert_eq!(super::dragged(12., 25., false, view, 1.), (12., 30.));
+        assert_eq!(super::dragged(12., 25., false, view, 0.7666), (12., 25.3));
+        let (l, w) = super::trim_bar_geometry(1440.);
+        assert_eq!((l, w), (1440. - crate::screens::library::DETAIL_W + 16., crate::screens::library::DETAIL_W - 32.));
+    }
+
     use super::*;
     use crate::ai::types::{SegmentInsight, TranscriptLine};
     use crate::core::model::Segment;

@@ -32,6 +32,28 @@ pub struct Settings {
     pub backup_to_cloud: Option<bool>,
     #[serde(default)]
     pub api: ApiSettings,
+    #[serde(default)]
+    pub library: LibrarySettings,
+}
+
+/// 设置 · 素材库.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibrarySettings {
+    /// AI 分析 new videos right after import (needs the backend; costs credits). Off by default.
+    pub auto_analyze: bool,
+    /// At most this many automatic analyses a day; 0 = no limit.
+    pub auto_daily: u32,
+    /// Copy imported local files into the library folder instead of using them where they are.
+    pub copy_local: bool,
+    /// Downloads running at the same time.
+    pub downloads: u32,
+}
+
+impl Default for LibrarySettings {
+    fn default() -> Self {
+        Self { auto_analyze: false, auto_daily: 20, copy_local: false, downloads: 3 }
+    }
 }
 
 /// The AICut backend (docs/后端接口.md). Empty base_url = not connected.
@@ -43,7 +65,7 @@ pub struct ApiSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default() }
+        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default(), library: LibrarySettings::default() }
     }
 }
 

@@ -78,6 +78,10 @@ Shot 'real-editor-light' @('--theme', 'light', '--open-latest') 10
 Shot 'real-editor-playing-dark' @('--theme', 'dark', '--open-latest', '--play') 6
 Get-Content 'screenshots\real-editor-playing-dark.log' | Select-String -Pattern 'preview|audio' | ForEach-Object { Write-Host "  $_" }
 Shot 'settings-ai-dark' @('--theme', 'dark', '--screen', 'settings-ai') 8
+Shot 'settings-general-light' @('--theme', 'light', '--screen', 'settings') 8
+Shot 'settings-library-dark' @('--theme', 'dark', '--screen', 'settings-library') 8
+Shot 'settings-keys-light' @('--theme', 'light', '--screen', 'settings-keys') 8
+Shot 'settings-about-dark' @('--theme', 'dark', '--screen', 'settings-about') 8
 # real export, then report what came out
 Shot 'real-export-dark' @('--theme', 'dark', '--open-latest', '--music', (Resolve-Path 'samples\配乐.wav').Path, '--export') 40
 Get-ChildItem (Join-Path $env:AICUT_HOME '导出') -ErrorAction SilentlyContinue | ForEach-Object {

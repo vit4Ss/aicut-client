@@ -55,6 +55,20 @@ pub struct LibState {
     /// Position inside the file, seconds.
     pub play_pos: f64,
     pub play_gen: u64,
+    /// In/out handle of the selected search result being dragged.
+    pub hit_drag: Option<HitDrag>,
+    /// New items to AI-analyse once their segments are cut (设置 · 素材库 · 导入后自动 AI 分析).
+    pub auto_ai: Vec<String>,
+    /// Day the auto-analysis cap was last announced (so it is said once a day).
+    pub auto_cap_told: String,
+}
+
+/// Dragging the start (or end) handle on a search result's trim bar; `view` is the stretch of the file
+/// the bar shows, fixed while dragging.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HitDrag {
+    pub start: bool,
+    pub view: (f64, f64),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -222,12 +236,28 @@ impl AicutApp {
         }
         self.lib.importing += 1;
         cx.notify();
+        // 设置 · 素材库: copy new local files into 素材库\本地导入 (files already in the library are not copied again).
+        let copy_to = self.settings.library.copy_local.then(|| self.lib.lib.as_ref().map(|l| l.root.join("本地导入"))).flatten();
+        let mut known: std::collections::HashSet<String> =
+            if copy_to.is_some() { self.lib.items().iter().map(|i| i.fingerprint.clone()).collect() } else { Default::default() };
         let task = cx.background_executor().spawn(async move {
             let (files, skipped) = library::collect_media(&paths);
-            let prints: Vec<(PathBuf, anyhow::Result<String>)> = files.into_iter().map(|f| {
-                let fp = library::fingerprint(&f);
-                (f, fp)
-            }).collect();
+            let prints: Vec<(PathBuf, anyhow::Result<String>, bool)> = files
+                .into_iter()
+                .map(|f| {
+                    let fp = library::fingerprint(&f);
+                    match (&copy_to, &fp) {
+                        (Some(dir), Ok(p)) if known.insert(p.clone()) => match copy_into(&f, dir) {
+                            Ok(dest) => (dest, fp, true),
+                            Err(e) => {
+                                log::warn!("copy {} into the library: {e:#}", f.display());
+                                (f, fp, false)
+                            }
+                        },
+                        _ => (f, fp, false),
+                    }
+                })
+                .collect();
             (prints, skipped)
         });
         cx.spawn(async move |this, cx| {
@@ -237,13 +267,20 @@ impl AicutApp {
                 let mut new = 0;
                 let mut existing = 0;
                 let mut ids = Vec::new();
+                let auto = app.settings.library.auto_analyze;
                 if let Some(lib) = app.lib.lib.as_mut() {
-                    for (path, fp) in prints {
+                    for (path, fp, copied) in prints {
                         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         let added = fp.and_then(|fp| lib.add_local(&path, fp));
                         match added {
                             Ok(Added::New(id)) => {
                                 new += 1;
+                                if copied {
+                                    lib.update(&id, |it| it.owned_file = true).ok();
+                                }
+                                if auto {
+                                    app.lib.auto_ai.push(id.clone());
+                                }
                                 ids.push(id);
                             }
                             Ok(Added::Existing(id)) => {
@@ -427,6 +464,9 @@ impl AicutApp {
                     if let Some(e) = err {
                         let name = app.lib.get(&id).map(|i| i.title().to_string()).unwrap_or_default();
                         app.notify_user(format!("「{name}」读取失败：{e}"), true, cx);
+                    } else if let Some(i) = app.lib.auto_ai.iter().position(|x| *x == id) {
+                        app.lib.auto_ai.remove(i);
+                        app.auto_analyze(&id, cx);
                     }
                     app.refresh_projects();
                 });
@@ -441,6 +481,61 @@ impl AicutApp {
             .ok();
         })
         .detach();
+    }
+
+    /// 导入后自动 AI 分析: queue one new item unless today's cap is reached (counted in library.db).
+    pub fn auto_analyze(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ls = self.settings.library.clone();
+        if !ls.auto_analyze || !self.ai().is_remote() || self.analyzable(&[id.to_string()]).is_empty() {
+            return;
+        }
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let done = self
+            .lib
+            .lib
+            .as_ref()
+            .and_then(|l| l.meta("auto_ai"))
+            .and_then(|v| v.strip_prefix(&format!("{today} ")).and_then(|n| n.parse::<u32>().ok()))
+            .unwrap_or(0);
+        if ls.auto_daily > 0 && done >= ls.auto_daily {
+            if self.lib.auto_cap_told != today {
+                self.lib.auto_cap_told = today;
+                self.notify_user(format!("今天已经自动分析了 {} 条，到了设置里的上限；其余的可以勾选后手动分析", ls.auto_daily), false, cx);
+            }
+            return;
+        }
+        let est = self.analyze_price(id).unwrap_or(0);
+        let title = self.lib.get(id).map(|i| i.title().to_string()).unwrap_or_default();
+        self.add_task(crate::core::tasks::Task::analyze(id, &title, est));
+        self.lib_update(id, cx, |it| it.ai = crate::core::library::AiState::Queued);
+        if let Some(l) = self.lib.lib.as_mut() {
+            l.set_meta("auto_ai", &format!("{today} {}", done + 1)).ok();
+        }
+        self.kick_ai_analysis(cx);
+    }
+
+    pub fn set_library_settings(&mut self, f: impl FnOnce(&mut crate::core::store::LibrarySettings), cx: &mut Context<Self>) {
+        f(&mut self.settings.library);
+        self.persist_settings();
+        self.kick_downloads(cx);
+        cx.notify();
+    }
+
+    /// 设置 · 素材库: forget items whose files are gone (nothing on disk is touched).
+    pub fn lib_remove_missing(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.lib.items().iter().filter(|i| i.missing).map(|i| i.id().to_string()).collect();
+        let Some(lib) = self.lib.lib.as_mut() else { return };
+        let mut n = 0;
+        for id in &ids {
+            if lib.remove(id, true).ok().flatten().is_some() {
+                n += 1;
+            }
+        }
+        self.lib.checked.retain(|c| !ids.contains(c));
+        if self.lib.sel.as_ref().is_some_and(|s| ids.contains(s)) {
+            self.lib.sel = None;
+        }
+        self.notify_user(format!("已移除 {n} 条找不到文件的记录"), false, cx);
     }
 
     pub fn lib_retry(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -915,6 +1010,22 @@ fn register_asset(lib: &mut Library, a: &mut Asset, fp: String) -> bool {
     }
     a.lib = Some(id);
     true
+}
+
+
+/// Copy a file into `dir`, keeping its name ("名字 (2).mp4" when taken). Returns the new path.
+fn copy_into(src: &std::path::Path, dir: &std::path::Path) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "素材".into());
+    let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut dest = dir.join(format!("{stem}{ext}"));
+    let mut n = 2;
+    while dest.exists() {
+        dest = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    std::fs::copy(src, &dest)?;
+    Ok(dest)
 }
 
 #[cfg(test)]

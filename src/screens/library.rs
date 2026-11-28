@@ -17,7 +17,7 @@ use crate::theme::Theme;
 use crate::ui::{badge, button, checkbox, hint, icon, menu_item, menu_panel, soft, tag, BtnKind, BtnSize};
 
 const FILTER_W: f32 = 184.;
-const DETAIL_W: f32 = 352.;
+pub const DETAIL_W: f32 = 352.;
 const SIDEBAR_W: f32 = 232.;
 
 pub fn fmt_secs(s: f64) -> String {
@@ -1269,6 +1269,76 @@ fn results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     col
 }
 
+/// A strip of the file around the result: the AI's segment shaded, the chosen in/out in the theme colour
+/// with a handle at each end to drag (0.1 s steps). Letting go plays the new cut.
+fn trim_bar(app: &AicutApp, h: &Hit, seg: Option<(f64, f64)>, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let dragging = app.lib.hit_drag;
+    let (va, vb) = dragging.map(|d| d.view).unwrap_or_else(|| app.hit_view(h));
+    let span = (vb - va).max(0.01);
+    let fx = |x: f64| ((x - va) / span).clamp(0., 1.) as f32;
+    let handle = |id: &'static str, start: bool, at: f64, cx: &mut Context<AicutApp>| {
+        let active = dragging.is_some_and(|d| d.start == start);
+        div()
+            .id(id)
+            .absolute()
+            .top(px(4.))
+            .left(relative(fx(at)))
+            .ml(px(-6.))
+            .w(px(12.))
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .bg(t.accent)
+            .when(active, |d| d.shadow_md())
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .child(div().w(px(2.)).h(px(12.)).rounded(px(1.)).bg(gpui::rgba(0xffffffcc)))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.hit_drag_start(start, cx);
+            }))
+    };
+    let mut bar = div()
+        .relative()
+        .w_full()
+        .h(px(36.))
+        .child(div().absolute().left_0().right_0().top(px(10.)).h(px(16.)).rounded(px(4.)).bg(t.raised));
+    if let Some((s0, s1)) = seg {
+        bar = bar.child(div().absolute().top(px(10.)).h(px(16.)).left(relative(fx(s0))).w(relative(fx(s1) - fx(s0))).bg(t.raised2));
+    }
+    bar = bar
+        .child(
+            div()
+                .absolute()
+                .top(px(10.))
+                .h(px(16.))
+                .left(relative(fx(h.start)))
+                .w(relative(fx(h.end) - fx(h.start)))
+                .bg(soft(t.accent, 0.35))
+                .border_t_2()
+                .border_b_2()
+                .border_color(t.accent),
+        )
+        .child(handle("trim-in", true, h.start, cx))
+        .child(handle("trim-out", false, h.end, cx));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(bar)
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .text_size(px(11.))
+                .text_color(t.text3)
+                .child(fmt_secs(va))
+                .child(if dragging.is_some() { "松手后播放新的起止".to_string() } else { "拖两端的把手调整起止，浅色是 AI 切出的片段".to_string() })
+                .child(fmt_secs(vb)),
+        )
+}
+
 fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let Some(it) = app.lib.get(&h.id) else { return div() };
     let seg = it.asset.segments.iter().find(|s| s.id == h.seg);
@@ -1321,6 +1391,7 @@ fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) ->
                 .child(div().text_color(t.text).child(format!("{}–{} · {:.1} 秒", fmt_secs(h.start), fmt_secs(h.end), h.duration())))
                 .child(div().id("hit-reset").cursor_pointer().text_color(t.accent).child("恢复 AI 建议").on_click(cx.listener(|this, _, _, cx| this.reset_hit(cx)))),
         )
+        .child(trim_bar(app, h, seg.map(|s| (s.start, s.end)), t, cx))
         .child(
             div()
                 .flex()
@@ -1420,6 +1491,16 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         }
     }
     let mut page = div().flex_1().min_w_0().h_full().flex().flex_col().child(header(app, window, t, cx)).child(row);
+    if app.lib.hit_drag.is_some() {
+        page = page
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+                let w = f32::from(window.viewport_size().width);
+                this.hit_drag_move(f32::from(e.position.x), w, cx);
+            }))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.hit_drag_end(cx)))
+            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.hit_drag_end(cx)));
+    }
     if !searching && !app.lib.checked.is_empty() {
         page = page.relative().child(div().absolute().left(px(FILTER_W)).right(px(if has_detail { DETAIL_W } else { 0. })).bottom_0().h(px(90.)).child(bulk_bar(app, t, cx)));
     }

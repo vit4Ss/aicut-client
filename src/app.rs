@@ -64,10 +64,8 @@ pub enum Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsCat {
     General,
-    Edit,
+    Library,
     Ai,
-    Export,
-    Perf,
     Keys,
     About,
 }
