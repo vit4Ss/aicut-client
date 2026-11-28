@@ -1,0 +1,1 @@
+The admin app (server/admin-web) is built into dist/app; this file keeps go:embed happy before that.

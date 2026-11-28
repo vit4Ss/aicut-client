@@ -3,3 +3,7 @@
 
 # Server secrets (provider keys, database password) stay on the server
 server/deploy/.env
+
+# Admin app: dependencies and build output (built in Docker / CI)
+server/admin-web/node_modules/
+server/internal/admin/dist/app/

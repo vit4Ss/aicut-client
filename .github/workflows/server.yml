@@ -31,8 +31,16 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/admin-web/package-lock.json
+      - name: Admin app (type check + build, embedded by the Go tests)
+        working-directory: server/admin-web
+        run: npm ci --no-audit --no-fund && npm run build
       - name: Format
-        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+        run: test -z "$(gofmt -l ./cmd ./internal)" || (gofmt -l ./cmd ./internal && exit 1)
       - name: Vet
         run: go vet ./...
       - name: Test

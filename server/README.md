@@ -1,6 +1,6 @@
 # AICut 后端（aicut-server）
 
-Go + PostgreSQL。给客户端提供 `/v1` 接口（约定见 `../docs/后端接口.md`），自带管理后台 `/admin`（价格、积分规则、用户、任务、成本和收入、操作日志）。设计说明见 `../docs/产品设计.md` 第 9 章。
+Go + PostgreSQL。给客户端提供 `/v1` 接口（约定见 `../docs/后端接口.md`），自带管理后台 `/admin`（概览、用户、任务、价格和积分、成本和收入、服务商、操作日志）。设计说明见 `../docs/产品设计.md` 第 9 章。
 
 服务商的 Key（TikHub、Pexels……）在管理后台「服务商」页填，加密后存在数据库里，不进代码仓库、不进客户端，也不写在 `.env` 里。
 `.env` 只放三项：域名、数据库密码、主密钥 `AICUT_SECRET_KEY`（加密服务商 Key 用）。数据库或备份泄露，没有主密钥也解不开 Key。
@@ -28,6 +28,20 @@ go run ./cmd/aicut-server                                     # 默认监听 :80
 ```
 
 管理后台：<http://127.0.0.1:8080/admin>
+
+### 管理后台前端（`admin-web/`）
+
+Vue 3 + TypeScript + Vite + Element Plus（图表用 ECharts），界面参照 [Art Design Pro](https://github.com/Daymychen/art-design-pro)：左侧菜单、多标签页、卡片、浅色 / 深色。图标用 [Remix Icon](https://remixicon.com)（Apache-2.0）。
+前端只调 `/admin/api/*`（JSON，登录用 HttpOnly Cookie，改东西的请求带 `X-CSRF-Token`），构建结果放进 `internal/admin/dist/app`，编译时打进服务端程序，部署不需要单独的前端服务。
+
+```sh
+cd admin-web
+npm ci
+npm run dev      # 开发：http://127.0.0.1:5173/admin/ ，接口转到本机 :8080 上的 aicut-server
+npm run build    # 类型检查 + 构建到 ../internal/admin/dist/app，然后重新 go build
+```
+
+没构建过前端时，`/admin` 会提示先运行 `npm run build`。Docker 镜像构建时会自动构建前端。
 
 测试（需要一个 PostgreSQL，每个测试建自己的 schema，跑完删掉）：
 
