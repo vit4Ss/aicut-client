@@ -163,7 +163,7 @@ async function remove(r: Release) {
       <h3>自动上传</h3>
       <p class="text-muted">GitHub 每次构建 Windows 版后，用这个密钥把安装包传上来，先进「内测版」。</p>
       <div class="release-link">
-        <el-tag :type="page.token_set ? 'success' : 'info'">{{ page.token_set ? '已设置' : '没有设置' }}</el-tag>
+        <el-tag :type="page.token_set ? 'success' : 'info'" disable-transitions>{{ page.token_set ? '已设置' : '没有设置' }}</el-tag>
         <el-button size="small" @click="newToken"><RiIcon name="key" />&nbsp;{{ page.token_set ? '换一个密钥' : '生成上传密钥' }}</el-button>
       </div>
     </div>
@@ -184,9 +184,9 @@ async function remove(r: Release) {
       </el-table-column>
       <el-table-column label="通道" width="100">
         <template #default="{ row }">
-          <el-tag v-if="row.withdrawn" type="info">已撤回</el-tag>
-          <el-tag v-else-if="row.channel === 'stable'" type="success">正式版</el-tag>
-          <el-tag v-else type="warning">内测版</el-tag>
+          <el-tag v-if="row.withdrawn" type="info" disable-transitions>已撤回</el-tag>
+          <el-tag v-else-if="row.channel === 'stable'" type="success" disable-transitions>正式版</el-tag>
+          <el-tag v-else type="warning" disable-transitions>内测版</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="大小" width="90" align="right"><template #default="{ row }">{{ size(row.size) }}</template></el-table-column>
@@ -195,16 +195,19 @@ async function remove(r: Release) {
       </el-table-column>
       <el-table-column prop="notes" label="更新说明" min-width="220" show-overflow-tooltip />
       <el-table-column label="上传" width="160"><template #default="{ row }">{{ fmtTime(row.created_at) }}</template></el-table-column>
-      <el-table-column label="操作" width="230" fixed="right">
+      <el-table-column label="操作" width="300" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="row.channel === 'beta' && !row.withdrawn" size="small" type="primary" link @click="promote(row as Release)">发正式版</el-button>
-          <el-button v-if="row.channel === 'stable'" size="small" link @click="save(row as Release, { channel: 'beta' }, '已改回内测版')">改回内测</el-button>
-          <el-button size="small" link @click="save(row as Release, { withdrawn: !row.withdrawn }, row.withdrawn ? '已恢复' : '已撤回，不会再推给用户')">
-            {{ row.withdrawn ? '恢复' : '撤回' }}
-          </el-button>
-          <button class="act" type="button" title="改更新说明" @click="editNotes(row as Release)"><RiIcon name="edit" /></button>
-          <a v-if="!row.withdrawn" class="act" :href="row.download" title="下载"><RiIcon name="download" /></a>
-          <button class="act del" type="button" title="删除" @click="remove(row as Release)"><RiIcon name="delete" /></button>
+          <div class="ops">
+            <el-button v-if="row.channel === 'beta' && !row.withdrawn" size="small" type="primary" link @click="promote(row as Release)">发正式版</el-button>
+            <el-button v-if="row.channel === 'stable'" size="small" link @click="save(row as Release, { channel: 'beta' }, '已改回内测版')">改回内测</el-button>
+            <el-button size="small" link @click="save(row as Release, { withdrawn: !row.withdrawn }, row.withdrawn ? '已恢复' : '已撤回，不会再推给用户')">
+              {{ row.withdrawn ? '恢复' : '撤回' }}
+            </el-button>
+            <span class="sp" />
+            <button class="act edit" type="button" title="改更新说明" @click="editNotes(row as Release)"><RiIcon name="edit" /></button>
+            <a v-if="!row.withdrawn" class="act view" :href="row.download" title="下载"><RiIcon name="download" /></a>
+            <button class="act del" type="button" title="删除" @click="remove(row as Release)"><RiIcon name="delete" /></button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -286,8 +289,19 @@ async function remove(r: Release) {
   white-space: nowrap;
   min-width: 0;
 }
+.ops {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.ops .el-button + .el-button {
+  margin-left: 8px;
+}
+.ops .sp {
+  flex: 1;
+  min-width: 8px;
+}
 a.act {
-  display: inline-flex;
-  color: inherit;
+  text-decoration: none;
 }
 </style>
