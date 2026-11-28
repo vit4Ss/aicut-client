@@ -1,0 +1,62 @@
+# CI: install the built installer silently, let the installed AICut update itself (the mock backend offers the
+# same installer as version 99.0.0), check the updater ran the installer and AICut came back, then uninstall.
+param([Parameter(Mandatory)][string]$Installer, [Parameter(Mandatory)][string]$Version)
+$ErrorActionPreference = 'Stop'
+$Installer = (Resolve-Path $Installer).Path
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\AICut'
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{4C34FF09-88F2-4709-A58C-E630D04C86CA}_is1'
+$work = Join-Path $PWD 'installer-test'
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+
+function WaitFor([scriptblock]$cond, [int]$seconds, [string]$what) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while (-not (& $cond)) {
+    if ((Get-Date) -gt $deadline) { throw "timed out: $what" }
+    Start-Sleep -Seconds 2
+  }
+}
+
+# 1. first install, silent, per user
+$p = Start-Process -FilePath $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/LOG=$work\install.log`"" -PassThru -Wait
+if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
+foreach ($f in 'aicut.exe', 'ffmpeg\ffmpeg.exe', 'ffmpeg\ffprobe.exe', 'unins000.exe') {
+  if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
+}
+$dv = (Get-ItemProperty $key).DisplayVersion
+Write-Host "installed AICut $dv in $dir"
+if ($dv -ne $Version) { throw "DisplayVersion is $dv, want $Version" }
+if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'AICut.lnk'))) { throw 'no Start menu shortcut' }
+
+# 2. the installed app updates itself: check → download → verify → run the installer → quit → started again
+$mockArgs = "scripts\mock_backend.py --port 8790 --release `"$Installer`" --release-version 99.0.0"
+$mock = Start-Process -FilePath python -ArgumentList $mockArgs -PassThru -RedirectStandardOutput "$work\mock.out.log" -RedirectStandardError "$work\mock.err.log"
+Start-Sleep -Seconds 2
+$env:AICUT_HOME = Join-Path $work 'home'
+$env:AICUT_UPDATE_URL = 'http://127.0.0.1:8790'
+$env:AICUT_UPDATE_LOG = Join-Path $work 'update.log'
+$env:RUST_LOG = 'info'
+$app = Start-Process -FilePath (Join-Path $dir 'aicut.exe') -ArgumentList '--update-now --update-install' -PassThru -RedirectStandardError "$work\app.log"
+try {
+  WaitFor { $app.HasExited } 180 'AICut quitting for the update'
+  Write-Host "AICut quit for the update (exit $($app.ExitCode))"
+  WaitFor { (Test-Path $env:AICUT_UPDATE_LOG) -and (Select-String -Path $env:AICUT_UPDATE_LOG -Pattern 'Installation process succeeded' -Quiet) } 180 'the update install'
+  Write-Host 'update installed'
+  WaitFor { @(Get-Process aicut -ErrorAction SilentlyContinue).Count -gt 0 } 60 'AICut starting again'
+  Write-Host 'AICut started again after the update'
+  $downloaded = Get-ChildItem (Join-Path $env:AICUT_HOME 'cache\updates') -Filter 'AICut-Setup-99.0.0.exe'
+  if (-not $downloaded) { throw 'no downloaded installer in cache\updates' }
+  if ((Get-FileHash $downloaded.FullName).Hash -ne (Get-FileHash $Installer).Hash) { throw 'downloaded installer differs' }
+} finally {
+  Get-Process aicut -ErrorAction SilentlyContinue | Stop-Process -Force
+  Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue
+  Get-Content "$work\app.log" -ErrorAction SilentlyContinue | Select-String 'update|install' | ForEach-Object { Write-Host "app: $_" }
+  Get-Content "$work\mock.out.log" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+}
+
+# 3. uninstall: program gone, user data (AICUT_HOME) untouched
+Start-Sleep -Seconds 2
+$p = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+WaitFor { -not (Test-Path (Join-Path $dir 'aicut.exe')) } 90 'uninstall'
+if (Test-Path $key) { throw 'uninstall key left behind' }
+if (-not (Test-Path $env:AICUT_HOME)) { throw 'uninstall removed user data' }
+Write-Host 'uninstalled; user data kept'

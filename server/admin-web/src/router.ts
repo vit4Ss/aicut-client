@@ -35,6 +35,7 @@ export const menu: { group: string; items: { name: string; title: string; icon: 
     group: '系统',
     items: [
       { name: 'vendors', title: '服务商', icon: 'plug' },
+      { name: 'releases', title: '版本发布', icon: 'rocket' },
       { name: 'logs', title: '操作日志', icon: 'log' },
     ],
   },
@@ -59,6 +60,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'pricing', name: 'pricing', component: () => import('./views/PricingView.vue'), meta: { title: '价格和积分', group: '计费', icon: 'price' } },
       { path: 'costs', name: 'costs', component: () => import('./views/CostsView.vue'), meta: { title: '成本和收入', group: '计费', icon: 'chart' } },
       { path: 'vendors', name: 'vendors', component: () => import('./views/VendorsView.vue'), meta: { title: '服务商', group: '系统', icon: 'plug' } },
+      { path: 'releases', name: 'releases', component: () => import('./views/ReleasesView.vue'), meta: { title: '版本发布', group: '系统', icon: 'rocket' } },
       { path: 'logs', name: 'logs', component: () => import('./views/LogsView.vue'), meta: { title: '操作日志', group: '系统', icon: 'log' } },
       { path: ':rest(.*)*', name: 'notfound', component: () => import('./views/NotFoundView.vue'), meta: { title: '页面不存在' } },
     ],

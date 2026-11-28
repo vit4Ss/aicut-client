@@ -9,7 +9,14 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
+    env:
+      # 0.12.<run number>: every build is a newer version for the in-app updater
+      AICUT_VERSION: 0.12.${{ github.run_number }}
+      AICUT_COMMIT: ${{ github.sha }}
+      # where installed copies look for updates when no backend is connected
+      AICUT_DEFAULT_UPDATE_URL: https://38-45-72-151.sslip.io
+      HAS_RELEASE_TOKEN: ${{ secrets.AICUT_RELEASE_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -36,6 +43,37 @@ jobs:
       - name: Screenshots on the runner
         shell: pwsh
         run: ./scripts/screenshots.ps1
+      - name: Build the installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          & $iscc /Qp "/DAppVersion=$env:AICUT_VERSION" "/DSourceDir=$PWD\package" "/DOutputDir=$PWD\dist" installer\aicut.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+          Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $([math]::Round($_.Length / 1MB, 1)) MB" }
+      - name: Install, update and uninstall on the runner
+        shell: pwsh
+        run: ./scripts/installer_test.ps1 -Installer "dist\AICut-Setup-$env:AICUT_VERSION.exe" -Version $env:AICUT_VERSION
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: aicut-setup-${{ env.AICUT_VERSION }}
+          path: dist/*.exe
+          retention-days: 30
+      - name: Publish to the update server (内测版)
+        if: github.event_name == 'push' && env.HAS_RELEASE_TOKEN == 'true'
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ secrets.AICUT_RELEASE_TOKEN }}
+        run: |
+          git log -1 --format=%B | grep -v -i '^co-authored-by' > notes.txt
+          curl --fail-with-body -sS --retry 3 --retry-all-errors \
+            -H "Authorization: Bearer $RELEASE_TOKEN" \
+            -F "version=$AICUT_VERSION" -F "channel=beta" -F "os=windows-x64" -F "commit=$GITHUB_SHA" \
+            -F "notes=<notes.txt" -F "file=@dist/AICut-Setup-$AICUT_VERSION.exe" \
+            "$AICUT_DEFAULT_UPDATE_URL/v1/app/releases"
       - name: Upload AICut (exe + FFmpeg)
         uses: actions/upload-artifact@v4
         with:

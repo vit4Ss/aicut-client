@@ -635,7 +635,52 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
     if n > 0 {
         tasks = tasks.child(div().min_w(px(18.)).h(px(18.)).px(px(5.)).rounded(px(9.)).bg(t.accent).text_color(t.on_accent).text_size(px(11.)).flex().items_center().justify_center().child(n.to_string()));
     }
-    let mut row = div().flex().items_center().gap(px(6.)).child(tasks);
+    let mut row = div().flex().items_center().gap(px(6.));
+    // a downloaded update: one click installs it; one found but not downloaded: open 设置 · 关于
+    match &app.up.status {
+        crate::update_ops::UpStatus::Ready(o, _) => {
+            row = row.child(
+                div()
+                    .id("tb-update")
+                    .h(px(30.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(7.))
+                    .text_size(px(13.))
+                    .text_color(t.accent)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.raised))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::About), cx)))
+                    .child(icon("download", 15., t.accent))
+                    .child(format!("新版本 {} · 重启安装", o.version)),
+            );
+        }
+        crate::update_ops::UpStatus::Available(o) if !app.settings.update.auto => {
+            row = row.child(
+                div()
+                    .id("tb-update")
+                    .h(px(30.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(7.))
+                    .text_size(px(13.))
+                    .text_color(t.text2)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.raised))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::About), cx)))
+                    .child(icon("download", 15., t.text2))
+                    .child(format!("有新版本 {}", o.version)),
+            );
+        }
+        _ => {}
+    }
+    row = row.child(tasks);
     if let Some(a) = &app.online.account {
         row = row.child(
             div()

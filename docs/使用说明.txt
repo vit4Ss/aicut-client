@@ -1,6 +1,12 @@
 AICut 测试版
 
-运行：双击 aicut.exe。ffmpeg 文件夹要和 aicut.exe 放在一起，导入和分析素材要用到它。
+安装：运行 AICut-Setup-<版本>.exe，装在「%LOCALAPPDATA%\Programs\AICut」，不需要管理员权限；开始菜单里有 AICut。
+第一次安装可以从后端的 /download 下载（内测版 /download?channel=beta）。Windows 提示「已保护你的电脑」时点「更多信息 → 仍要运行」（安装包还没有代码签名）。
+
+更新：AICut 启动后和每隔几小时检查一次新版本，在后台下好后右上角显示「新版本 · 重启安装」，点一下会关掉 AICut、装好再自动打开。
+「设置 · 关于」里可以手动检查更新、关掉自动更新、选「正式版 / 内测版」。卸载在 Windows「应用」里；项目和素材库不会被删。
+
+免安装版（压缩包）：解压后双击 aicut.exe。ffmpeg 文件夹要和 aicut.exe 放在一起，导入和分析素材要用到它。
 
 项目保存在「文档\AICut\Projects」，缩略图等缓存在「%LOCALAPPDATA%\AICut\cache」。
 

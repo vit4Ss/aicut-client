@@ -37,6 +37,10 @@ services:
       # Seals the provider keys stored in the database. Provider keys themselves are entered in /admin → 服务商.
       AICUT_SECRET_KEY: ${AICUT_SECRET_KEY:?set AICUT_SECRET_KEY in .env (openssl rand -base64 32)}
       AICUT_LOG_LEVEL: ${AICUT_LOG_LEVEL:-info}
+      AICUT_DATA_DIR: /data
+    volumes:
+      # client installers for the in-app updater (admin 「版本发布」)
+      - files:/data
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "5" }
@@ -57,5 +61,6 @@ services:
 
 volumes:
   db:
+  files:
   caddy_data:
   caddy_config:

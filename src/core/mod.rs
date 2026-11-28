@@ -11,3 +11,4 @@ pub mod reference;
 pub mod store;
 pub mod tasks;
 pub mod timeline;
+pub mod update;

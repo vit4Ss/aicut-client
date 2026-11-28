@@ -20,6 +20,9 @@ type Config struct {
 	SecretKey string
 
 	LogLevel string
+
+	// DataDir (AICUT_DATA_DIR) holds files the server keeps: the client installers under releases/.
+	DataDir string
 }
 
 func FromEnv() (Config, error) {
@@ -29,6 +32,7 @@ func FromEnv() (Config, error) {
 		PublicURL:   strings.TrimRight(os.Getenv("AICUT_PUBLIC_URL"), "/"),
 		SecretKey:   os.Getenv("AICUT_SECRET_KEY"),
 		LogLevel:    env("AICUT_LOG_LEVEL", "info"),
+		DataDir:     env("AICUT_DATA_DIR", "/data"),
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("AICUT_DATABASE_URL is not set")

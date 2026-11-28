@@ -44,6 +44,8 @@ pub struct Notice {
     pub error: bool,
     /// Show 「查看」, which opens the 任务中心.
     pub tasks: bool,
+    /// Show 「重启安装」 (a downloaded update).
+    pub install: bool,
     /// Tells this notice's timer from a later one's.
     pub id: u64,
 }
@@ -175,6 +177,7 @@ impl AicutApp {
         self.kick_ai_analysis(cx);
         self.refresh_account(cx);
         self.ensure_pricing(cx);
+        self.start_update_timer(cx);
     }
 
     pub fn inputs(&self) -> &Inputs {
@@ -196,7 +199,7 @@ impl AicutApp {
 
     fn show_notice(&mut self, text: String, error: bool, tasks: bool, cx: &mut Context<Self>) {
         let id = self.notice.as_ref().map(|n| n.id + 1).unwrap_or(1);
-        self.notice = Some(Notice { text, error, tasks, id });
+        self.notice = Some(Notice { text, error, tasks, install: false, id });
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(if error { 9 } else { 6 })).await;

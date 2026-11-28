@@ -16,9 +16,12 @@ COPY . .
 COPY --from=web /internal/admin/dist/app ./internal/admin/dist/app
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /aicut-server ./cmd/aicut-server
+# /data (client installers): a new volume mounted there takes this owner, so the nonroot server can write it
+RUN mkdir -p /out/data/releases
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /aicut-server /aicut-server
+COPY --from=build --chown=65532:65532 /out/data /data
 EXPOSE 8080
 USER nonroot
 ENTRYPOINT ["/aicut-server"]

@@ -34,6 +34,12 @@ pub struct ExportUi {
     pub cancel: Arc<AtomicBool>,
 }
 
+impl ExportUi {
+    pub fn is_running(&self) -> bool {
+        matches!(self.phase, ExportPhase::Running { .. })
+    }
+}
+
 impl Default for ExportUi {
     fn default() -> Self {
         Self { phase: ExportPhase::Settings, resolution: Resolution::P1080, fps: 30, burn_subs: true, srt: true, loudnorm: true, cancel: Arc::new(AtomicBool::new(false)) }

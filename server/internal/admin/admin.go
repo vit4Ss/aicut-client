@@ -25,6 +25,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"aicut/server/internal/billing"
+	"aicut/server/internal/releases"
 	"aicut/server/internal/tasks"
 	"aicut/server/internal/vendors"
 )
@@ -41,6 +42,8 @@ type Admin struct {
 	Secure bool // Secure cookie (served over HTTPS)
 	// Provider keys and addresses (「服务商」 page). Keys are write-only here: the page shows the last 4 characters.
 	Vendors *vendors.Store
+	// Client installers (「版本发布」 page); nil = the page says it isn't set up.
+	Releases *releases.Store
 
 	fails sync.Map // ip → *failures
 }
@@ -109,6 +112,11 @@ func (a *Admin) Handler() http.Handler {
 	api("PUT /admin/api/vendors/{name}", a.vendorSave)
 	api("POST /admin/api/vendors/{name}/test", a.vendorTest)
 	api("GET /admin/api/logs", a.logs)
+	api("GET /admin/api/releases", a.releaseList)
+	api("POST /admin/api/releases", a.releaseUpload)
+	api("PUT /admin/api/releases/{id}", a.releaseSave)
+	api("DELETE /admin/api/releases/{id}", a.releaseDelete)
+	api("POST /admin/api/releases/token", a.releaseToken)
 	mux.HandleFunc("GET /admin/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, apiError{"没有这个接口"})
 	})

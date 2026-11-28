@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"aicut/server/internal/config"
 	"aicut/server/internal/db"
 	"aicut/server/internal/providers"
+	"aicut/server/internal/releases"
 	"aicut/server/internal/secrets"
 	"aicut/server/internal/tasks"
 	"aicut/server/internal/vendors"
@@ -63,10 +65,12 @@ func main() {
 		err = adminCreate(cfg, args)
 	case "user-create":
 		err = userCreate(cfg, args)
+	case "release-token":
+		err = releaseToken(cfg)
 	case "version":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (serve, migrate, admin-create, user-create, version)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, migrate, admin-create, user-create, release-token, version)", cmd)
 	}
 	if err != nil {
 		fatal(err)
@@ -126,11 +130,14 @@ func serve(cfg config.Config, log *slog.Logger) error {
 	vend := vendors.New(pool, box, rec)
 
 	apiSrv := api.New(pool, bill, queue, vend, log)
-	adm := &admin.Admin{DB: pool, Bill: bill, Queue: queue, Log: log, Secure: cfg.SecureCookies(), Vendors: vend}
+	rel := &releases.Store{DB: pool, Dir: filepath.Join(cfg.DataDir, "releases"), Log: log, PublicURL: cfg.PublicURL}
+	adm := &admin.Admin{DB: pool, Bill: bill, Queue: queue, Log: log, Secure: cfg.SecureCookies(), Vendors: vend, Releases: rel}
 
 	mux := http.NewServeMux()
 	mux.Handle("/admin", adm.Handler())
 	mux.Handle("/admin/", adm.Handler())
+	mux.Handle("/v1/app/", rel.Handler())
+	mux.Handle("/download", rel.Handler())
 	mux.Handle("/", apiSrv.Handler())
 
 	srv := &http.Server{
@@ -179,6 +186,19 @@ func adminCreate(cfg config.Config, args []string) error {
 			return err
 		}
 		fmt.Println("admin ready:", *username)
+		return nil
+	})
+}
+
+// releaseToken makes a new upload token for CI (the old one stops working) and prints only the token, so it
+// can be piped straight into a secret store.
+func releaseToken(cfg config.Config) error {
+	return withDB(cfg, func(ctx context.Context, pool *pgxpool.Pool) error {
+		tok, err := (&releases.Store{DB: pool}).RotateToken(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(tok)
 		return nil
 	})
 }

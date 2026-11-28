@@ -36,6 +36,8 @@ pub struct Settings {
     pub library: LibrarySettings,
     #[serde(default)]
     pub export: ExportDefaults,
+    #[serde(default)]
+    pub update: UpdateSettings,
 }
 
 /// 设置 · 导出: what the export dialog starts with (it remembers the last choices).
@@ -75,6 +77,21 @@ impl Default for LibrarySettings {
     }
 }
 
+/// 设置 · 关于: in-app updates (core/update.rs).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    /// Check after start (and every few hours) and download in the background; installing always asks.
+    pub auto: bool,
+    pub channel: super::update::Channel,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self { auto: true, channel: super::update::Channel::Stable }
+    }
+}
+
 /// The AICut backend (docs/后端接口.md). Empty base_url = not connected.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ApiSettings {
@@ -84,7 +101,7 @@ pub struct ApiSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default(), library: LibrarySettings::default(), export: ExportDefaults::default() }
+        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default(), library: LibrarySettings::default(), export: ExportDefaults::default(), update: UpdateSettings::default() }
     }
 }
 

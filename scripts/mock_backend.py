@@ -88,6 +88,29 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        # in-app updater: offers --release (an installer) as version --release-version on every channel
+        if self.path.startswith("/v1/app/update"):
+            if not ARGS.release or not os.path.isfile(ARGS.release):
+                return send_json(self, 200, {"update": False, "latest": None})
+            data = open(ARGS.release, "rb").read()
+            return send_json(self, 200, {"update": True, "latest": {
+                "version": ARGS.release_version, "channel": "beta", "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(), "notes": "测试更新",
+                "url": f"/v1/app/download/windows-x64/{ARGS.release_version}/AICut-Setup.exe"}})
+        if self.path.startswith("/v1/app/download/"):
+            data = open(ARGS.release, "rb").read()
+            start = 0
+            rng = self.headers.get("Range") or ""
+            if rng.startswith("bytes="):
+                start = int(rng[6:].split("-")[0] or 0)
+            self.send_response(206 if start else 200)
+            if start:
+                self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers()
+            self.wfile.write(data[start:])
+            return
         if self.path.startswith("/v1/tasks/"):
             tid = self.path.rsplit("/", 1)[-1]
             n = TASKS.get(tid)
@@ -214,6 +237,8 @@ def main():
     ap.add_argument("--preview", help="video returned as the reference preview")
     ap.add_argument("--sample", help="video served for every online download")
     ap.add_argument("--cover", help="image served as every cover")
+    ap.add_argument("--release", help="installer offered by /v1/app/update")
+    ap.add_argument("--release-version", default="99.0.0")
     ARGS = ap.parse_args()
     ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler).serve_forever()
 

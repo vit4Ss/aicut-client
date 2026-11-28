@@ -167,3 +167,26 @@ export interface Overview {
   logs: LogEntry[]
   vendors: Vendor[]
 }
+
+export interface Release {
+  id: number
+  version: string
+  os: string
+  channel: 'stable' | 'beta'
+  file: string
+  size: number
+  sha256: string
+  commit: string
+  notes: string
+  withdrawn: boolean
+  created_at: string
+  published_at: string
+  download: string
+}
+
+export interface ReleasesPage {
+  releases: Release[]
+  token_set: boolean
+  latest_stable: string
+  latest_beta: string
+}

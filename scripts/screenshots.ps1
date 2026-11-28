@@ -8,6 +8,8 @@ $exe = Resolve-Path 'package\aicut.exe'
 $ff = Resolve-Path 'package\ffmpeg\ffmpeg.exe'
 $env:AICUT_HOME = Join-Path $PWD 'aicut-home'
 $env:RUST_LOG = 'info'
+# keep the in-app updater away from the real server during screenshots (installer_test.ps1 covers it)
+$env:AICUT_UPDATE_URL = 'http://127.0.0.1:9'
 
 function Grab($name) {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds

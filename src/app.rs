@@ -132,6 +132,8 @@ pub struct AicutApp {
     pub pc: crate::prompt_cut::PromptCut,
     /// Project 素材 page: 0 项目素材, 1 提取的片段.
     pub asset_tab: usize,
+    /// In-app updates (update_ops.rs).
+    pub up: crate::update_ops::UpdateState,
 }
 
 impl AicutApp {
@@ -154,6 +156,7 @@ impl AicutApp {
             online: Default::default(),
             pc: Default::default(),
             asset_tab: 0,
+            up: Default::default(),
             ed: Default::default(),
             xp: Default::default(),
             rf: Default::default(),
@@ -394,6 +397,20 @@ impl Render for AicutApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.notice = None;
                                         this.open(Overlay::Tasks, cx);
+                                    })),
+                            )
+                        })
+                        .when(n.install, |d| {
+                            d.child(
+                                div()
+                                    .id("notice-install")
+                                    .ml(px(6.))
+                                    .cursor_pointer()
+                                    .text_color(t.accent)
+                                    .child("重启安装")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.notice = None;
+                                        this.install_update(cx);
                                     })),
                             )
                         }),

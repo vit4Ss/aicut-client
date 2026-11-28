@@ -14,6 +14,7 @@ mod prompt_cut;
 mod reference_ops;
 mod screens;
 mod theme;
+mod update_ops;
 mod ui;
 mod widgets;
 
@@ -163,6 +164,12 @@ fn main() {
                             let pid = app.projects.first().map(|p| p.id.clone());
                             app.extract_hits(hits, pid, cx);
                         }
+                    }
+                    // `--update-now`: check for an update right away, download it and install it without asking (CI);
+                    // `--screen settings-about` shows the result.
+                    if all.iter().any(|x| x == "--update-now") {
+                        app.up.install_when_ready = all.iter().any(|x| x == "--update-install");
+                        app.check_update(true, cx);
                     }
                     // `--open-latest [--generate]`: reopen the most recent project (and plan a first cut) — used by CI.
                     let flags: Vec<String> = std::env::args().collect();

@@ -342,16 +342,64 @@ fn keys(t: &Theme) -> Div {
         .child(hint("首版只能查看，不能修改。", t))
 }
 
-fn about(app: &AicutApp, t: &Theme) -> Div {
+fn about(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    use crate::core::update::{self, Channel};
+    use crate::update_ops::{human_mb, UpStatus};
     let ffmpeg = match (&app.tools, &app.tools_error) {
         (Some(tl), _) => tl.ffmpeg.display().to_string(),
         (None, Some(e)) => format!("找不到：{e}"),
         (None, None) => "找不到".into(),
     };
+    let mut version = format!("AICut {}", update::current());
+    if let Some(c) = update::commit() {
+        version.push_str(&format!("（{}）", &c[..c.len().min(7)]));
+    }
+    let check = |label: &'static str| {
+        button("s-up-check", label, Some("refresh"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.check_update(true, cx))).into_any_element()
+    };
+    let (desc, control) = match &app.up.status {
+        UpStatus::Idle => ("检查服务器上有没有新版本".to_string(), check("检查更新")),
+        UpStatus::Checking => ("正在检查…".to_string(), div().text_size(px(12.)).text_color(t.text2).child("检查中").into_any_element()),
+        UpStatus::Latest(at) => {
+            let mins = at.elapsed().as_secs() / 60;
+            let when = if mins == 0 { "刚刚".to_string() } else { format!("{mins} 分钟前") };
+            (format!("已经是最新版本（{when}检查）"), check("再检查一次"))
+        }
+        UpStatus::Available(o) => (
+            notes_line(&format!("发现新版本 {}", o.version), &o.notes),
+            button("s-up-dl", format!("下载（{}）", human_mb(o.size)), Some("download"), BtnKind::Primary, BtnSize::Sm, t)
+                .on_click(cx.listener(|this, _, _, cx| this.download_update(cx)))
+                .into_any_element(),
+        ),
+        UpStatus::Downloading(o) => (
+            format!("正在下载 {}：{}%", o.version, app.up.percent()),
+            button("s-up-cancel", "取消", None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.cancel_update_download(cx))).into_any_element(),
+        ),
+        UpStatus::Ready(o, _) => (
+            notes_line(&format!("新版本 {} 已下载好，安装时 AICut 会关掉再自己打开（项目已自动保存）", o.version), &o.notes),
+            button("s-up-install", "重启并安装", Some("refresh"), BtnKind::Primary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.install_update(cx))).into_any_element(),
+        ),
+        UpStatus::Failed(e) => (e.clone(), check("重试")),
+    };
+    let up = app.settings.update.clone();
     div()
         .flex()
         .flex_col()
-        .child(row("版本", None, div().text_size(px(13.)).child(format!("AICut {}", env!("CARGO_PKG_VERSION"))), false, t))
+        .child(row(&version, Some(&desc), control, false, t))
+        .child(row(
+            "自动更新",
+            Some(if up.auto { "启动后和每隔几小时检查一次，有新版本就在后台下好；装不装由你点" } else { "只在你点「检查更新」时检查" }),
+            div().id("s-up-auto").cursor_pointer().child(switch(up.auto, t)).on_click(cx.listener(|this, _, _, cx| this.update_settings(|s| s.update.auto = !s.update.auto, cx))),
+            false,
+            t,
+        ))
+        .child(row(
+            "更新通道",
+            Some(if up.channel == Channel::Beta { "内测版：每次构建都会推送，新功能先到，偶尔会有问题" } else { "正式版：只推送确认过的版本" }),
+            chips("s-up-ch", &[("正式版", Channel::Stable), ("内测版", Channel::Beta)], up.channel, t, cx, |s, v| s.update.channel = v),
+            false,
+            t,
+        ))
         .child(row("FFmpeg", Some(&ffmpeg), div(), false, t))
         .child(row("设置文件", Some(&app.store.settings_path.display().to_string()), div(), false, t))
         .child(row(
@@ -363,11 +411,19 @@ fn about(app: &AicutApp, t: &Theme) -> Div {
         ))
         .child(row(
             "开源许可",
-            Some("界面基于 GPUI（Apache-2.0）；音视频处理用 FFmpeg（LGPL / GPL，随安装包附带）；素材库用 SQLite（公有领域）。"),
+            Some("界面基于 GPUI（Apache-2.0）；音视频处理用 FFmpeg（LGPL，随安装包附带）；素材库用 SQLite（公有领域）。"),
             div(),
             true,
             t,
         ))
+}
+
+/// "发现新版本 x：first line of the notes".
+fn notes_line(head: &str, notes: &str) -> String {
+    match notes.lines().map(str::trim).find(|l| !l.is_empty()) {
+        Some(l) => format!("{head}：{}", l.chars().take(80).collect::<String>()),
+        None => head.to_string(),
+    }
 }
 
 pub fn render(app: &AicutApp, cat: SettingsCat, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
@@ -400,7 +456,7 @@ pub fn render(app: &AicutApp, cat: SettingsCat, window: &Window, t: &Theme, cx: 
         SettingsCat::Export => export(app, t, cx),
         SettingsCat::Ai => ai_backend(app, window, t, cx),
         SettingsCat::Keys => keys(t),
-        SettingsCat::About => about(app, t),
+        SettingsCat::About => about(app, t, cx),
     };
     let modal = div()
         .id("settings-modal")

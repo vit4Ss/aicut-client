@@ -55,6 +55,14 @@ AICUT_TEST_DATABASE_URL=postgres://aicut@127.0.0.1:5432/aicut_test?sslmode=disab
 
 没设 `AICUT_TEST_DATABASE_URL` 时，用到数据库的测试会跳过。
 
+## 客户端安装包和更新
+
+- Windows CI 每次构建出 `AICut-Setup-<版本>.exe`，带上传密钥（GitHub secret `AICUT_RELEASE_TOKEN`）传到 `POST /v1/app/releases`，先进内测版。
+- 后台「版本发布」：看所有版本、发正式版、撤回、改更新说明、手动上传、生成上传密钥。
+- 文件放在 `AICUT_DATA_DIR/releases`（Docker 里是数据卷 `files` → `/data`）。数据库备份不包含安装包，丢了重新构建即可。
+- 上传密钥也可以在服务器上生成，直接写进 GitHub，不在屏幕上显示：
+  `docker compose exec -T server /aicut-server release-token | gh secret set AICUT_RELEASE_TOKEN -R vit4Ss/aicut-client`
+
 ## 部署（Docker）
 
 服务器上要有 Docker（带 compose 插件），以及一个解析到这台服务器的域名（Caddy 自动申请 HTTPS 证书）。
