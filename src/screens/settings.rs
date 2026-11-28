@@ -434,7 +434,7 @@ pub fn render(app: &AicutApp, cat: SettingsCat, window: &Window, t: &Theme, cx: 
                         .child(icon("x", 18., t.text3)),
                 ),
         )
-        .child(div().flex_1().min_h_0().flex().child(nav).child(div().id("settings-body").flex_1().min_h_0().overflow_y_scroll().px(px(32.)).py(px(20.)).child(content)));
+        .child(div().flex_1().min_h_0().flex().child(nav).child(div().id("settings-body").flex_1().min_w_0().min_h_0().overflow_y_scroll().px(px(32.)).py(px(20.)).child(content.w_full())));
 
     div()
         .absolute()
