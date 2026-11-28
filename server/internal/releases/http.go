@@ -19,13 +19,15 @@ import (
 //	GET  /v1/app/update?os=windows-x64&channel=beta&version=0.12.3   what to install next
 //	GET  /v1/app/download/{os}/{version}/{file}                       the installer (resumable)
 //	POST /v1/app/releases   (Authorization: Bearer <upload token>)    multipart: version, channel, os, commit, notes, file
-//	GET  /download[?channel=beta]                                     the newest installer, for a first install
+//	GET  /download[?channel=beta]                                     a page with the newest installer, for a first install
+//	GET  /download/latest[?channel=beta]                              redirect straight to the newest installer (scripts)
 func (s *Store) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/app/update", s.update)
 	mux.HandleFunc("GET /v1/app/download/{os}/{version}/{file}", s.download)
 	mux.HandleFunc("POST /v1/app/releases", s.upload)
-	mux.HandleFunc("GET /download", s.downloadLatest)
+	mux.HandleFunc("GET /download", s.downloadPage)
+	mux.HandleFunc("GET /download/latest", s.downloadLatest)
 	mux.HandleFunc("/v1/app/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", r.URL.Path)
 	})

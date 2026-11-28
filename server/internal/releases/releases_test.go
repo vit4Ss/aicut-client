@@ -210,13 +210,25 @@ func TestUploadCheckDownload(t *testing.T) {
 
 	// first install link
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err = noRedirect.Get(e.srv.URL + "/download")
+	resp, err = noRedirect.Get(e.srv.URL + "/download/latest")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/v1/app/download/windows-x64/0.12.2/AICut-Setup-0.12.2.exe" {
-		t.Fatalf("/download: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+		t.Fatalf("/download/latest: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	// the page a person opens: no redirect, nothing downloads by itself, the button points at the file
+	resp, err = noRedirect.Get(e.srv.URL + "/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
+		!strings.Contains(string(page), `href="/v1/app/download/windows-x64/0.12.2/AICut-Setup-0.12.2.exe" download`) ||
+		!strings.Contains(string(page), "AICut 0.12.2") || strings.Contains(string(page), "<script") {
+		t.Fatalf("/download page: %d %s", resp.StatusCode, page)
 	}
 
 	// delete removes the file
