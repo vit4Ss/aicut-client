@@ -1003,13 +1003,15 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     let lane = match tl.music.as_ref() {
         Some(m) => {
             let missing = m.path.as_ref().is_none_or(|f| !f.is_file());
+            // the actions right after the name: a long cut pushes the lane's end out of view
             lane.bg(t.accent_soft)
                 .child(icon("music", 13., t.accent))
-                .child(div().min_w_0().truncate().text_color(t.text).child(m.name.clone()))
-                .child(div().flex_none().text_color(if missing { t.amber } else { t.text3 }).child(if missing { "文件找不到了" } else { "说话时自动压低 · 请确认有使用授权" }))
-                .child(div().flex_1())
+                .child(div().flex_none().max_w(px(200.)).truncate().text_color(t.text).child(m.name.clone()))
+                .child(link("music-beats", if m.beats.is_empty() { "踩点" } else { "重新踩点" }).on_click(cx.listener(|this, _, _, cx| this.detect_beats(cx))))
+                .when(!m.beats.is_empty(), |d| d.child(link("music-align", "按节拍对齐镜头").on_click(cx.listener(|this, _, _, cx| this.align_to_beats(cx)))))
                 .child(link("music-change", "更换").on_click(cx.listener(|this, _, _, cx| this.pick_music(cx))))
                 .child(link("music-remove", "移除").on_click(cx.listener(|this, _, _, cx| this.remove_music(cx))))
+                .child(div().flex_none().text_color(if missing { t.amber } else { t.text3 }).child(if missing { "文件找不到了" } else { "说话时自动压低 · 请确认有使用授权" }))
         }
         None => lane
             .bg(t.raised)
@@ -1018,6 +1020,12 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             .child(div().min_w_0().truncate().text_color(t.text3).child("说话时会自动压低，导出时混进去")),
     };
     content = content.child(lane);
+    // 踩点: the music's beats as marks along its lane
+    if let Some(m) = tl.music.as_ref() {
+        for (k, b) in m.beats.iter().enumerate().filter(|(_, b)| **b <= total) {
+            content = content.child(div().id(("beat", k)).absolute().left(px(x(*b) - 2.)).top(px(ym + hm - 7.)).size(px(5.)).rounded_full().bg(t.amber));
+        }
+    }
     // 画中画 and 音频 tracks: drag to move (up / down changes the track), drag the ends of the selected one
     for pip in [true, false] {
         let list = if pip { &tl.overlays } else { &tl.sounds };
@@ -1656,6 +1664,7 @@ fn look_pane(app: &AicutApp, c: &Clip, t: &Theme, cx: &mut Context<AicutApp>) ->
             .child(field("原声", look_chips("vol", &[("静音", 0.0), ("小声", 0.5), ("原样", 1.0), ("大声", 1.5)], l.volume, "原声音量", t, cx, |l, v| l.volume = v)))
             .child(field("淡入", look_chips("fin", &[("无", 0.0), ("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0)], l.fade_in, "淡入", t, cx, |l, v| l.fade_in = v)))
             .child(field("淡出", look_chips("fout", &[("无", 0.0), ("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0)], l.fade_out, "淡出", t, cx, |l, v| l.fade_out = v)))
+            .child(field("降噪", look_chips("denoise", &[("关", false), ("开", true)], l.denoise, "降噪", t, cx, |l, v| l.denoise = v)))
             .child(hint("旁白和配乐在说话时的音量由「配乐」轨控制；这里只管镜头自己的声音", t));
     }
     if l != ClipLook::default() {
@@ -1776,6 +1785,7 @@ fn placed_pane(p: &Project, pip: bool, o: &crate::core::model::Placed, t: &Theme
         .child(field("音量", placed_chips("pp-vol", &[("静音", 0.0), ("小声", 0.5), ("原样", 1.0), ("大声", 1.5)], o.look.volume, "音量", t, cx, |o, v| o.look.volume = v)))
         .child(field("淡入", placed_chips("pp-fin", &[("无", 0.0), ("0.5 秒", 0.5), ("1 秒", 1.0), ("2 秒", 2.0)], o.look.fade_in, "淡入", t, cx, |o, v| o.look.fade_in = v)))
         .child(field("淡出", placed_chips("pp-fout", &[("无", 0.0), ("0.5 秒", 0.5), ("1 秒", 1.0), ("2 秒", 2.0)], o.look.fade_out, "淡出", t, cx, |o, v| o.look.fade_out = v)))
+        .child(field("降噪", placed_chips("pp-denoise", &[("关", false), ("开", true)], o.look.denoise, "降噪", t, cx, |o, v| o.look.denoise = v)))
         .child(field("速度", placed_chips("pp-speed", &[("0.5×", 0.5), ("1×", 1.0), ("1.5×", 1.5), ("2×", 2.0)], o.look.speed(), "变速", t, cx, |o, v| o.look.speed = v)))
         .child(hint(if pip { "拖时间线上的画中画左右移动，上下拖换轨道；高轨道盖住低轨道" } else { "拖动换位置，上下拖换轨道；拖两端裁剪" }, t))
         .child(

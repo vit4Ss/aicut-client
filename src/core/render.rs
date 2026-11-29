@@ -589,6 +589,9 @@ fn placed_audio(k: usize, label: &str, x: &Placed, len: f64) -> String {
     for f in atempo(look.speed()) {
         chain.push_str(&format!("atempo={f:.4},"));
     }
+    if look.denoise {
+        chain.push_str("afftdn=nf=-25,");
+    }
     if (look.volume - 1.).abs() > 0.001 {
         chain.push_str(&format!("volume={:.3},", look.volume.clamp(0., 2.)));
     }
@@ -662,6 +665,9 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
                 if head > 0. {
                     // the borrowed footage before the cut is picture only
                     chain.push_str(&format!("atrim=start={head:.3},asetpts=PTS-STARTPTS,"));
+                }
+                if look.denoise {
+                    chain.push_str("afftdn=nf=-25,");
                 }
                 if (look.volume - 1.).abs() > 0.001 {
                     chain.push_str(&format!("volume={:.3},", look.volume.clamp(0., 2.)));

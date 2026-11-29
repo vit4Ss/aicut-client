@@ -536,7 +536,7 @@ mod tests {
             path
         };
         p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 1.0, text: "说".into(), duration: 0.5, audio: Some(tone("v.wav", 300, "0.5")), by_ai: false }];
-        p.timeline.music = Some(MusicTrack { name: "bgm".into(), path: Some(tone("m.wav", 800, "1")), duck_db: 0. });
+        p.timeline.music = Some(MusicTrack { name: "bgm".into(), path: Some(tone("m.wav", 800, "1")), duck_db: 0., beats: Vec::new() });
         let out = command(&tools.ffmpeg).args(audio_args(&p, 0.).unwrap()).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let s: Vec<f32> = out.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();

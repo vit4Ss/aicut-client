@@ -710,6 +710,99 @@ impl AicutApp {
         cx.notify();
     }
 
+    /// 踩点: find the 配乐's beats (in the background) and mark them on its track; edges snap to them.
+    pub fn detect_beats(&mut self, cx: &mut Context<Self>) {
+        let Some(m) = self.timeline().and_then(|t| t.music.clone()) else {
+            return self.notify_user("先选一段配乐", true, cx);
+        };
+        let (Some(path), Some(tools)) = (m.path.clone().filter(|f| f.is_file()), self.tools.clone()) else {
+            return self.notify_user("配乐文件找不到了", true, cx);
+        };
+        let total = self.timeline().map(|t| t.duration()).unwrap_or(60.);
+        self.notify_user("正在找节拍…", false, cx);
+        let job = cx.background_executor().spawn(async move { crate::core::beats::detect(&tools, &path, total + 1.) });
+        cx.spawn(async move |this, cx| {
+            let r = job.await;
+            this.update(cx, |app, cx| match r {
+                Ok(b) if b.len() >= 2 => {
+                    let bpm = 60. / ((b[b.len() - 1] - b[0]) / (b.len() - 1) as f64);
+                    let n = b.len();
+                    app.edit_timeline("踩点", cx, |tl| {
+                        if let Some(m) = tl.music.as_mut() {
+                            m.beats = b;
+                        }
+                    });
+                    app.notify_user(format!("找到 {n} 个节拍点（约 {bpm:.0} BPM），拖镜头边缘会吸附到节拍；也可以「按节拍对齐镜头」"), false, cx);
+                }
+                Ok(_) => app.notify_user("这段音乐里没找到清楚的节拍", true, cx),
+                Err(e) => app.notify_user(format!("{e:#}"), true, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 按节拍对齐镜头: every cut moves to the nearest beat (the clip before it gets longer or shorter, what follows
+    /// moves with it), as long as no clip gets shorter than half of what it was.
+    pub fn align_to_beats(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.project.as_ref() else { return };
+        let Some(beats) = p.timeline.music.as_ref().map(|m| m.beats.clone()).filter(|b| b.len() >= 2) else {
+            return self.notify_user("先给配乐「踩点」", true, cx);
+        };
+        if p.timeline.track("main").locked {
+            return self.notify_user("主轨已锁定", true, cx);
+        }
+        let lens: Vec<f64> = p.timeline.clips.iter().map(|c| tlops::source_len(p, &c.asset_id)).collect();
+        let mut moved = 0;
+        self.edit_timeline("按节拍对齐镜头", cx, |tl| {
+            for i in 0..tl.clips.len().saturating_sub(1) {
+                if tl.clips[i].locked {
+                    continue;
+                }
+                let cut = tlops::starts(tl)[i + 1];
+                let d = tl.clips[i].duration();
+                let Some(&b) = beats.iter().min_by(|a, b| (*a - cut).abs().total_cmp(&(*b - cut).abs())) else { continue };
+                let delta = b - cut;
+                if delta.abs() < 0.01 || d + delta < (d * 0.5).max(tlops::MIN_CLIP) {
+                    continue;
+                }
+                let applied = tlops::trim_out(tl, i, delta, lens[i]);
+                if applied.abs() > 1e-6 {
+                    moved += 1;
+                }
+            }
+        });
+        self.notify_user(if moved > 0 { format!("{moved} 个切点对齐到了节拍上") } else { "切点已经在节拍上了".to_string() }, false, cx);
+        self.request_preview(cx);
+    }
+
+    /// 音效: one of AICut's own effects at the playhead, on a free audio track.
+    pub fn add_sfx(&mut self, k: usize, cx: &mut Context<Self>) {
+        let Some(tools) = self.tools.clone() else { return };
+        let Some((_, len, _)) = crate::core::sfx::EFFECTS.get(k).copied() else { return };
+        let dir = self.store.cache_dir.join("音效");
+        let file = match crate::core::sfx::file(&tools, &dir, k) {
+            Ok(f) => f,
+            Err(e) => return self.notify_user(format!("{e:#}"), true, cx),
+        };
+        // one project asset per effect
+        let existing = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.path == file)).map(|a| a.id.clone());
+        let aid = match existing {
+            Some(id) => id,
+            None => {
+                let Ok(mut a) = media::new_asset(&file) else { return };
+                a.has_audio = true;
+                a.duration = len;
+                let id = a.id.clone();
+                self.edit_project(cx, |p| p.assets.push(a));
+                self.kick_analysis(cx);
+                id
+            }
+        };
+        let at = self.ed.playhead;
+        self.add_placed(false, aid, 0., len, at, None, cx);
+    }
+
     /// 导入 LUT: a .cube file, copied into the project folder (「LUT」), on the selected clips.
     pub fn pick_lut(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择 LUT（.cube）".into()) });
@@ -2095,7 +2188,7 @@ impl AicutApp {
             return;
         }
         let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "配乐".into());
-        self.edit_timeline("选择配乐", cx, |tl| tl.music = Some(MusicTrack { name, path: Some(path), duck_db: 0. }));
+        self.edit_timeline("选择配乐", cx, |tl| tl.music = Some(MusicTrack { name, path: Some(path), duck_db: 0., beats: Vec::new() }));
         self.notify_user("已加入配乐，预览和导出都会带上", false, cx);
     }
 

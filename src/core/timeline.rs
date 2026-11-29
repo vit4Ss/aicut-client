@@ -159,6 +159,10 @@ pub fn snap_points(tl: &Timeline) -> Vec<f64> {
         v.push(l.start);
         v.push(l.start + l.duration);
     }
+    // 踩点: the music's beats
+    if let Some(m) = &tl.music {
+        v.extend(m.beats.iter().copied());
+    }
     v
 }
 

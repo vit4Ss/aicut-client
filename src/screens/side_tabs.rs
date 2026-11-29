@@ -30,6 +30,33 @@ pub fn audio_pane(_app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<Aicu
             .child(div().text_size(px(12.)).text_color(t.text2).child(format!("本项目的音乐和音效 {}", sounds.len())))
             .child(button("aud-import", "导入音乐 / 音效", Some("upload"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))),
     );
+    // 音效: AICut's own short effects
+    let mut fx = div().flex().flex_wrap().gap(px(8.));
+    for (k, (name, len, _)) in crate::core::sfx::EFFECTS.iter().enumerate() {
+        fx = fx.child(
+            div()
+                .id(("sfx", k))
+                .h(px(32.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(8.))
+                .bg(t.raised)
+                .cursor_pointer()
+                .tooltip(crate::ui::tip("加到播放头处"))
+                .hover_fx(8., t.hover_tint)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.work(crate::app::Focus::Edit, cx);
+                    this.side_tab = crate::app::SideTab::Audio;
+                    this.add_sfx(k, cx);
+                }))
+                .child(icon("plus", 12., t.accent))
+                .child(div().text_size(px(13.)).child(*name))
+                .child(hint(format!("{len:.1}s"), t)),
+        );
+    }
+    body = body.child(div().pt(px(4.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("音效")).child(fx).child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("音乐"));
     if sounds.is_empty() {
         return body.child(div().pt(px(30.)).flex().flex_col().items_center().gap(px(10.)).child(icon("music", 28., t.text3)).child(hint("导入 mp3、wav、m4a 等音乐和音效，拖到时间线最下面的音频轨，或设为配乐（有人说话时自动压低）。请确认有使用授权。", t).text_center()));
     }

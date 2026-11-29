@@ -881,6 +881,8 @@ pub struct ClipLook {
     pub lut: Option<PathBuf>,
     /// 背景填充 behind a picture shown whole (完整显示).
     pub bg: BgFill,
+    /// 降噪 on the sound.
+    pub denoise: bool,
 }
 
 /// 入场 / 出场 动画: fade, or slide moving left / right / up / down.
@@ -934,6 +936,7 @@ impl Default for ClipLook {
             vignette: 0.,
             lut: None,
             bg: BgFill::Blur,
+            denoise: false,
         }
     }
 }
@@ -1027,6 +1030,9 @@ pub struct MusicTrack {
     /// Volume in dB applied under narration.
     #[serde(default)]
     pub duck_db: f32,
+    /// 踩点: beat times found in the music (seconds; the music starts with the cut).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beats: Vec<f64>,
 }
 
 /// What the project list shows without loading every asset.
