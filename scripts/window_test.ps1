@@ -195,6 +195,7 @@ $cuts = @($log | Select-String -Pattern 'segments of .*: (\d+) -> (\d+) \((\w+)\
 if (-not ($cuts | Where-Object { $_[1] -eq $_[0] + 1 })) { $failures += 'S on the 原片时间线 did not cut the segment' } else { Write-Host 'source cut (S): ok' }
 if (-not ($cuts | Where-Object { $_[1] -eq $_[0] })) { $failures += 'dragging a cut on the 原片时间线 did not move it' } else { Write-Host 'source cut drag: ok' }
 if (-not ($log | Select-String -SimpleMatch 'source playback: first frame')) { $failures += 'Space on the 素材 page did not play the source' } else { Write-Host 'source playback: ok' }
+if (-not ($log | Select-String -Pattern 'source playback: first frame.*\(libmpv\)')) { $failures += 'the 素材 page did not play with libmpv (libmpv-2.dll next to aicut.exe)' } else { Write-Host 'source playback with libmpv: ok' }
 if (-not ($log | Select-String -SimpleMatch 'home from the title bar')) { $failures += 'clicking the AICut logo did not go back to 首页' } else { Write-Host 'logo → 首页: ok' }
 
 if ($failures.Count -gt 0) { throw ('window test: ' + ($failures -join '; ')) }

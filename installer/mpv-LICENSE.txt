@@ -1,0 +1,11 @@
+libmpv-2.dll — mpv (https://mpv.io), the video player library AICut uses to play footage in 原片回看.
+
+This copy is the LGPL build of mpv (built with -Dgpl=false), LGPL-2.1-or-later, taken unchanged from
+https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-11-29-6a98198312
+(mpv-dev-lgpl-x86_64-20261129-git-6a98198312.7z, SHA-256 d9aaac155ab3ae3ceebc7b877f4758a9958572166c30ba08f58b8ae362afef0a).
+
+mpv source code: https://github.com/mpv-player/mpv
+License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+AICut loads this library at run time. You may replace it with your own build of libmpv (same file name, next
+to aicut.exe); AICut then plays with that one. Without it AICut plays with FFmpeg instead.

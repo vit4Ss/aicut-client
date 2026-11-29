@@ -200,6 +200,8 @@ impl AicutApp {
         self.stop_play(cx);
         self.stop_ref_play(cx);
         self.src_stop(cx);
+        // let go of the file (Windows keeps it locked while libmpv has it open)
+        self.src.mpv = None;
         if page == Page::Workflow(Step::Assets) && self.page != page {
             // 原片回看 starts on the selected segment's picture
             if let Some(id) = self.sel_segment.clone() {

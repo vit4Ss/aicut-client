@@ -56,6 +56,7 @@ dependencies = [
  "ffmpeg-next",
  "gpui",
  "image",
+ "libloading",
  "log",
  "rodio",
  "rusqlite",

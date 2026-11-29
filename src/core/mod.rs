@@ -8,6 +8,7 @@ pub mod render;
 pub mod search;
 pub mod segments;
 pub mod model;
+pub mod mpv;
 pub mod preview;
 pub mod reference;
 pub mod layout;

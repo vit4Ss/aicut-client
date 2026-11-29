@@ -468,7 +468,7 @@ fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: 
             let (bw, bh) = ((area.w - 44.).max(120.), (area.h - crate::dock::STRIP - 12. - 50. - 46. - 12.).max(80.));
             let k = (bw / w).min(bh / h);
             let mut frame = div().relative().w(px(w * k)).h(px(h * k)).overflow_hidden().bg(gpui::rgb(0x000000));
-            let picture: gpui::AnyElement = if let Some(f) = app.src.play_frame.clone().filter(|_| app.src.playing.is_some()) {
+            let picture: gpui::AnyElement = if let Some(f) = app.src.play_frame.clone().filter(|_| app.src_is_playing()) {
                 img(f).size_full().object_fit(ObjectFit::Contain).into_any_element()
             } else if let Some(f) = app.src.still.clone().filter(|_| app.src.asset.as_deref() == Some(a.id.as_str())) {
                 img(f).size_full().object_fit(ObjectFit::Contain).into_any_element()
@@ -497,7 +497,7 @@ fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: 
             let path = a.path.clone();
             let sid = s.id.clone();
             let pinned = p.pinned.contains(&s.id);
-            let playing = app.src.playing.is_some();
+            let playing = app.src_is_playing();
             let video = a.kind == AssetKind::Video;
             let ctl = |id: &'static str, ic: &'static str, tip: &'static str| {
                 div().id(id).size(px(28.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().tooltip(crate::ui::tip(tip)).hover_fx(6., t.hover_tint).child(icon(ic, 15., t.text2))

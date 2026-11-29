@@ -44,7 +44,13 @@ pub struct SourceView {
     want: Option<(PathBuf, AssetKind, f64)>,
     busy: bool,
     decoders: Arc<Mutex<Pool>>,
+    /// Playing through the FFmpeg pipes (when libmpv is not there).
     pub playing: Option<Playback>,
+    /// libmpv player for the asset on screen (kept while paused, so playing again is instant), whether it is
+    /// playing now, and the last frame serial taken from it.
+    pub mpv: Option<(String, crate::core::mpv::Mpv)>,
+    pub mpv_playing: bool,
+    mpv_seen: u64,
     pub play_frame: Option<Arc<RenderImage>>,
     play_gen: u64,
     play_t0: f64,
@@ -77,6 +83,9 @@ impl Default for SourceView {
             busy: false,
             decoders: Default::default(),
             playing: None,
+            mpv: None,
+            mpv_playing: false,
+            mpv_seen: 0,
             play_frame: None,
             play_gen: 0,
             play_t0: 0.,
@@ -125,6 +134,8 @@ impl AicutApp {
         let start = self.src_asset().and_then(|a| a.segments.iter().find(|s| s.id == seg_id).map(|s| s.start));
         let aid = self.src_asset().map(|a| a.id.clone());
         if self.src.asset != aid {
+            self.src_stop(cx);
+            self.src.mpv = None;
             self.src.asset = aid;
             self.src.zoom = 0.;
         }
@@ -142,7 +153,12 @@ impl AicutApp {
         if let Some(i) = segops::index_at(&a.segments, t) {
             self.sel_segment = Some(a.segments[i].id.clone());
         }
-        if self.src.playing.is_some() {
+        if self.src.mpv_playing {
+            // libmpv seeks in place
+            if let Some((_, p)) = &self.src.mpv {
+                p.seek(t);
+            }
+        } else if self.src.playing.is_some() {
             self.src_stop(cx);
             self.src_play(cx);
         } else {
@@ -329,8 +345,13 @@ impl AicutApp {
         }
     }
 
+    /// Playing now (libmpv or the FFmpeg pipes).
+    pub fn src_is_playing(&self) -> bool {
+        self.src.mpv_playing || self.src.playing.is_some()
+    }
+
     pub fn src_toggle_play(&mut self, cx: &mut Context<Self>) {
-        if self.src.playing.is_some() {
+        if self.src_is_playing() {
             self.src_stop(cx);
             let t = self.src.playhead;
             self.src_seek(t, cx);
@@ -351,6 +372,9 @@ impl AicutApp {
         let mut t0 = self.src.playhead;
         if t0 >= a.duration - 0.05 {
             t0 = 0.;
+        }
+        if crate::core::mpv::available() && self.src_play_mpv(&a, t0, cx) {
+            return;
         }
         let mut p = self.preview_project(&a);
         p.timeline.clips = vec![crate::core::model::Clip { id: "c".into(), asset_id: a.id.clone(), src_in: t0, src_out: a.duration, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None }];
@@ -376,6 +400,7 @@ impl AicutApp {
     /// Let go of the asset on screen (it is being removed): stop playing, drop its pictures and decoder.
     pub fn src_forget(&mut self, cx: &mut Context<Self>) {
         self.src_stop(cx);
+        self.src.mpv = None;
         if let Some(old) = self.src.still.take() {
             cx.defer(move |cx| cx.drop_image(old, None));
         }
@@ -389,7 +414,105 @@ impl AicutApp {
         self.src.decoders = Default::default();
     }
 
+    /// Play with libmpv (reusing the paused player of this asset). False when it could not start.
+    fn src_play_mpv(&mut self, a: &Asset, t0: f64, cx: &mut Context<Self>) -> bool {
+        let reuse = self.src.mpv.as_ref().is_some_and(|(id, p)| *id == a.id && p.failed().is_none());
+        if reuse {
+            if let Some((_, p)) = &self.src.mpv {
+                p.seek(t0);
+                p.set_pause(false);
+            }
+        } else {
+            self.src.mpv = None;
+            // frames in the picture's own shape, long side 1280
+            let (w, h) = if a.width > 0 && a.height > 0 { (a.width as f32, a.height as f32) } else { (16., 9.) };
+            let k = 1280. / w.max(h);
+            let size = (((w * k) as u32 / 2 * 2).max(2), ((h * k) as u32 / 2 * 2).max(2));
+            match crate::core::mpv::Mpv::open(&a.path, t0, size) {
+                Ok(p) => self.src.mpv = Some((a.id.clone(), p)),
+                Err(e) => {
+                    log::warn!("libmpv: {e:#}; playing with FFmpeg");
+                    return false;
+                }
+            }
+        }
+        self.src.mpv_playing = true;
+        self.src.mpv_seen = 0;
+        self.src.play_t0 = t0;
+        self.src.play_gen += 1;
+        let gen = self.src.play_gen;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(10)).await;
+            if !this.update(cx, |app, cx| app.src_tick_mpv(gen, cx)).unwrap_or(false) {
+                break;
+            }
+        })
+        .detach();
+        cx.notify();
+        true
+    }
+
+    fn src_tick_mpv(&mut self, gen: u64, cx: &mut Context<Self>) -> bool {
+        if self.src.play_gen != gen || !self.src.mpv_playing {
+            return false;
+        }
+        let here = self.page == Page::Workflow(Step::Assets);
+        let still_there = self.src.asset.as_ref().is_some_and(|id| self.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| &a.id == id)));
+        if !here || !still_there {
+            self.src_stop(cx);
+            return false;
+        }
+        let Some((_, p)) = &self.src.mpv else {
+            self.src_stop(cx);
+            return false;
+        };
+        if let Some(e) = p.failed() {
+            self.src_stop(cx);
+            self.src.mpv = None;
+            self.notify_user(format!("播放出错：{e}"), true, cx);
+            return false;
+        }
+        let ended = p.ended();
+        let t = p.time();
+        if let Some((serial, size, bgra)) = p.take_frame(self.src.mpv_seen) {
+            self.src.mpv_seen = serial;
+            if let Some(img) = crate::editor_ops::render_image(size, bgra) {
+                if self.src.play_frame.is_none() {
+                    log::info!("source playback: first frame at {t:.2} (libmpv)");
+                }
+                if let Some(old) = self.src.play_frame.replace(img) {
+                    cx.defer(move |cx| cx.drop_image(old, None));
+                }
+            }
+        }
+        if (t - self.src.playhead).abs() > 1e-4 {
+            self.src.playhead = t;
+            self.src_keep_in_view();
+            if let Some(a) = self.src_asset() {
+                if let Some(i) = segops::index_at(&a.segments, t) {
+                    let id = a.segments[i].id.clone();
+                    self.sel_segment = Some(id);
+                }
+            }
+            cx.notify();
+        }
+        if ended {
+            self.src_stop(cx);
+            let t = self.src.playhead;
+            self.src_seek(t, cx);
+            return false;
+        }
+        true
+    }
+
     pub fn src_stop(&mut self, cx: &mut Context<Self>) {
+        if self.src.mpv_playing {
+            self.src.mpv_playing = false;
+            self.src.play_gen += 1;
+            if let Some((_, p)) = &self.src.mpv {
+                p.set_pause(true);
+            }
+        }
         if self.src.playing.take().is_some() {
             self.src.play_gen += 1;
         }
