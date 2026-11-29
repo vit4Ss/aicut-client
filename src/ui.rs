@@ -88,10 +88,16 @@ pub fn button(
         el = el.border_1().border_color(b);
     }
     let _ = hover_bg;
-    if let Some(name) = icon_name {
-        el = el.child(icon(name, isz, fg));
-    }
-    el.child(label.into()).hover_fx(radius, if kind == BtnKind::Primary { gpui::rgba(0xffffff26) } else { t.hover_tint })
+    let tint = if kind == BtnKind::Primary { gpui::rgba(0xffffff26) } else { t.hover_tint };
+    let label = label.into();
+    // the highlight goes under the label, and the icon grows a little with it
+    el.hover_anim(move |mut el, p| {
+        el = el.hover_overlay(radius, tint, p);
+        if let Some(name) = icon_name {
+            el = el.child(icon(name, isz, fg).with_transformation(gpui::Transformation::scale(gpui::size(1. + 0.12 * p, 1. + 0.12 * p))));
+        }
+        el.child(label)
+    })
 }
 
 struct HoverAnim {

@@ -60,9 +60,14 @@ fn nav_item(
         .text_size(px(14.))
         .text_color(fg)
         .cursor_pointer()
-        .hover_fx(7., t.hover_tint)
-        .child(icon(icon_name, 17., fg))
-        .child(label);
+        .hover_anim(move |d, p| {
+            // highlight fades in, the icon grows a little and the text brightens
+            let c = crate::ui::mix(fg, t.text, p);
+            d.hover_overlay(7., t.hover_tint, p)
+                .text_color(c)
+                .child(icon(icon_name, 17., c).with_transformation(gpui::Transformation::scale(gpui::size(1. + 0.15 * p, 1. + 0.15 * p))))
+                .child(div().pl(px(2. * p)).child(label))
+        });
     if let Some(bg) = bg {
         d = d.bg(bg).font_weight(FontWeight::MEDIUM);
     }
@@ -262,6 +267,8 @@ pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f3
                 .id(key)
                 .rounded(px(10.))
                 .cursor_pointer()
+                .child(cover)
+                // after the cover, so the ring is drawn over the picture
                 .hover_lift(10., Rgba { a: 0.6, ..t.accent })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if open_id == "demo" {
@@ -269,8 +276,7 @@ pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f3
                     } else {
                         this.open_or_find(&open_id, window, cx)
                     }
-                }))
-                .child(cover),
+                })),
         )
         .child(title)
         .child(hint(meta, t).truncate());
