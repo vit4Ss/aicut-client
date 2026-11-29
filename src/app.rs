@@ -256,8 +256,31 @@ impl AicutApp {
             .items_center()
             .gap(px(10.))
             .pl(px(16.))
-            .child(logo(22.))
-            .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("AICut"))
+            // the logo is the way home (from any page)
+            .child(
+                div()
+                    .id("tb-home")
+                    .h(px(32.))
+                    .px(px(6.))
+                    .ml(px(-6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    // a click here, not a title bar drag (Windows)
+                    .occlude()
+                    .tooltip(crate::ui::tip("回到首页"))
+                    .hover_anim(|d, p| {
+                        d.hover_overlay(7., t.hover_tint, p)
+                            .child(logo(22. + 2. * p))
+                            .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("AICut"))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        log::info!("home from the title bar");
+                        this.go(Page::Home(HomeTab::Home), cx)
+                    })),
+            )
             .when_some(self.project.as_ref().filter(|_| matches!(self.page, Page::Workflow(_))), |d, p| {
                 let open = self.overlay == Overlay::ProjectMenu;
                 let name: gpui::AnyElement = if self.renaming.as_deref() == Some(p.id.as_str()) {
