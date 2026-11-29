@@ -140,6 +140,23 @@ fn set_hovered(key: &ElementId, on: bool) -> bool {
     })
 }
 
+/// A two-state animation keyed like the hover ones (e.g. the side bar folding): progress toward `on`, eased over
+/// 160 ms, and whether it is still moving. The first call starts settled.
+pub fn transition(key: &ElementId, on: bool) -> (f32, bool) {
+    let known = HOVER.with(|m| m.borrow().contains_key(key));
+    if !known {
+        HOVER.with(|m| m.borrow_mut().insert(key.clone(), HoverAnim { on, at: std::time::Instant::now() - std::time::Duration::from_secs(1), from: on as u8 as f32 }));
+    } else {
+        set_hovered(key, on);
+    }
+    hover_progress(key)
+}
+
+/// An invisible element that keeps frames coming while an animation runs.
+pub fn ticker() -> impl IntoElement {
+    gpui::canvas(|_, window, _| window.request_animation_frame(), |_, _, _, _| {}).absolute().size_0()
+}
+
 fn is_hovered(key: &ElementId) -> bool {
     HOVER.with(|m| m.borrow().get(key).is_some_and(|h| h.on))
 }
@@ -237,6 +254,20 @@ impl HoverFx for Stateful<Div> {
     }
 }
 
+/// A small dark label shown next to an element on hover (`.tooltip(ui::tip("…"))`).
+pub struct Tip(SharedString);
+
+impl gpui::Render for Tip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div().px(px(8.)).py(px(4.)).rounded(px(6.)).bg(gpui::rgba(0x1f1f1fee)).text_color(gpui::rgb(0xffffff)).text_size(px(12.)).child(self.0.clone())
+    }
+}
+
+pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
 /// Mixes `a` toward `b` by `p` (0 = a, 1 = b).
 pub fn mix(a: Rgba, b: Rgba, p: f32) -> Rgba {
     let p = p.clamp(0., 1.);
@@ -324,9 +355,3 @@ pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>, on: b
     d
 }
 
-/// Height of a project page's upper area (players and side panels) for this window: `base` was designed for a
-/// 900 px tall window; it grows and shrinks with the window, leaving the timeline below at least ~220 px.
-pub fn top_h(window: &gpui::Window, base: f32) -> f32 {
-    let vh = f32::from(window.viewport_size().height);
-    (base * vh / 900.).clamp(300., (vh - 44. - 56. - 220.).max(300.)).min(base * 1.35)
-}

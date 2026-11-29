@@ -33,6 +33,9 @@ pub struct RefState {
     still_busy: bool,
     pub cands_scroll: ScrollHandle,
     pub tl_scroll: ScrollHandle,
+    /// Where the 分镜对照 panel is (x in the window) and how wide, set while drawing it.
+    pub tl_x: std::cell::Cell<f32>,
+    pub tl_w: std::cell::Cell<f32>,
     /// Generating the cut (the backend may be writing narration).
     pub generating: bool,
     /// AI 补镜 running or waiting for the user to adopt it.
@@ -71,6 +74,8 @@ impl Default for RefState {
             still_busy: false,
             cands_scroll: ScrollHandle::new(),
             tl_scroll: ScrollHandle::new(),
+            tl_x: Default::default(),
+            tl_w: Default::default(),
             generating: false,
             ai: None,
         }

@@ -444,12 +444,6 @@ impl AicutApp {
         }
     }
 
-    /// Opens the built-in RIDGE demo (fixed sample data, nothing saved).
-    pub fn open_demo(&mut self, step: Step, cx: &mut Context<Self>) {
-        self.project = None;
-        self.go(Page::Workflow(step), cx);
-    }
-
     fn set_project(&mut self, p: Project, cx: &mut Context<Self>) {
         let (product, audience) = (p.brief.product.clone(), p.brief.audience.clone());
         self.sel_asset = None;

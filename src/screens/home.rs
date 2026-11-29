@@ -5,7 +5,6 @@ use gpui::{div, img, prelude::*, px, Context, Div, FontWeight, MouseButton, Obje
 use crate::core::model::{fmt_duration, friendly_time, ProjectSummary};
 
 use crate::app::{AicutApp, HomeTab, Overlay, Page, SettingsCat, Step};
-use crate::assets::image;
 use crate::theme::Theme;
 use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, BtnKind, BtnSize};
@@ -41,32 +40,37 @@ pub fn avatar(app: &AicutApp, size: f32) -> Div {
     }
 }
 
+/// A side bar entry. `fold` 0…1: how far the bar is folded to icons (the label fades and is clipped away).
 fn nav_item(
     id: &'static str,
     icon_name: &'static str,
     label: &'static str,
     on: bool,
+    fold: f32,
     t: &Theme,
 ) -> gpui::Stateful<Div> {
     let (bg, fg) = if on { (Some(t.raised), t.text) } else { (None, t.text2) };
     let mut d = div()
         .id(id)
         .h(px(40.))
-        .px(px(12.))
+        .pl(px(12. + 2. * fold))
         .flex()
         .items_center()
         .gap(px(10.))
         .rounded(px(8.))
+        .overflow_hidden()
+        .whitespace_nowrap()
         .text_size(px(14.))
         .text_color(fg)
         .cursor_pointer()
+        .when(fold > 0.5, |d| d.tooltip(crate::ui::tip(label)))
         .hover_anim(move |d, p| {
             // highlight fades in, the icon grows a little and the text brightens
             let c = crate::ui::mix(fg, t.text, p);
             d.hover_overlay(7., t.hover_tint, p)
                 .text_color(c)
                 .child(icon(icon_name, 17., c).with_transformation(gpui::Transformation::scale(gpui::size(1. + 0.15 * p, 1. + 0.15 * p))))
-                .child(div().pl(px(2. * p)).child(label))
+                .child(div().pl(px(2. * p)).opacity(1. - fold).child(label))
         });
     if let Some(bg) = bg {
         d = d.bg(bg).font_weight(FontWeight::MEDIUM);
@@ -74,17 +78,26 @@ fn nav_item(
     d
 }
 
+/// Width of the 首页 side bar, open and folded to icons.
+const SIDEBAR_W: f32 = 232.;
+const SIDEBAR_FOLDED: f32 = 66.;
+
 fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let (fold, moving) = crate::ui::transition(&gpui::ElementId::Name("sidebar-fold".into()), app.settings.ui.sidebar_folded);
+    let width = SIDEBAR_W + (SIDEBAR_FOLDED - SIDEBAR_W) * fold;
     let account = div()
         .id("account")
         .flex()
         .items_center()
         .gap(px(10.))
-        .p(px(10.))
-        .mb(px(10.))
+        .p(px(7. - 2. * fold))
+        .mb(px(4.))
         .rounded(px(10.))
+        .overflow_hidden()
+        .whitespace_nowrap()
         .cursor_pointer()
         .when(app.overlay == Overlay::AvatarMenu, |d| d.bg(t.raised))
+        .when(fold > 0.5 && app.overlay != Overlay::AvatarMenu, |d| d.tooltip(crate::ui::tip(account_name(app))))
         .hover_fx(7., t.hover_tint)
         .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::AvatarMenu, cx)))
         .child(avatar(app, 36.))
@@ -95,36 +108,61 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
+                .opacity(1. - fold)
                 .child(div().font_weight(FontWeight::MEDIUM).whitespace_nowrap().text_ellipsis().child(account_name(app)))
                 .child(hint(account_line(app), t).whitespace_nowrap().text_ellipsis()),
         )
-        .child(icon("chev_down", 14., t.text3));
+        .child(div().opacity(1. - fold).child(icon("chev_up", 14., t.text3)));
 
     // 参考片库, 品牌资料 and 帮助与反馈 come back when they are built (no placeholder pages).
     let items = [("nav-home", "grid", HomeTab::Home), ("nav-projects", "folder_open", HomeTab::Projects), ("nav-library", "film", HomeTab::Library)];
     let mut nav = div().flex().flex_col().gap(px(4.));
     for (id, ic, target) in items {
         nav = nav.child(
-            nav_item(id, ic, target.title(), tab == target, t)
+            nav_item(id, ic, target.title(), tab == target, fold, t)
                 .on_click(cx.listener(move |this, _, _, cx| this.go(Page::Home(target), cx))),
         );
     }
+    let folded = app.settings.ui.sidebar_folded;
+    let toggle = div()
+        .id("sidebar-toggle")
+        .size(px(32.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .tooltip(crate::ui::tip(if folded { "展开侧边栏" } else { "收起侧边栏" }))
+        .hover_anim(|d, p| {
+            d.hover_overlay(8., t.hover_tint, p)
+                .child(icon("sidebar", 17., crate::ui::mix(t.text3, t.text, p)).with_transformation(gpui::Transformation::scale(gpui::size(1. + 0.12 * p, 1. + 0.12 * p))))
+        })
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.settings.ui.sidebar_folded = !this.settings.ui.sidebar_folded;
+            this.persist_settings();
+            cx.notify();
+        }));
     div()
-        .w(px(232.))
+        .w(px(width))
         .h_full()
         .flex_none()
         .flex()
         .flex_col()
+        .overflow_hidden()
         .bg(t.panel)
         .border_r_1()
         .border_color(t.line)
-        .px(px(12.))
-        .py(px(14.))
-        .child(account)
+        .px(px(12. - 2. * fold))
+        .py(px(12.))
+        .when(moving, |d| d.relative().child(crate::ui::ticker()))
+        // the fold button sits at the top: right-aligned when open, in the middle when folded
+        .child(div().h(px(36.)).mb(px(8.)).flex().items_center().justify_end().pr(px(4. + 3. * fold)).child(toggle))
         .child(nav)
         .child(div().flex_1())
+        .child(account)
         .child(
-            nav_item("nav-settings", "cpu", "设置", matches!(app.overlay, Overlay::Settings(_)), t)
+            nav_item("nav-settings", "cpu", "设置", matches!(app.overlay, Overlay::Settings(_)), fold, t)
                 .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::General), cx))),
         )
 }
@@ -200,33 +238,24 @@ fn start_card(
         })
 }
 
-/// One project card. `None` summary = the built-in demo project.
-pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f32>, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
-    let id = s.map(|s| s.id.clone()).unwrap_or_else(|| "demo".into());
+/// One project card.
+pub fn project_card(app: &AicutApp, s: &ProjectSummary, width: Option<f32>, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let id = s.id.clone();
     let key = gpui::ElementId::Name(format!("proj-open-{id}").into());
     let (p, _) = crate::ui::hover_progress(&key);
     // the picture zooms in a little under the pointer
     let zoom = |e: gpui::AnyElement| div().absolute().top(px(-8. * p)).bottom(px(-8. * p)).left(px(-6. * p)).right(px(-6. * p)).child(e);
     let mut cover = div().relative().h(px(300.)).rounded(px(10.)).overflow_hidden().bg(t.raised);
-    let (name, meta, tag) = match s {
-        Some(s) => {
-            if let Some(c) = &s.cover {
-                cover = cover.child(zoom(img(c.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element()));
-            } else {
-                cover = cover.child(div().size_full().flex().items_center().justify_center().child(icon("film", 28. + 4. * p, crate::ui::mix(t.text3, t.text2, p))));
-            }
-            let tag = if s.duration > 0. { "已有初剪" } else if s.asset_count > 0 { "素材已导入" } else { "空项目" };
-            let meta = if s.missing { format!("原来在 {}", s.dir.display()) } else { format!("{} · {} 个素材 · {}", s.aspect.label(), s.asset_count, friendly_time(&s.modified)) };
-            (s.name.clone(), meta, tag)
-        }
-        None => {
-            cover = cover.child(zoom(image("pack_v.jpg").size_full().object_fit(ObjectFit::Cover).into_any_element()));
-            ("示例项目 · RIDGE 随行咖啡套装".to_string(), "看看完整流程做出来的效果".to_string(), "示例")
-        }
-    };
+    if let Some(c) = &s.cover {
+        cover = cover.child(zoom(img(c.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element()));
+    } else {
+        cover = cover.child(div().size_full().flex().items_center().justify_center().child(icon("film", 28. + 4. * p, crate::ui::mix(t.text3, t.text2, p))));
+    }
+    let tag = if s.duration > 0. { "已有初剪" } else if s.asset_count > 0 { "素材已导入" } else { "空项目" };
+    let meta = if s.missing { format!("原来在 {}", s.dir.display()) } else { format!("{} · {} 个素材 · {}", s.aspect.label(), s.asset_count, friendly_time(&s.modified)) };
+    let name = s.name.clone();
     cover = cover.child(badge(tag).absolute().top(px(8.)).left(px(8.)));
-    let missing = s.is_some_and(|s| s.missing);
-    if missing {
+    if s.missing {
         cover = cover.child(
             div()
                 .absolute()
@@ -244,12 +273,10 @@ pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f3
                 .child(div().text_color(gpui::rgba(0xffffffb3)).child("点一下重新找到它")),
         );
     }
-    if let Some(s) = s {
-        if s.duration > 0. {
-            cover = cover.child(badge(fmt_duration(s.duration)).absolute().bottom(px(8.)).right(px(8.)));
-        }
+    if s.duration > 0. {
+        cover = cover.child(badge(fmt_duration(s.duration)).absolute().bottom(px(8.)).right(px(8.)));
     }
-    let renaming = s.is_some_and(|s| app.renaming.as_deref() == Some(s.id.as_str()));
+    let renaming = app.renaming.as_deref() == Some(s.id.as_str());
     let title: Div = if renaming {
         crate::screens::assets_real::input_box(&app.inputs().rename, 30., window, cx, t)
     } else {
@@ -270,13 +297,7 @@ pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f3
                 .child(cover)
                 // after the cover, so the ring is drawn over the picture
                 .hover_lift(10., Rgba { a: 0.6, ..t.accent })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if open_id == "demo" {
-                        this.open_demo(Step::Editor, cx)
-                    } else {
-                        this.open_or_find(&open_id, window, cx)
-                    }
-                })),
+                .on_click(cx.listener(move |this, _, window, cx| this.open_or_find(&open_id, window, cx))),
         )
         .child(title)
         .child(hint(meta, t).truncate());
@@ -287,13 +308,33 @@ pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f3
     card
 }
 
+/// Where the project cards go while there are none.
+fn no_projects(t: &Theme) -> Div {
+    div()
+        .w(px(360.))
+        .h(px(160.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(t.line)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .child(icon("folder_open", 24., t.text3))
+        .child(div().text_size(px(13.)).text_color(t.text2).child("还没有项目"))
+        .child(hint("点「新建宣传片」开始，或用「打开项目」打开别处的项目文件夹", t))
+}
+
 fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let mut grid = div().flex().gap(px(16.)).items_start();
     let shown: Vec<&ProjectSummary> = app.projects.iter().take(5).collect();
     for s in &shown {
-        grid = grid.child(project_card(app, Some(s), Some(173.), window, t, cx));
+        grid = grid.child(project_card(app, s, Some(173.), window, t, cx));
     }
-    grid = grid.child(project_card(app, None, Some(173.), window, t, cx));
+    if app.projects.is_empty() {
+        grid = grid.child(no_projects(t));
+    }
     let count = app.projects.len();
     div()
         .flex_1()
@@ -390,9 +431,11 @@ fn projects_page(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                 .on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(did.clone(), window, cx))),
         );
         let place = if s.missing { None } else { Some(hint(s.dir.display().to_string(), t).truncate()) };
-        grid = grid.child(project_card(app, Some(s), Some(184.), window, t, cx).children(place).child(actions));
+        grid = grid.child(project_card(app, s, Some(184.), window, t, cx).children(place).child(actions));
     }
-    grid = grid.child(project_card(app, None, Some(184.), window, t, cx));
+    if app.projects.is_empty() {
+        grid = grid.child(no_projects(t));
+    }
     let page = div()
         .id("projects-page")
         .size_full()
@@ -567,12 +610,12 @@ pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
                 )
             }),
     };
+    let left = if app.settings.ui.sidebar_folded { SIDEBAR_FOLDED + 8. } else { 12. };
     let popover = div()
         .id("avatar-menu")
         .occlude()
         .absolute()
-        .left(px(16.))
-        .top(px(112.))
+        .left(px(left))
         .w(px(340.))
         .p(px(18.))
         .flex()
@@ -617,11 +660,14 @@ pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
         );
 
     // Transparent backdrop below the title bar; clicking it closes the menu.
+    // the account sits at the bottom of the side bar, above 设置: the menu opens upward from there
+    let bottom = if app.settings.ui.sidebar_folded { 64. } else { 112. };
     div()
         .absolute()
         .top(px(44.))
         .left_0()
-        .size_full()
+        .right_0()
+        .bottom_0()
         .child(
             div()
                 .id("avatar-backdrop")
@@ -629,5 +675,5 @@ pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
                 .inset_0()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))),
         )
-        .child(popover.top(px(68.)))
+        .child(popover.bottom(px(bottom)))
 }

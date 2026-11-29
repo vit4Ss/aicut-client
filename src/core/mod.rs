@@ -9,6 +9,7 @@ pub mod search;
 pub mod model;
 pub mod preview;
 pub mod reference;
+pub mod layout;
 pub mod store;
 pub mod tasks;
 pub mod timeline;

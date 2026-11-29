@@ -89,16 +89,6 @@ pub struct AicutApp {
     pub mode: ThemeMode,
     pub page: Page,
     pub overlay: Overlay,
-    /// 素材页: selected search result, and which results are marked 必用镜头.
-    pub asset_sel: usize,
-    pub pinned: [bool; 3],
-    /// 参考片页: which candidate fills the missing shot, and whether it was adopted.
-    pub gap_choice: crate::screens::reference_page::GapChoice,
-    pub gap_adopted: bool,
-    /// 编辑台 state.
-    pub editor: crate::screens::editor_page::EditorState,
-    /// 导出 dialog state.
-    pub export: crate::screens::export_page::ExportState,
 
     // ---- real data (see project_ops.rs)
     pub store: Store,
@@ -143,6 +133,8 @@ pub struct AicutApp {
     pub moving_location: bool,
     /// 新建宣传片 dialog.
     pub np: crate::project_ops::NewProject,
+    /// A bar between workflow panels being dragged (dock.rs).
+    pub dock_drag: Option<crate::dock::DockDrag>,
 }
 
 impl AicutApp {
@@ -169,6 +161,7 @@ impl AicutApp {
             follow_system: false,
             moving_location: false,
             np: Default::default(),
+            dock_drag: None,
             ed: Default::default(),
             xp: Default::default(),
             rf: Default::default(),
@@ -176,12 +169,6 @@ impl AicutApp {
             mode,
             page,
             overlay,
-            asset_sel: 0,
-            pinned: [false; 3],
-            gap_choice: crate::screens::reference_page::GapChoice::Ai,
-            gap_adopted: false,
-            editor: Default::default(),
-            export: Default::default(),
             store,
             settings,
             tools: tools.as_ref().ok().cloned(),
@@ -307,7 +294,34 @@ impl AicutApp {
         }
 
         let mut right = div().w(px(480.)).h_full().flex().items_center().justify_end().gap(px(12.));
-        if matches!(self.page, Page::Workflow(_)) {
+        if let Page::Workflow(step) = self.page {
+            // the page's panels were moved or resized: one click puts them back
+            let dock_page = match step {
+                Step::Assets => Some(crate::dock::PageKind::Assets),
+                Step::Reference => Some(crate::dock::PageKind::Reference),
+                Step::Editor => Some(crate::dock::PageKind::Editor),
+                Step::Export => None,
+            };
+            if let Some(pk) = dock_page.filter(|pk| self.project.is_some() && self.layout_changed(*pk)) {
+                right = right.child(
+                    div()
+                        .id("reset-layout")
+                        .h(px(28.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .text_color(t.text2)
+                        .cursor_pointer()
+                        .occlude()
+                        .hover_fx(6., t.hover_tint)
+                        .on_click(cx.listener(move |this, _, _, cx| this.reset_layout(pk, cx)))
+                        .child(icon("layout", 14., t.text2))
+                        .child("恢复默认布局"),
+                );
+            }
             right = right.child(div().text_size(px(12.)).text_color(t.text3).child("已自动保存"));
         }
         right = right.child(crate::screens::online::titlebar_items(self, t, cx));

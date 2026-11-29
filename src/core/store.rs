@@ -72,6 +72,18 @@ pub struct Settings {
     pub export: ExportDefaults,
     #[serde(default)]
     pub update: UpdateSettings,
+    #[serde(default)]
+    pub ui: UiSettings,
+}
+
+/// How the window is arranged: the 首页 side bar, and each workflow page's panels.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiSettings {
+    /// 首页 side bar folded to icons.
+    pub sidebar_folded: bool,
+    /// Panel layouts by page ("assets", "reference", "editor"); a page not listed uses its default.
+    pub layouts: std::collections::BTreeMap<String, super::layout::Layout>,
 }
 
 /// 设置 · 导出: what the export dialog starts with (it remembers the last choices).
@@ -135,7 +147,7 @@ pub struct ApiSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default(), library: LibrarySettings::default(), export: ExportDefaults::default(), update: UpdateSettings::default() }
+        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default(), library: LibrarySettings::default(), export: ExportDefaults::default(), update: UpdateSettings::default(), ui: UiSettings::default() }
     }
 }
 

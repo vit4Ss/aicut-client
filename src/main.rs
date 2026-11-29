@@ -5,6 +5,7 @@ mod ai;
 mod app;
 mod assets;
 mod core;
+mod dock;
 mod editor_ops;
 mod analysis_ops;
 mod library_ops;
@@ -23,9 +24,9 @@ use gpui::{prelude::*, px, size, App, Application, Bounds, TitlebarOptions, Wind
 use app::{AicutApp, HomeTab, Overlay, Page, SettingsCat, Step};
 use theme::ThemeMode;
 
-/// `--theme light|dark`, `--screen home|projects|assets|reference|reference-adopted|editor|editor-music|editor-original|export|export-progress|export-done|export-failed|settings|avatar`
+/// `--theme light|dark`, `--screen home|projects|library|settings…|avatar|tasks|analyze` (workflow pages need a project: `--open-latest`)
 /// (used by CI to screenshot specific screens).
-fn parse_args() -> (Option<ThemeMode>, Page, Overlay, bool) {
+fn parse_args() -> (Option<ThemeMode>, Page, Overlay) {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).map(|s| s.as_str());
     let mode = match get("--theme") {
@@ -37,10 +38,6 @@ fn parse_args() -> (Option<ThemeMode>, Page, Overlay, bool) {
         "projects" => (Page::Home(HomeTab::Projects), Overlay::None),
         "library" => (Page::Home(HomeTab::Library), Overlay::None),
         "home" => (Page::Home(HomeTab::Home), Overlay::None),
-        "assets" => (Page::Workflow(Step::Assets), Overlay::None),
-        "reference" | "reference-adopted" => (Page::Workflow(Step::Reference), Overlay::None),
-        "editor" | "editor-music" | "editor-original" => (Page::Workflow(Step::Editor), Overlay::None),
-        "export" | "export-progress" | "export-done" | "export-failed" => (Page::Workflow(Step::Export), Overlay::None),
         "settings" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::General)),
         "settings-ai" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::Ai)),
         "settings-library" => (Page::Home(HomeTab::Home), Overlay::Settings(SettingsCat::Library)),
@@ -52,13 +49,12 @@ fn parse_args() -> (Option<ThemeMode>, Page, Overlay, bool) {
         "analyze" => (Page::Home(HomeTab::Library), Overlay::None),
         _ => (Page::Home(HomeTab::Home), Overlay::None),
     };
-    let adopted = get("--screen") == Some("reference-adopted");
-    (mode, page, overlay, adopted)
+    (mode, page, overlay)
 }
 
 fn main() {
     env_logger::init();
-    let (mode, page, overlay, adopted) = parse_args();
+    let (mode, page, overlay) = parse_args();
     let screen = std::env::args().skip_while(|a| a != "--screen").nth(1).unwrap_or_default();
     // `--import a.mp4 b.jpg …` creates a project with these files (used by CI to exercise the real pipeline).
     let import: Option<Vec<std::path::PathBuf>> = {
@@ -88,37 +84,15 @@ fn main() {
             move |window, cx| {
                 cx.new(|cx| {
                     let mut app = AicutApp::new(mode, page, overlay, cx.focus_handle());
-                    app.init(cx);
-                    // 「跟随系统」: start in Windows' mode and follow its changes
+                    // 「跟随系统」: start in Windows' mode and follow its changes. Decided before init(), which
+                    // gives the text inputs their colours (light text on a light page otherwise).
                     if mode.is_none() && app.settings.theme == "system" {
                         app.follow_system = true;
                         app.mode = app::mode_of(window.appearance());
                     }
+                    app.init(cx);
                     let sub = cx.observe_window_appearance(window, |this: &mut AicutApp, window, cx| this.appearance_changed(window, cx));
                     app.subs.push(sub);
-                    app.gap_adopted = adopted;
-                    match screen.as_str() {
-                        "editor-music" => {
-                            app.editor.material = 1;
-                            app.editor.props = 2;
-                        }
-                        "editor-original" => app.editor.line2_short = false,
-                        "export-progress" => {
-                            app.export.backup_checked = true;
-                            app.export.phase = screens::export_page::ExportPhase::Encoding(0.68);
-                        }
-                        "export-done" | "export-failed" => {
-                            app.export.backup_checked = true;
-                            app.export.backup_pref = Some(true);
-                            app.export.phase = screens::export_page::ExportPhase::Done;
-                            app.export.backup = if screen == "export-done" {
-                                screens::export_page::Backup::Uploading(0.46)
-                            } else {
-                                screens::export_page::Backup::Failed
-                            };
-                        }
-                        _ => {}
-                    }
                     if let Some(paths) = import.clone() {
                         app.import_paths(paths, cx);
                     }

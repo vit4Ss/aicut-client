@@ -1,13 +1,15 @@
-//! Embedded assets (icons + sample images). Debug builds read from disk, release builds embed.
+//! Embedded assets (icons). Debug builds read from disk, release builds embed. assets/images only feeds the CI
+//! sample footage (scripts/screenshots.ps1) and is not shipped.
 
 use std::borrow::Cow;
 
 use anyhow::Result;
-use gpui::{img, AssetSource, Img, ImageSource, Resource, SharedString};
+use gpui::{AssetSource, SharedString};
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
+#[exclude = "images/*"]
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -18,9 +20,4 @@ impl AssetSource for Assets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         Ok(Self::iter().filter(|p| p.starts_with(path)).map(SharedString::from).collect())
     }
-}
-
-/// An image from the embedded `assets/images` folder.
-pub fn image(name: &str) -> Img {
-    img(ImageSource::Resource(Resource::Embedded(format!("images/{name}").into())))
 }

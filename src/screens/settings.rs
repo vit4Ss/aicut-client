@@ -223,8 +223,6 @@ fn ai_backend(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                 .child(status),
         )
         .when_some(env_note, |d, n| d.child(hint(n, t)))
-        .child(div().h(px(1.)).bg(t.pop_line))
-        .child(hint("接口约定见程序目录下的「后端接口.md」：GET /v1/account、POST /v1/cut/plan、/v1/analyze/segments、/v1/voice/synthesize、/v1/voice/shorten、/v1/music/generate、/v1/shots/fill、/v1/reference/analyze、GET /v1/tasks/{id}。", t))
 }
 
 fn human_bytes(n: u64) -> String {
@@ -383,11 +381,6 @@ fn keys(t: &Theme) -> Div {
 fn about(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     use crate::core::update::{self, Channel};
     use crate::update_ops::{human_mb, UpStatus};
-    let ffmpeg = match (&app.tools, &app.tools_error) {
-        (Some(tl), _) => tl.ffmpeg.display().to_string(),
-        (None, Some(e)) => format!("找不到：{e}"),
-        (None, None) => "找不到".into(),
-    };
     let mut version = format!("AICut {}", update::current());
     if let Some(c) = update::commit() {
         version.push_str(&format!("（{}）", &c[..c.len().min(7)]));
@@ -435,21 +428,6 @@ fn about(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             "更新通道",
             Some(if up.channel == Channel::Beta { "内测版：每次构建都会推送，新功能先到，偶尔会有问题" } else { "正式版：只推送确认过的版本" }),
             chips("s-up-ch", &[("正式版", Channel::Stable), ("内测版", Channel::Beta)], up.channel, t, cx, |s, v| s.update.channel = v),
-            false,
-            t,
-        ))
-        .child(row("FFmpeg", Some(&ffmpeg), div(), false, t))
-        .child(row(
-            "AI 服务",
-            Some("AI 分析、初剪等由你连接的 AICut 后端完成；分析素材时只上传关键帧和压缩后的声音，不上传整条视频，结果存在本机素材库里。"),
-            div(),
-            false,
-            t,
-        ))
-        .child(row(
-            "开源许可",
-            Some("界面基于 GPUI（Apache-2.0）；音视频处理用 FFmpeg（LGPL，随安装包附带）；素材库用 SQLite（公有领域）。"),
-            div(),
             true,
             t,
         ))

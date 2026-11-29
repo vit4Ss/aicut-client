@@ -120,5 +120,46 @@ try {
 } finally {
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 }
+# Panels (剪辑 page of the project the screenshots made): drag the 素材 strip onto the player — they swap —
+# then drag the bar right of the left column 100 px to the right.
+function MouseDrag($from, $to) {
+  MouseTo $from
+  Start-Sleep -Milliseconds 300
+  [W]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+  for ($i = 1; $i -le 15; $i++) {
+    Start-Sleep -Milliseconds 30
+    [W]::SetCursorPos([int]($from.X + ($to.X - $from.X) * $i / 15), [int]($from.Y + ($to.Y - $from.Y) * $i / 15)) | Out-Null
+  }
+  Start-Sleep -Milliseconds 200
+  [W]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+}
+$env:AICUT_HOME = Join-Path $PWD 'aicut-home'
+$env:RUST_LOG = 'info'
+$p = Start-Process -FilePath $exe -ArgumentList '--theme dark --open-latest' -PassThru -RedirectStandardError 'screenshots\dock-test.log'
+try {
+  $h = [IntPtr]::Zero
+  for ($i = 0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $p.Refresh(); $h = $p.MainWindowHandle }
+  if ($h -eq [IntPtr]::Zero) { throw 'AICut window did not appear (panels)' }
+  [W]::ShowWindow($h, 1) | Out-Null
+  [W]::SetForegroundWindow($h) | Out-Null
+  Start-Sleep -Seconds 6
+  $c = Client $h
+  Grab 'dock-default'
+  # default 剪辑 layout at 1440×900: left column 26 % (374 px), strips 30 px under the 44 px title bar
+  MouseDrag @{ X = [int]($c.X + 150 * $c.S); Y = [int]($c.Y + 59 * $c.S) } @{ X = [int]($c.X + 720 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
+  Start-Sleep -Seconds 2
+  Grab 'dock-swapped'
+  MouseDrag @{ X = [int]($c.X + 377 * $c.S); Y = [int]($c.Y + 300 * $c.S) } @{ X = [int]($c.X + 477 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
+  Start-Sleep -Seconds 2
+  Grab 'dock-resized'
+} finally {
+  if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+}
+Start-Sleep -Seconds 1
+$log = Get-Content 'screenshots\dock-test.log' -ErrorAction SilentlyContinue
+$log | Select-String 'layout' | ForEach-Object { Write-Host "app: $_" }
+if (-not ($log | Select-String -SimpleMatch 'layout editor: ["player", "material", "props", "timeline"]')) { $failures += 'dragging the 素材 panel onto the player did not swap them' } else { Write-Host 'panel swap: ok' }
+if (-not ($log | Select-String -Pattern 'layout editor resized: left 0\.3[23]')) { $failures += 'dragging the bar did not widen the left column' } else { Write-Host 'bar drag: ok' }
+
 if ($failures.Count -gt 0) { throw ('window test: ' + ($failures -join '; ')) }
 Write-Host 'window test passed'

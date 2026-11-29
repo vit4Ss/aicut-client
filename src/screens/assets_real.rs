@@ -5,14 +5,12 @@ use gpui::{div, img, prelude::*, px, relative, Context, Div, Entity, FontWeight,
 
 use crate::app::{AicutApp, Page, Step};
 use crate::core::model::{fmt_duration, Aspect, Asset, AssetKind, AssetStatus, Project, Segment};
-use crate::screens::panels::{pane_header, playhead, prop_tabs, tool_icon, TRACK_HEAD};
+use crate::screens::panels::{playhead, TRACK_HEAD};
 use crate::theme::Theme;
 use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 use crate::widgets::text_input::TextInput;
 
-const TOP_H: f32 = 560.; // at a 900 px tall window; see ui::top_h
-const TL_WIDTH: f32 = 1408. - TRACK_HEAD;
 
 /// A themed box around a TextInput; the border turns blue while it has focus.
 pub fn input_box(input: &Entity<TextInput>, h: f32, window: &Window, cx: &gpui::App, t: &Theme) -> Div {
@@ -305,7 +303,7 @@ fn extracts_body(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
 }
 
 fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let base = div().w(px(600.)).flex_none().flex().flex_col().bg(t.panel).border_r_1().border_color(t.line).child(asset_tabs(app, p, t, cx));
+    let base = div().size_full().flex().flex_col().child(asset_tabs(app, p, t, cx));
     if app.asset_tab == 1 {
         return base.child(extracts_body(app, p, t, cx));
     }
@@ -387,19 +385,18 @@ pub fn selected<'a>(app: &AicutApp, p: &'a Project) -> Option<(&'a Asset, &'a Se
     p.assets.iter().find_map(|a| a.segments.iter().find(|s| &s.id == id).map(|s| (a, s)))
 }
 
-fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+/// 原片回看 and the note for its strip. `area` is the panel's place on the page.
+fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
     let sel = selected(app, p);
-    let header = match sel {
-        Some((a, _)) => pane_header("原片回看", format!("{} · {}", a.name, fmt_duration(a.duration)), t),
-        None => pane_header("原片回看", "", t),
-    };
+    let note = sel.map(|(a, _)| format!("{} · {}", a.name, fmt_duration(a.duration))).unwrap_or_default();
     let mut stage = div().flex_1().mx(px(14.)).mt(px(12.)).rounded(px(8.)).bg(t.stage).flex().items_center().justify_center().overflow_hidden();
     let mut info = div().flex().flex_col().gap(px(6.)).px(px(16.)).pt(px(10.));
     let mut controls = div().h(px(46.)).flex_none().px(px(16.)).flex().items_center().justify_between();
     match sel {
         Some((a, s)) => {
             let (w, h) = if a.width > 0 && a.height > 0 { (a.width as f32, a.height as f32) } else { (16., 9.) };
-            let (bw, bh) = (560., 300.);
+            // the picture fills the stage: panel minus strip, margins, the two info lines and the controls
+            let (bw, bh) = ((area.w - 44.).max(120.), (area.h - crate::dock::STRIP - 12. - 54. - 46. - 12.).max(80.));
             let k = (bw / w).min(bh / h);
             let mut frame = div().relative().w(px(w * k)).h(px(h * k)).rounded(px(6.)).overflow_hidden();
             if let Some(th) = s.thumb.clone().or_else(|| a.poster.clone()) {
@@ -445,7 +442,7 @@ fn player_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp
             stage = stage.child(hint("选一个片段在这里查看", t));
         }
     }
-    div().flex_1().min_w_0().flex().flex_col().bg(t.bg).child(header).child(stage).child(info).child(controls)
+    (div().size_full().flex().flex_col().bg(t.bg).child(stage).child(info).child(controls), note)
 }
 
 fn chip_toggle(id: String, text: &str, on: bool, t: &Theme) -> gpui::Stateful<Div> {
@@ -517,14 +514,9 @@ fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
     let ready = p.assets.iter().any(|a| a.is_ready());
     let n_segs: usize = p.assets.iter().map(|a| a.segments.len()).sum();
     div()
-        .w(px(380.))
-        .flex_none()
+        .size_full()
         .flex()
         .flex_col()
-        .bg(t.panel)
-        .border_l_1()
-        .border_color(t.line)
-        .child(prop_tabs(&["宣传任务"], 0, t))
         .child(
             div()
                 .id("brief-scroll")
@@ -594,16 +586,16 @@ fn ruler_step(len: f64) -> u32 {
     }
 }
 
-fn timeline(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let toolbar_base = div().h(px(42.)).flex_none().px(px(16.)).flex().items_center().justify_between().border_b_1().border_color(t.line);
-    let shell = |toolbar: Div, area: Div| {
-        div().flex_1().min_h_0().flex().flex_col().bg(t.panel).border_t_1().border_color(t.line).child(toolbar).child(div().flex_1().min_h_0().px(px(16.)).flex().child(area))
-    };
+/// 原片时间线 (the whole source of the selected segment) and the note for its strip.
+fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
+    let shell = |area: Div| div().size_full().pt(px(6.)).px(px(16.)).flex().child(area);
     let Some((a, sel)) = selected(app, p) else {
-        return shell(toolbar_base.child(div().font_weight(FontWeight::MEDIUM).child("原片时间线")), div().flex_1().flex().items_center().justify_center().child(hint("选一个片段后，这里显示它所在的整条原片", t)));
+        return (shell(div().flex_1().flex().items_center().justify_center().child(hint("选一个片段后，这里显示它所在的整条原片", t))), String::new());
     };
+    // the source fills the panel's width
+    let tl_w = (panel.w - 32. - TRACK_HEAD).max(200.);
     let len = a.duration.max(0.1);
-    let k = TL_WIDTH as f64 / len;
+    let k = tl_w as f64 / len;
     let x = |s: f64| TRACK_HEAD + (s * k) as f32;
     let (ys, yf, ya) = (34., 74., 146.);
     let mut area = div().relative().flex_1().min_w_0().h_full();
@@ -647,49 +639,36 @@ fn timeline(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) 
                 .child(div().truncate().child(if w > 44. { seg.label.clone() } else { String::new() })),
         );
     }
-    let mut strip = div().absolute().left(px(TRACK_HEAD)).top(px(yf)).w(px(TL_WIDTH)).h(px(64.)).flex().rounded(px(6.)).overflow_hidden().bg(t.raised);
+    let mut strip = div().absolute().left(px(TRACK_HEAD)).top(px(yf)).w(px(tl_w)).h(px(64.)).flex().rounded(px(6.)).overflow_hidden().bg(t.raised);
     for f in &a.filmstrip {
         strip = strip.child(img(f.clone()).flex_1().h(px(64.)).object_fit(ObjectFit::Cover).opacity(0.9));
     }
     area = area.child(strip).child(
         div().absolute().left(px(x(sel.start))).top(px(yf)).w(px(((sel.end - sel.start) * k) as f32)).h(px(64.)).rounded(px(4.)).border_2().border_color(t.accent),
     );
-    let mut sound = div().absolute().left(px(TRACK_HEAD)).top(px(ya)).w(px(TL_WIDTH)).h(px(36.)).px(px(7.)).flex().items_center().rounded(px(5.)).bg(t.raised);
+    let mut sound = div().absolute().left(px(TRACK_HEAD)).top(px(ya)).w(px(tl_w)).h(px(36.)).px(px(7.)).flex().items_center().rounded(px(5.)).bg(t.raised);
     sound = match &a.waveform {
-        Some(w) => sound.child(img(w.clone()).w(px(TL_WIDTH - 14.)).h(px(28.)).object_fit(ObjectFit::Fill)),
+        Some(w) => sound.child(img(w.clone()).w(px(tl_w - 14.)).h(px(28.)).object_fit(ObjectFit::Fill)),
         None => sound.child(hint(if a.kind == AssetKind::Image { "图片没有声音" } else { "这段原片没有声音" }, t)),
     };
     area = area.child(sound);
     for d in playhead(x(sel.start), ya + 36., t) {
         area = area.child(d);
     }
-    let toolbar = toolbar_base
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(div().font_weight(FontWeight::MEDIUM).child("原片时间线"))
-                .child(hint(format!("{} · 按镜头切换切成 {} 个片段", a.name, a.segments.len()), t)),
-        )
-        .child(div().flex().items_center().gap(px(4.)).child(tool_icon("zoom_out", false, t)).child(tool_icon("zoom_in", false, t)));
-    shell(toolbar, area)
+    (shell(area), format!("{} · 按镜头切换切成 {} 个片段", a.name, a.segments.len()))
 }
 
-pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    use crate::dock::{Panel, PageKind};
     let p = app.project.as_ref().expect("real project open").clone();
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .h(px(crate::ui::top_h(window, TOP_H)))
-                .flex_none()
-                .flex()
-                .child(material_pane(app, &p, window, t, cx))
-                .child(player_pane(app, &p, t, cx))
-                .child(brief_pane(app, &p, window, t, cx)),
-        )
-        .child(timeline(app, &p, t, cx))
+    let page = PageKind::Assets;
+    let (player, player_note) = player_pane(app, &p, app.panel_rect(page, "player", window), t, cx);
+    let (tl, tl_note) = timeline(app, &p, app.panel_rect(page, "timeline", window), t, cx);
+    let panels = vec![
+        Panel::new("material", "素材", "film", material_pane(app, &p, window, t, cx)),
+        Panel::new("player", "原片回看", "play", player).note(player_note),
+        Panel::new("brief", "宣传任务", "sparkles", brief_pane(app, &p, window, t, cx)),
+        Panel::new("timeline", "原片时间线", "scissors", tl).note(tl_note),
+    ];
+    crate::dock::render(app, page, panels, window, t, cx)
 }

@@ -8,7 +8,7 @@ use crate::ui::HoverFx as _;
 use crate::core::model::{Project, RefShot, Reference};
 use crate::core::reference as refops;
 use crate::screens::assets_real::input_box;
-use crate::screens::panels::{pane_header, prop_tabs, track_head, TRACK_HEAD};
+use crate::screens::panels::{track_head, TRACK_HEAD};
 use crate::theme::Theme;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 
@@ -22,7 +22,6 @@ pub fn bind_keys(cx: &mut gpui::App) {
     ]);
 }
 
-const TOP_H: f32 = 520.; // at a 900 px tall window; see ui::top_h
 /// Window x where the scrollable track area starts (page padding + header column).
 const AREA_X: f32 = 16. + TRACK_HEAD;
 
@@ -51,9 +50,10 @@ fn fit(r_w: u32, r_h: u32, w: f32, h: f32) -> (f32, f32) {
     (rw * k, rh * k)
 }
 
-/// Pixels per second on the comparison timeline: fill the width, but no less than 24 px/s.
-fn zoom(r: &Reference) -> f32 {
-    let avail = 1440. - 32. - TRACK_HEAD - 24.;
+/// Pixels per second on the comparison timeline: fill the panel's width, but no less than 24 px/s.
+fn zoom(app: &AicutApp, r: &Reference) -> f32 {
+    let w = app.rf.tl_w.get();
+    let avail = if w > 0. { w } else { 1440. } - 32. - TRACK_HEAD - 24.;
     (avail / r.duration.max(1.) as f32).clamp(24., 160.)
 }
 
@@ -145,8 +145,9 @@ fn import_screen(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
 
 // ---------------------------------------------------------------- player
 
-fn ref_player(app: &AicutApp, r: &Reference, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let (fw, fh) = fit(r.width, r.height, 300., 384.);
+fn ref_player(app: &AicutApp, r: &Reference, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    // the video fills the panel: strip, its own header 40, margins, controls
+    let (fw, fh) = fit(r.width, r.height, (area.w - 40.).max(120.), (area.h - crate::dock::STRIP - 40. - 46. - 28.).max(90.));
     let mut frame = div().relative().w(px(fw)).h(px(fh)).rounded(px(8.)).overflow_hidden().bg(gpui::rgb(0x000000));
     if let Some(f) = &app.rf.frame {
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Fill));
@@ -167,13 +168,10 @@ fn ref_player(app: &AicutApp, r: &Reference, t: &Theme, cx: &mut Context<AicutAp
     let playing = app.ref_is_playing();
     let can_play = r.video.as_ref().is_some_and(|v| v.is_file());
     div()
-        .w(px(340.))
-        .flex_none()
+        .size_full()
         .flex()
         .flex_col()
         .bg(t.bg)
-        .border_r_1()
-        .border_color(t.line)
         .child(
             div()
                 .h(px(40.))
@@ -267,7 +265,8 @@ fn cover(p: &Project, thumb: Option<std::path::PathBuf>, w: f32, t: &Theme) -> D
     c
 }
 
-fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+/// 补这一镜 and the note for its strip.
+fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
     let i = app.rf.sel.min(r.shots.len().saturating_sub(1));
     let s = &r.shots[i];
     let d = s.duration();
@@ -402,13 +401,12 @@ fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Con
             .child(button("ref-clear", "清空这一镜", Some("x"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.ref_clear(cx))))
         });
 
-    div()
-        .flex_1()
-        .min_w_0()
+    let strip_note = format!("{} · {:.1}–{:.1} 秒 · {note}", shot_title(i, s), s.start, s.end);
+    let body = div()
+        .size_full()
         .flex()
         .flex_col()
         .bg(t.bg)
-        .child(pane_header(format!("补这一镜 · {} · {:.1}–{:.1} 秒", shot_title(i, s), s.start, s.end), note, t))
         .child(
             div()
                 .flex_1()
@@ -423,7 +421,8 @@ fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Con
                 .child(div().w(px(1.)).bg(t.line))
                 .child(ai_card),
         )
-        .child(div().px(px(18.)).pb(px(14.)).child(actions))
+        .child(div().px(px(18.)).pb(px(14.)).child(actions));
+    (body, strip_note)
 }
 
 fn ai_card(app: &AicutApp, p: &Project, shot: usize, d: f64, w: f32, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
@@ -523,14 +522,9 @@ fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Co
         (l, m) => format!("锁定的 {l} 镜不会改动；待补的 {m} 镜先用相近片段占位"),
     };
     div()
-        .w(px(360.))
-        .flex_none()
+        .size_full()
         .flex()
         .flex_col()
-        .bg(t.panel)
-        .border_l_1()
-        .border_color(t.line)
-        .child(prop_tabs(&["镜头与节奏"], 0, t))
         .child(
             div()
                 .flex_1()
@@ -606,13 +600,15 @@ fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Co
 
 fn x_to_time(app: &AicutApp, r: &Reference, x: f32) -> f64 {
     let scroll = f32::from(app.rf.tl_scroll.offset().x);
-    ((x - AREA_X - scroll) / zoom(r)).max(0.) as f64
+    ((x - app.rf.tl_x.get() - AREA_X - scroll) / zoom(app, r)).max(0.) as f64
 }
 
-fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let z = zoom(r);
+fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    app.rf.tl_x.set(area.x);
+    app.rf.tl_w.set(area.w);
+    let z = zoom(app, r);
     let x = |s: f64| s as f32 * z;
-    let width = (x(r.duration) + 40.).max(1440. - 32. - TRACK_HEAD);
+    let width = (x(r.duration) + 40.).max(area.w - 32. - TRACK_HEAD);
     let (yr, ym, yv, h) = (32., 104., 176., 64.);
     let has_voice = !r.voice.is_empty();
     let end = if has_voice { yv + 30. } else { ym + h };
@@ -759,13 +755,9 @@ fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &
                 .child(div().text_color(if missing > 0 { t.amber } else { t.text3 }).child(format!("待补 {missing}"))),
         );
     div()
-        .flex_1()
-        .min_h_0()
+        .size_full()
         .flex()
         .flex_col()
-        .bg(t.panel)
-        .border_t_1()
-        .border_color(t.line)
         .child(toolbar)
         .child(
             div()
@@ -794,7 +786,17 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         .on_action(cx.listener(|this, _: &RefPrevShot, _, cx| step_shot(this, -1, cx)))
         .on_action(cx.listener(|this, _: &RefNextShot, _, cx| step_shot(this, 1, cx)))
         .capture_any_mouse_down(cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
-        .child(div().h(px(crate::ui::top_h(window, TOP_H))).flex_none().flex().child(ref_player(app, &r, t, cx)).child(fill_pane(app, &p, &r, t, cx)).child(shot_props(app, &p, &r, t, cx)))
-        .child(compare_timeline(app, &p, &r, t, cx))
+        .child({
+            use crate::dock::{Panel, PageKind};
+            let page = PageKind::Reference;
+            let (fill, fill_note) = fill_pane(app, &p, &r, t, cx);
+            let panels = vec![
+                Panel::new("ref_player", "参考片", "play", ref_player(app, &r, app.panel_rect(page, "ref_player", window), t, cx)),
+                Panel::new("fill", "补这一镜", "film", fill).note(fill_note),
+                Panel::new("shot", "镜头与节奏", "clock", shot_props(app, &p, &r, t, cx)),
+                Panel::new("compare", "分镜对照", "scissors", compare_timeline(app, &p, &r, app.panel_rect(page, "compare", window), t, cx)),
+            ];
+            crate::dock::render(app, page, panels, window, t, cx)
+        })
         .into_any_element()
 }

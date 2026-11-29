@@ -9,7 +9,7 @@ use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::{Drag, Pick};
 use crate::screens::assets_real::input_box;
-use crate::screens::panels::{pane_header, tool_icon, TRACK_HEAD};
+use crate::screens::panels::{tool_icon, TRACK_HEAD};
 use crate::theme::Theme;
 use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
@@ -45,8 +45,8 @@ fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-const TOP_H: f32 = 480.; // at a 900 px tall window; see ui::top_h
 /// Window x where the scrollable track area starts (page padding + header column).
+/// Left edge of the timeline's track area inside its panel (padding + track heads).
 const AREA_X: f32 = 16. + TRACK_HEAD;
 const FRAME: f64 = 1. / 30.;
 
@@ -194,14 +194,9 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
     }
     let searching = !app.ed.search.is_empty();
     div()
-        .w(px(side_widths(window).0))
-        .flex_none()
+        .size_full()
         .flex()
         .flex_col()
-        .bg(t.panel)
-        .border_r_1()
-        .border_color(t.line)
-        .child(pane_header("素材", "本项目的片段，也可以按画面搜素材库", t))
         .child(
             div()
                 .flex_1()
@@ -282,25 +277,14 @@ fn voice_all_button(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Op
 // ---------------------------------------------------------------- player
 
 /// Widths of the material and properties panes: narrower on small windows so the player keeps room.
-pub fn side_widths(window: &Window) -> (f32, f32) {
-    let vw = f32::from(window.viewport_size().width);
-    if vw < 1360. {
-        (340., 330.)
-    } else if vw < 1600. {
-        (380., 370.)
-    } else {
-        (420., 400.)
-    }
-}
-
-fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+/// The player panel and the note for its strip. `area` is the panel's place on the page.
+fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
     let tl = &p.timeline;
     let total = tl.duration();
     let (w, h) = p.brief.aspect.size_1080();
-    // the stage fills what the side panes leave: header 40, margins, controls 46
-    let (lw, rw) = side_widths(window);
-    let bw = (f32::from(window.viewport_size().width) - lw - rw - 48.).max(240.);
-    let bh = (top_h - 40. - 12. - 46. - 16.).max(160.);
+    // the stage fills the panel: strip, margins, controls 46
+    let bw = (area.w - 32.).max(120.);
+    let bh = (area.h - crate::dock::STRIP - 12. - 46. - 16.).max(90.);
     let k = (bw / w as f32).min(bh / h as f32);
     let mut frame = div().relative().w(px(w as f32 * k)).h(px(h as f32 * k)).bg(gpui::rgb(0x000000)).overflow_hidden().rounded(px(4.));
     if let Some(f) = &app.ed.play_frame {
@@ -374,14 +358,12 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
         Some((i, c)) => format!("镜头 {} / {} · {}", i + 1, tl.clips.len(), asset(p, &c.asset_id).map(|a| a.name.as_str()).unwrap_or("素材已移除")),
         None => String::new(),
     };
-    div()
-        .flex_1()
-        .min_w_0()
+    let body = div()
+        .size_full()
         .flex()
         .flex_col()
         .bg(t.bg)
-        .child(pane_header("播放器", note, t))
-        .child(div().flex_1().mx(px(16.)).mt(px(12.)).rounded(px(8.)).bg(t.stage).flex().items_center().justify_center().child(frame))
+        .child(div().flex_1().mx(px(16.)).mt(px(12.)).rounded(px(8.)).bg(t.stage).flex().items_center().justify_center().overflow_hidden().child(frame))
         .child(
             div()
                 .h(px(46.))
@@ -457,7 +439,8 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
                         )
                         .child(hint(play_hint, t)),
                 ),
-        )
+        );
+    (body, note)
 }
 
 fn step_clip(app: &mut AicutApp, dir: i32, cx: &mut Context<AicutApp>) {
@@ -474,7 +457,7 @@ fn step_clip(app: &mut AicutApp, dir: i32, cx: &mut Context<AicutApp>) {
 
 fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let tl = &p.timeline;
-    let base = div().w(px(side_widths(window).1)).flex_none().flex().flex_col().bg(t.panel).border_l_1().border_color(t.line).child(clip_tabs(app, t, cx));
+    let base = div().size_full().flex().flex_col().child(clip_tabs(app, t, cx));
     if app.ed.prop_tab == 3 && app.ed.sel_text.is_none() && app.ed.sel_transition.is_none() {
         return base.child(subtitle_pane(app, tl.subtitle, t, cx));
     }
@@ -688,11 +671,13 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
 
 // ---------------------------------------------------------------- timeline
 
-fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
     let tl = &p.timeline;
     let z = app.ed.zoom;
     let total = tl.duration();
-    let width = (total as f32 * z + 80.).max(1408. - TRACK_HEAD);
+    // where the panel is: pointer x → time needs it
+    app.ed.tl_x.set(area.x);
+    let width = (total as f32 * z + 80.).max(area.w - 32. - TRACK_HEAD);
     let x = |s: f64| s as f32 * z;
     // texts that overlap in time go on separate rows of the 文字 lane (up to 3)
     let text_row = {
@@ -1121,7 +1106,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                             let x = f32::from(e.position.x);
                             let t_at = x_to_time(this, x);
                             this.zoom(if dy > 0. { 1.15 } else { 1. / 1.15 }, cx);
-                            let off = -(t_at as f32 * this.ed.zoom - (x - AREA_X));
+                            let off = -(t_at as f32 * this.ed.zoom - (x - this.ed.tl_x.get() - AREA_X));
                             let cur = this.ed.scroll.offset();
                             this.ed.scroll.set_offset(gpui::point(px(off.min(0.)), cur.y));
                         }))
@@ -1133,7 +1118,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
 /// Window x → timeline seconds (accounts for horizontal scroll and zoom).
 fn x_to_time(app: &AicutApp, x: f32) -> f64 {
     let scroll = f32::from(app.ed.scroll.offset().x);
-    ((x - AREA_X - scroll) / app.ed.zoom).max(0.) as f64
+    ((x - app.ed.tl_x.get() - AREA_X - scroll) / app.ed.zoom).max(0.) as f64
 }
 
 fn empty(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
@@ -1197,16 +1182,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         }))
         // clicks anywhere in the editor give it the keyboard (an input clicked inside takes it back right after)
         .capture_any_mouse_down(cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
-        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-            if let Some(Drag::Splitter { y0, orig }) = this.ed.drag {
-                // dragging the bar between the player and the timeline
-                let vh = f32::from(window.viewport_size().height);
-                let base = crate::ui::top_h(window, TOP_H);
-                let want = orig + (f32::from(e.position.y) - y0);
-                this.ed.top_extra = (want - base).clamp(-(base - 260.), (vh - 44. - 56. - 200. - base).max(0.));
-                cx.notify();
-                return;
-            }
+        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
             if this.ed.drag.is_some() {
                 let x = f32::from(e.position.x);
                 let t = x_to_time(this, x);
@@ -1218,10 +1194,16 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     if p.timeline.clips.is_empty() {
         return root.child(empty(app, &p, t, cx));
     }
-    let top = editor_top_h(app, window);
-    root.child(div().h(px(top)).flex_none().flex().child(material_pane(app, &p, window, t, cx)).child(player_pane(app, &p, top, window, t, cx)).child(props_pane(app, &p, window, t, cx)))
-        .child(splitter(t, cx))
-        .child(timeline_pane(app, &p, t, cx))
+    use crate::dock::{Panel, PageKind};
+    let page = PageKind::Editor;
+    let (player, note) = player_pane(app, &p, app.panel_rect(page, "player", window), t, cx);
+    let panels = vec![
+        Panel::new("material", "素材", "film", material_pane(app, &p, window, t, cx)).note("本项目的片段，也可以按画面搜素材库"),
+        Panel::new("player", "播放器", "play", player).note(note),
+        Panel::new("props", "属性", "wand", props_pane(app, &p, window, t, cx)),
+        Panel::new("timeline", "时间线", "scissors", timeline_pane(app, &p, app.panel_rect(page, "timeline", window), t, cx)),
+    ];
+    root.child(crate::dock::render(app, page, panels, window, t, cx))
 }
 
 #[cfg(test)]
@@ -1243,29 +1225,6 @@ mod tests {
     }
 }
 
-/// Height of the player row: the usual share of the window, plus what the user dragged the splitter by.
-fn editor_top_h(app: &AicutApp, window: &Window) -> f32 {
-    (crate::ui::top_h(window, TOP_H) + app.ed.top_extra).max(260.)
-}
-
-/// The bar between the player row and the timeline: drag it to give either more room.
-fn splitter(t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
-    div()
-        .id("editor-splitter")
-        .h(px(6.))
-        .flex_none()
-        .cursor(gpui::CursorStyle::ResizeUpDown)
-        .bg(t.panel)
-        .hover_fx(7., t.hover_tint)
-        .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
-            cx.stop_propagation();
-            let orig = editor_top_h(this, window);
-            this.ed.drag = Some(Drag::Splitter { y0: f32::from(e.position.y), orig });
-            cx.notify();
-        }))
-}
-
-/// 镜头与旁白 / 画面 / 速度与声音.
 fn clip_tabs(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let mut row = div().h(px(40.)).flex_none().flex().gap(px(22.)).px(px(16.)).border_b_1().border_color(t.line);
     for (k, name) in ["镜头与旁白", "画面", "速度与声音", "字幕"].into_iter().enumerate() {

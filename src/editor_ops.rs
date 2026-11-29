@@ -27,7 +27,6 @@ pub enum Drag {
     /// Dragging narration line `line` along the timeline; `orig` = its start then.
     Line { line: usize, x0: f32, orig: f64, moving: bool },
     /// The bar between the player and the timeline; `orig` = the player row's height then.
-    Splitter { y0: f32, orig: f32 },
     /// A text item moved along the timeline (`orig` = its start) or made longer / shorter (`orig` = its length).
     Text { idx: usize, x0: f32, orig: f64, moving: bool },
     TextEnd { idx: usize, x0: f32, orig: f64, moving: bool },
@@ -60,7 +59,8 @@ pub struct EditState {
     /// A snap line shown while dragging (timeline seconds).
     pub snap_at: Option<f64>,
     /// Extra height the user gave the player row by dragging the splitter (pixels, may be negative).
-    pub top_extra: f32,
+    /// Where the timeline panel starts (x in the window), set while drawing it: pointer x → time.
+    pub tl_x: std::cell::Cell<f32>,
     /// Properties pane tab: 0 镜头与旁白, 1 画面, 2 速度与声音.
     pub prop_tab: usize,
     /// The cut whose 转场 the properties pane shows (index of the clip after it).
@@ -115,7 +115,7 @@ impl Default for EditState {
             drop_at: None,
             drag_t: 0.,
             snap_at: None,
-            top_extra: 0.,
+            tl_x: Default::default(),
             prop_tab: 0,
             sel_transition: None,
             sel_text: None,
@@ -641,7 +641,6 @@ impl AicutApp {
                 self.ed.drop_at = self.timeline().map(|tl| tlops::drop_index(tl, time));
                 cx.notify();
             }
-            Drag::Splitter { .. } => {}
             Drag::Text { idx, x0, orig, moving } | Drag::TextEnd { idx, x0, orig, moving } => {
                 let is_end = matches!(drag, Drag::TextEnd { .. });
                 if !moving && (x - x0).abs() < 4. {
