@@ -197,10 +197,29 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
         // Fill the output frame like the export will (centre crop).
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));
     }
+    // 画中画 at the playhead, lower tracks first (playback frames already have them)
+    if app.ed.play_frame.is_none() {
+        let (fw, fh) = (w as f32 * k, h as f32 * k);
+        let mut shown: Vec<&crate::core::model::Placed> = tl.overlays.iter().filter(|o| app.ed.scrub_pips.iter().any(|(id, _)| id == &o.id)).collect();
+        shown.sort_by_key(|o| o.track);
+        let sel_id = app.ed.sel_placed.filter(|s| s.0).and_then(|(_, i)| tl.overlays.get(i)).map(|o| o.id.clone());
+        for o in shown {
+            let Some((_, pic)) = app.ed.scrub_pips.iter().find(|(id, _)| id == &o.id) else { continue };
+            let sz = pic.size(0);
+            let (iw, ih) = (sz.width.0.max(1) as f32, sz.height.0.max(1) as f32);
+            let pw = fw * o.scale.clamp(0.05, 2.) as f32;
+            let ph = pw * ih / iw;
+            let (l, tp) = (fw * o.x as f32 - pw / 2., fh * o.y as f32 - ph / 2.);
+            frame = frame.child(img(pic.clone()).absolute().left(px(l)).top(px(tp)).w(px(pw)).h(px(ph)));
+            if sel_id.as_deref() == Some(o.id.as_str()) {
+                frame = frame.child(div().absolute().left(px(l)).top(px(tp)).w(px(pw)).h(px(ph)).border_2().border_color(t.accent));
+            }
+        }
+    }
     // 文字轨 at the playhead (playback frames already have them burnt in)
     if app.ed.play_frame.is_none() {
         let (fw, fh) = (w as f32 * k, h as f32 * k);
-        for item in tl.texts.iter().filter(|x| app.ed.playhead >= x.start && app.ed.playhead <= x.end() && !x.text.trim().is_empty()) {
+        for item in tl.texts.iter().filter(|x| !tl.track("text").hidden && app.ed.playhead >= x.start && app.ed.playhead <= x.end() && !x.text.trim().is_empty()) {
             frame = frame.child(text_overlay(item, (fw, fh), app.ed.sel_text.is_some_and(|s| tl.texts.get(s).is_some_and(|x| x.id == item.id)), t));
         }
     }
@@ -360,6 +379,11 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
     let base = div().size_full().flex().flex_col().child(clip_tabs(app, t, cx));
     if app.ed.prop_tab == 3 && app.ed.sel_text.is_none() && app.ed.sel_transition.is_none() {
         return base.child(subtitle_pane(app, tl.subtitle, t, cx));
+    }
+    if let Some((pip, k)) = app.ed.sel_placed {
+        if let Some(o) = if pip { tl.overlays.get(k) } else { tl.sounds.get(k) } {
+            return div().size_full().flex().flex_col().child(placed_pane(p, pip, o, t, cx));
+        }
     }
     let Some(i) = app.ed.sel_clip.filter(|i| *i < tl.clips.len()) else {
         return base.child(div().p(px(18.)).child(hint("在时间线上选一个镜头", t)));
@@ -599,9 +623,23 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     };
     let rows = text_row.iter().copied().max().map(|m| m + 1).unwrap_or(1) as f32;
     let extra = (rows - 1.) * 26.;
-    let (yt, ys, yv, yo, ym) = (30., 60. + extra, 94. + extra, 170. + extra, 216. + extra);
+    // 画中画 tracks between the narration text and the main track (track 1 next to it), 音频 tracks under the
+    // music; while a segment is dragged there is one more empty row on each side for a new track
+    let dragging = cx.has_active_drag();
+    let row = crate::editor_ops::PLACED_ROW;
+    let n_pip = tl.pip_tracks() + dragging as u8;
+    let n_aud = tl.audio_tracks() + dragging as u8;
     let (ht, hs, hv, ho, hm) = (24., 28., 68., 38., 32.);
-    let end = ym + hm;
+    let (yt, ys) = (30., 60. + extra);
+    let ypip = ys + hs + 6.;
+    let yv = ypip + n_pip as f32 * row;
+    let yo = yv + hv + 8.;
+    let ym = yo + ho + 8.;
+    let yaud = ym + hm + 8.;
+    let end = yaud + n_aud as f32 * row;
+    let pip_y = move |tr: u8| ypip + (n_pip.saturating_sub(tr)) as f32 * row;
+    let aud_y = move |tr: u8| yaud + (tr.max(1) - 1) as f32 * row;
+    let main_locked = tl.track("main").locked;
     let starts = tlops::starts(tl);
 
     let mut content = div().relative().w(px(width)).h_full();
@@ -660,6 +698,9 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.pick_text(k, cx);
+                        if this.timeline().is_some_and(|t| t.track("text").locked) {
+                            return;
+                        }
                         let start = this.project.as_ref().and_then(|p| p.timeline.texts.get(k)).map(|x| x.start).unwrap_or(0.);
                         this.start_drag(Drag::Text { idx: k, x0: f32::from(e.position.x), orig: start, moving: false }, cx);
                     }))
@@ -748,7 +789,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 let how = if e.modifiers.shift { Pick::Range } else if e.modifiers.secondary() { Pick::Toggle } else { Pick::One };
                 this.pick_clip(i, how, cx);
-                if how == Pick::One {
+                if how == Pick::One && !this.timeline().is_some_and(|t| t.track("main").locked) {
                     this.start_drag(Drag::Move { clip: i, x0: f32::from(e.position.x), moving: false }, cx);
                 }
             }));
@@ -778,7 +819,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
         }
         content = content.child(clip);
         // trim handles on the selected, unlocked clip
-        if sel && !c.locked {
+        if sel && !c.locked && !main_locked {
             for (left, is_in) in [(x(starts[i]) - 3., true), (x(starts[i + 1]) - 5., false)] {
                 content = content.child(
                     div()
@@ -866,6 +907,124 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             .child(div().min_w_0().truncate().text_color(t.text3).child("说话时会自动压低，导出时混进去")),
     };
     content = content.child(lane);
+    // 画中画 and 音频 tracks: drag to move (up / down changes the track), drag the ends of the selected one
+    for pip in [true, false] {
+        let list = if pip { &tl.overlays } else { &tl.sounds };
+        for (k, o) in list.iter().enumerate() {
+            let key = if pip { crate::core::model::pip_key(o.track) } else { crate::core::model::audio_key(o.track) };
+            let st = tl.track(&key);
+            let top = if pip { pip_y(o.track) } else { aud_y(o.track) } + 3.;
+            let ih = row - 6.;
+            let a = asset(p, &o.asset_id);
+            let ow = (o.duration() as f32 * z - 2.).max(4.);
+            let sel = app.ed.sel_placed == Some((pip, k));
+            let (tint, line) = if pip { (gpui::rgba(0x7c5cff2e), gpui::rgb(0x8b6cff)) } else { (gpui::rgba(0x22c55e2e), gpui::rgb(0x22a85a)) };
+            let mut el = div()
+                .id(gpui::SharedString::from(format!("placed-{}-{k}", if pip { "pip" } else { "snd" })))
+                .absolute()
+                .left(px(x(o.start) + 1.))
+                .top(px(top))
+                .w(px(ow))
+                .h(px(ih))
+                .flex()
+                .rounded(px(5.))
+                .overflow_hidden()
+                .bg(tint)
+                .border_1()
+                .border_color(line)
+                .cursor_pointer()
+                .when(st.hidden || st.muted, |d| d.opacity(0.45))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.pick_placed(pip, k, cx);
+                    let Some(tl) = this.timeline() else { return };
+                    let list = if pip { &tl.overlays } else { &tl.sounds };
+                    let Some(o) = list.get(k) else { return };
+                    let key = if pip { crate::core::model::pip_key(o.track) } else { crate::core::model::audio_key(o.track) };
+                    if tl.track(&key).locked {
+                        return;
+                    }
+                    let orig = (o.start, o.track);
+                    this.start_drag(Drag::Placed { pip, idx: k, x0: f32::from(e.position.x), y0: f32::from(e.position.y), orig, moving: false }, cx);
+                }));
+            if let Some(a) = a {
+                if pip {
+                    let n = ((ow / 40.).ceil() as usize).max(1);
+                    for f in strip_frames(a, o.src_in, o.src_out, n) {
+                        el = el.child(img(f).flex_1().h(px(ih)).object_fit(ObjectFit::Cover).opacity(0.85));
+                    }
+                } else if let Some(wf) = a.waveform.clone() {
+                    // the part of the file's waveform this sound plays
+                    let len = (o.src_out - o.src_in).max(0.01);
+                    let full = ow * (a.duration.max(len) / len) as f32;
+                    el = el.child(img(wf).absolute().top(px(4.)).left(px(-(o.src_in / a.duration.max(len)) as f32 * full)).w(px(full)).h(px(ih - 8.)).opacity(0.8));
+                }
+                el = el.child(badge(a.name.clone()).absolute().left(px(4.)).top(px(3.)));
+            }
+            if sel {
+                el = el.child(div().absolute().inset_0().rounded(px(5.)).border_2().border_color(t.accent));
+            }
+            content = content.child(el);
+            if sel && !st.locked {
+                for left_end in [true, false] {
+                    let hx = if left_end { x(o.start) - 3. } else { x(o.end()) - 5. };
+                    content = content.child(
+                        div()
+                            .id(gpui::SharedString::from(format!("placed-trim-{}-{k}-{left_end}", if pip { "pip" } else { "snd" })))
+                            .absolute()
+                            .left(px(hx))
+                            .top(px(top))
+                            .w(px(8.))
+                            .h(px(ih))
+                            .rounded(px(3.))
+                            .bg(t.accent)
+                            .cursor(gpui::CursorStyle::ResizeLeftRight)
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                let Some(o) = this.timeline().and_then(|tl| if pip { tl.overlays.get(k) } else { tl.sounds.get(k) }).cloned() else { return };
+                                let x0 = f32::from(e.position.x);
+                                this.start_drag(
+                                    if left_end { Drag::PlacedIn { pip, idx: k, x0, orig: (o.start, o.src_in) } } else { Drag::PlacedOut { pip, idx: k, x0, orig: (o.start, o.src_out) } },
+                                    cx,
+                                );
+                            })),
+                    );
+                }
+            }
+        }
+    }
+    // while a segment from the 素材 panel is dragged: the rows it can land on
+    if dragging {
+        let mut targets: Vec<(String, f32, f32, crate::editor_ops::DropOn, Option<&'static str>)> = Vec::new();
+        for tr in 1..=n_pip {
+            let new = tr > tl.pip_tracks();
+            targets.push((format!("drop-pip-{tr}"), pip_y(tr), row, crate::editor_ops::DropOn::Pip(tr), new.then_some("放到这里：新的画中画轨道")));
+        }
+        targets.push(("drop-main".into(), yv, hv, crate::editor_ops::DropOn::Main, None));
+        for tr in 1..=n_aud {
+            let new = tr > tl.audio_tracks();
+            targets.push((format!("drop-aud-{tr}"), aud_y(tr), row, crate::editor_ops::DropOn::Sound(tr), new.then_some("放到这里：新的音频轨道（只用声音）")));
+        }
+        for (id, top, h, on, label) in targets {
+            let accent = t.accent;
+            content = content.child(
+                div()
+                    .id(gpui::SharedString::from(id))
+                    .absolute()
+                    .left_0()
+                    .top(px(top + 2.))
+                    .w(px(width))
+                    .h(px(h - 4.))
+                    .rounded(px(5.))
+                    .when(label.is_some(), |d| d.border_1().border_dashed().border_color(t.line).flex().items_center().pl(px(10.)).text_size(px(11.)).text_color(t.text3).child(label.unwrap_or_default()))
+                    .drag_over::<crate::editor_ops::SegDrag>(move |s, _, _, _| s.bg(gpui::Rgba { a: 0.16, ..accent }).border_1().border_color(accent))
+                    .on_drop(cx.listener(move |this, d: &crate::editor_ops::SegDrag, window, cx| {
+                        let t = x_to_time(this, f32::from(window.mouse_position().x));
+                        this.drop_segment(d.clone(), on, t, cx);
+                    })),
+            );
+        }
+    }
     // where a dragged clip will land, and the line something snapped to
     if let (Some(Drag::Move { clip, moving: true, .. }), Some(at)) = (app.ed.drag, app.ed.drop_at) {
         content = content.child(div().absolute().top(px(yv - 6.)).left(px(x(starts[at.min(starts.len() - 1)]) - 2.)).w(px(4.)).h(px(hv + 12.)).rounded(px(2.)).bg(t.accent));
@@ -885,17 +1044,22 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
         .child(div().absolute().top(px(6.)).left(px(ph - 1.)).w(px(2.)).h(px(end - 6.)).bg(t.text))
         .child(div().absolute().top(px(2.)).left(px(ph - 6.)).size(px(12.)).rounded(px(3.)).bg(t.text));
 
-    let head = |ic: &str, top: f32, h: f32| div().absolute().left_0().top(px(top)).w(px(TRACK_HEAD - 8.)).h(px(h)).px(px(10.)).flex().items_center().child(icon(ic, 15., t.text3));
-    let heads = div()
+    let mut heads = div()
         .relative()
         .w(px(TRACK_HEAD))
         .flex_none()
-        .h_full()
-        .child(head("type", yt, ht + extra))
-        .child(head("text", ys, hs))
-        .child(head("film", yv, hv))
-        .child(head("mic", yo, ho))
-        .child(head("music", ym, hm));
+        .h(px(end + 12.))
+        .child(track_head("text".into(), "type", None, yt, ht + extra, &[1, 2], tl, t, cx))
+        .child(track_head(String::new(), "text", None, ys, hs, &[], tl, t, cx))
+        .child(track_head("main".into(), "film", None, yv, hv, &[0, 2], tl, t, cx))
+        .child(track_head("voice".into(), "mic", None, yo, ho, &[0, 2], tl, t, cx))
+        .child(track_head("music".into(), "music", None, ym, hm, &[0, 2], tl, t, cx));
+    for tr in 1..=tl.pip_tracks() {
+        heads = heads.child(track_head(crate::core::model::pip_key(tr), "pip", Some(tr), pip_y(tr), row, &[1, 0, 2], tl, t, cx));
+    }
+    for tr in 1..=tl.audio_tracks() {
+        heads = heads.child(track_head(crate::core::model::audio_key(tr), "headphones", Some(tr), aud_y(tr), row, &[0, 2], tl, t, cx));
+    }
 
     let can_undo = app.ed.history.can_undo();
     let can_redo = app.ed.history.can_redo();
@@ -942,6 +1106,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .child(tb("tb-mirror", "flip", "镜像：左右翻转", t).on_click(cx.listener(|this, _, _, cx| this.mirror_clips(cx))))
                 .child(tb("tb-turn", "rotate", "旋转 90°", t).on_click(cx.listener(|this, _, _, cx| this.turn_clips(cx))))
                 .child(tb("tb-crop", "crop", "裁剪画面", t).on_click(cx.listener(|this, _, window, cx| this.open_crop(window, cx))))
+                .child(tb("tb-detach", "detach", "分离音频：声音放到音频轨，镜头本身静音", t).on_click(cx.listener(|this, _, _, cx| this.detach_audio(cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
                 .child(button("tb-text", "文字", Some("type"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.add_text(TextStyle::Title, cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
@@ -978,6 +1143,27 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .flex()
                 .items_center()
                 .gap(px(4.))
+                .child({
+                    let on = !tl.unlinked;
+                    div()
+                        .id("tb-link")
+                        .h(px(26.))
+                        .px(px(8.))
+                        .mr(px(6.))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .cursor_pointer()
+                        .tooltip(crate::ui::tip(if on { "联动开：画中画、文字、声音跟着主轨的镜头走（点一下关闭）" } else { "联动关：移动主轨的镜头时其他轨道不动（点一下打开）" }))
+                        .hover_fx(6., t.hover_tint)
+                        .bg(if on { t.accent_soft } else { t.raised })
+                        .text_color(if on { t.text } else { t.text3 })
+                        .child(icon("link2", 13., if on { t.accent } else { t.text3 }))
+                        .child("联动")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_linked(cx)))
+                })
                 .child(div().id("zoom-out").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("zoom_out", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))))
                 .child(div().id("zoom-in").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("zoom_in", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx)))),
         );
@@ -994,21 +1180,29 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
         // keyboard shortcuts work once the timeline has been clicked
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
         .child(toolbar)
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .px(px(16.))
-                .flex()
+        .child({
+            // more tracks than fit: the wheel scrolls up and down, Shift + wheel along the timeline
+            let tall = end + 12. > area.h - crate::dock::STRIP - 42.;
+            let mut rows_box = div().id("tl-rows").flex_1().min_h_0().px(px(16.)).flex();
+            if tall {
+                rows_box = rows_box.overflow_y_scroll().items_start();
+            }
+            let mut along = div().id("tl-scroll").flex_1().min_w_0().h(px(end + 12.)).overflow_x_scroll().track_scroll(&app.ed.scroll);
+            if tall {
+                along.style().restrict_scroll_to_axis = Some(true);
+                along = along.on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
+                    let d = e.delta.pixel_delta(px(20.));
+                    if e.modifiers.shift && f32::from(d.x) == 0. && !(e.modifiers.secondary() || e.modifiers.control) {
+                        let cur = this.ed.scroll.offset();
+                        this.ed.scroll.set_offset(gpui::point((cur.x + d.y).min(px(0.)), cur.y));
+                        cx.notify();
+                    }
+                }));
+            }
+            rows_box
                 .child(heads)
                 .child(
-                    div()
-                        .id("tl-scroll")
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .overflow_x_scroll()
-                        .track_scroll(&app.ed.scroll)
+                    along
                         // Ctrl + wheel zooms around the pointer
                         .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
                             if !(e.modifiers.secondary() || e.modifiers.control) {
@@ -1026,9 +1220,54 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                             let cur = this.ed.scroll.offset();
                             this.ed.scroll.set_offset(gpui::point(px(off.min(0.)), cur.y));
                         }))
-                        .child(content),
-                ),
-        )
+                        .child(content.h(px(end + 12.))),
+                )
+        })
+}
+
+/// A track's head on the left of the timeline: its icon (and number), and 静音 (0) / 隐藏 (1) / 锁定 (2)
+/// switches for the whole track.
+#[allow(clippy::too_many_arguments)]
+fn track_head(key: String, ic: &'static str, n: Option<u8>, top: f32, h: f32, flags: &[u8], tl: &crate::core::model::Timeline, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let st = tl.track(&key);
+    let mut head = div()
+        .absolute()
+        .left_0()
+        .top(px(top))
+        .w(px(TRACK_HEAD - 8.))
+        .h(px(h))
+        .pl(px(10.))
+        .pr(px(2.))
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .child(icon(ic, 15., t.text3))
+        .children(n.map(|n| div().text_size(px(11.)).text_color(t.text3).child(n.to_string())))
+        .child(div().flex_1());
+    for &what in flags {
+        let (on_icon, off_icon, off, tip) = match what {
+            0 => ("volume", "volume_off", st.muted, if st.muted { "取消静音" } else { "静音整条轨道" }),
+            1 => ("eye", "eye_off", st.hidden, if st.hidden { "显示这条轨道" } else { "隐藏整条轨道" }),
+            _ => ("unlock", "lock", st.locked, if st.locked { "解锁" } else { "锁定整条轨道" }),
+        };
+        let k = key.clone();
+        head = head.child(
+            div()
+                .id(gpui::SharedString::from(format!("trk-{key}-{what}")))
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .tooltip(crate::ui::tip(tip))
+                .hover_fx(4., t.hover_tint)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_track(k.clone(), what, cx)))
+                .child(icon(if off { off_icon } else { on_icon }, 13., if off { t.amber } else { t.text3 })),
+        );
+    }
+    head
 }
 
 /// Window x → timeline seconds (accounts for horizontal scroll and zoom).
@@ -1091,7 +1330,7 @@ pub fn wire(el: gpui::Stateful<Div>, cx: &mut Context<AicutApp>) -> gpui::Statef
         if this.ed.drag.is_some() {
             let x = f32::from(e.position.x);
             let t = x_to_time(this, x);
-            this.drag_to(x, t, cx);
+            this.drag_to(x, f32::from(e.position.y), t, cx);
         }
     }))
     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
@@ -1286,6 +1525,126 @@ fn look_pane(app: &AicutApp, c: &Clip, t: &Theme, cx: &mut Context<AicutApp>) ->
             div().mt(px(8.)).child(button("look-reset", "恢复默认", Some("undo"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.set_look("恢复默认", cx, |l| *l = ClipLook::default())))),
         );
     }
+    body
+}
+
+fn placed_chips<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    opts: &[(&'static str, T)],
+    cur: T,
+    label: &'static str,
+    t: &Theme,
+    cx: &mut Context<AicutApp>,
+    set: fn(&mut crate::core::model::Placed, T),
+) -> Div {
+    let mut r = div().flex().flex_wrap().gap(px(6.));
+    for (k, (name, v)) in opts.iter().copied().enumerate() {
+        let on = v == cur;
+        r = r.child(
+            div()
+                .id((id, k))
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .cursor_pointer()
+                .hover_fx(6., t.hover_tint)
+                .border_1()
+                .border_color(if on { t.accent } else { t.line })
+                .bg(if on { t.accent_soft } else { t.raised })
+                .text_color(if on { t.text } else { t.text2 })
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_placed(label, cx, move |o| set(o, v)))),
+        );
+    }
+    r
+}
+
+/// The properties of a 画中画 (position, size, 镜像 / 旋转, speed, sound) or of a sound on an 音频 track.
+fn placed_pane(p: &Project, pip: bool, o: &crate::core::model::Placed, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let a = asset(p, &o.asset_id);
+    let section = |title: &str| div().mt(px(6.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string());
+    let field = |name: &str, control: Div| div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(name.to_string())).child(control);
+    let near = |a: f64, b: f64| (a - b).abs() < 0.02;
+    let mut body = div()
+        .id("placed-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(18.))
+        .py(px(14.))
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .justify_between()
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("{} {}", if pip { "画中画" } else { "音频" }, o.track)))
+                .child(hint(format!("{:.1}–{:.1} 秒 · {:.1} 秒", o.start, o.end(), o.duration()), t)),
+        )
+        .child(div().text_size(px(12.)).text_color(t.text2).truncate().child(a.map(|a| a.name.clone()).unwrap_or_else(|| "素材已移除".into())));
+    if pip {
+        let at = |x: f64, y: f64| near(o.x, x) && near(o.y, y);
+        let spot = if at(0.25, 0.25) { 1 } else if at(0.75, 0.25) { 2 } else if at(0.25, 0.75) { 3 } else if at(0.75, 0.75) { 4 } else if at(0.5, 0.5) { 5 } else { 0 };
+        body = body
+            .child(section("位置和大小"))
+            .child(field(
+                "位置",
+                placed_chips("pp-spot", &[("左上", 1), ("右上", 2), ("左下", 3), ("右下", 4), ("居中", 5)], spot, "移动画中画", t, cx, |o, v| {
+                    (o.x, o.y) = match v {
+                        1 => (0.25, 0.25),
+                        2 => (0.75, 0.25),
+                        3 => (0.25, 0.75),
+                        4 => (0.75, 0.75),
+                        _ => (0.5, 0.5),
+                    }
+                }),
+            ))
+            .child(field(
+                "微调",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(placed_chips("pp-l", &[("← 左移", -0.05)], 0., "移动画中画", t, cx, |o, v| o.x = (o.x + v).clamp(-0.5, 1.5)))
+                    .child(placed_chips("pp-r", &[("右移 →", 0.05)], 0., "移动画中画", t, cx, |o, v| o.x = (o.x + v).clamp(-0.5, 1.5)))
+                    .child(placed_chips("pp-u", &[("↑ 上移", -0.05)], 0., "移动画中画", t, cx, |o, v| o.y = (o.y + v).clamp(-0.5, 1.5)))
+                    .child(placed_chips("pp-d", &[("下移 ↓", 0.05)], 0., "移动画中画", t, cx, |o, v| o.y = (o.y + v).clamp(-0.5, 1.5))),
+            ))
+            .child(field("大小（占画面宽度）", placed_chips("pp-size", &[("25%", 0.25), ("33%", 0.33), ("50%", 0.5), ("75%", 0.75), ("100%", 1.0)], o.scale, "调整画中画大小", t, cx, |o, v| o.scale = v)))
+            .child(field(
+                "镜像 · 旋转",
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(placed_chips("pp-mirror", &[("镜像", true)], o.look.flip, "镜像", t, cx, |o, _| o.look.mirror()))
+                    .child(placed_chips("pp-turn", &[("旋转 90°", true)], o.look.turns % 4 != 0, "旋转", t, cx, |o, _| o.look.turn())),
+            ))
+            .child(field(
+                "滤镜",
+                placed_chips("pp-filter", &[("原色", Filter::None), ("明亮", Filter::Bright), ("清新", Filter::Fresh), ("暖色", Filter::Warm), ("电影感", Filter::Film)], o.look.filter, "滤镜", t, cx, |o, v| o.look.filter = v),
+            ));
+    }
+    body = body
+        .child(section(if pip { "速度与声音" } else { "声音" }))
+        .child(field("音量", placed_chips("pp-vol", &[("静音", 0.0), ("小声", 0.5), ("原样", 1.0), ("大声", 1.5)], o.look.volume, "音量", t, cx, |o, v| o.look.volume = v)))
+        .child(field("淡入", placed_chips("pp-fin", &[("无", 0.0), ("0.5 秒", 0.5), ("1 秒", 1.0), ("2 秒", 2.0)], o.look.fade_in, "淡入", t, cx, |o, v| o.look.fade_in = v)))
+        .child(field("淡出", placed_chips("pp-fout", &[("无", 0.0), ("0.5 秒", 0.5), ("1 秒", 1.0), ("2 秒", 2.0)], o.look.fade_out, "淡出", t, cx, |o, v| o.look.fade_out = v)))
+        .child(field("速度", placed_chips("pp-speed", &[("0.5×", 0.5), ("1×", 1.0), ("1.5×", 1.5), ("2×", 2.0)], o.look.speed(), "变速", t, cx, |o, v| o.look.speed = v)))
+        .child(hint(if pip { "拖时间线上的画中画左右移动，上下拖换轨道；高轨道盖住低轨道" } else { "拖动换位置，上下拖换轨道；拖两端裁剪" }, t))
+        .child(
+            div().mt(px(6.)).child(
+                button("pp-del", if pip { "删除画中画" } else { "删除这段声音" }, Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some((pip, k)) = this.ed.sel_placed {
+                        this.delete_placed(pip, k, cx);
+                    }
+                })),
+            ),
+        );
     body
 }
 

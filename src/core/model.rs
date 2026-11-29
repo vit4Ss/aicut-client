@@ -369,6 +369,95 @@ pub struct Timeline {
     /// How the narration subtitles look (属性面板 · 字幕).
     #[serde(default)]
     pub subtitle: SubtitleStyle,
+    /// 画中画: pictures over the main track, each at its own time on track 1, 2… (higher is on top).
+    #[serde(default)]
+    pub overlays: Vec<Placed>,
+    /// 音频轨: sounds under the main track (音乐, 音效, 分离出的声音) on track 1, 2….
+    #[serde(default)]
+    pub sounds: Vec<Placed>,
+    /// 静音 / 隐藏 / 锁定 per track, by key: "main", "text", "voice", "music", "pip1"…, "audio1"….
+    #[serde(default)]
+    pub tracks: std::collections::BTreeMap<String, TrackState>,
+    /// 联动 switched off: items on the other tracks stay where they are when main clips move.
+    #[serde(default)]
+    pub unlinked: bool,
+    /// 封面 for the export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Cover>,
+}
+
+/// A clip placed at a time on a track other than the main one: 画中画 (a picture over the main track) or a
+/// sound under it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Placed {
+    pub id: String,
+    pub asset_id: String,
+    /// Track 1, 2…, counting away from the main track.
+    #[serde(default = "first_track")]
+    pub track: u8,
+    /// Where it starts on the timeline (seconds).
+    pub start: f64,
+    pub src_in: f64,
+    pub src_out: f64,
+    /// Speed, sound and (画中画) picture settings, as on main clips; fit / zoom / pan / motion do not apply.
+    #[serde(default)]
+    pub look: ClipLook,
+    /// 画中画: centre of the picture as shares of the frame, and its width as a share of the frame's width.
+    #[serde(default = "half")]
+    pub x: f64,
+    #[serde(default = "half")]
+    pub y: f64,
+    #[serde(default = "pip_width")]
+    pub scale: f64,
+}
+
+fn first_track() -> u8 {
+    1
+}
+fn pip_width() -> f64 {
+    0.5
+}
+
+impl Placed {
+    pub fn new(asset_id: &str, track: u8, start: f64, src_in: f64, src_out: f64) -> Self {
+        Self { id: new_id("p"), asset_id: asset_id.to_string(), track: track.max(1), start: start.max(0.), src_in, src_out, look: ClipLook::default(), x: 0.5, y: 0.5, scale: 0.5 }
+    }
+
+    /// Timeline seconds it lasts (its source part at its speed).
+    pub fn duration(&self) -> f64 {
+        ((self.src_out - self.src_in) / self.look.speed()).max(0.)
+    }
+
+    pub fn end(&self) -> f64 {
+        self.start + self.duration()
+    }
+}
+
+/// 静音 / 隐藏 / 锁定 of a whole track.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackState {
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub locked: bool,
+}
+
+/// 封面: a frame of the cut (its time on the timeline) or a picture file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cover {
+    Frame(f64),
+    Image(PathBuf),
+}
+
+/// Track keys for TrackState.
+pub fn pip_key(track: u8) -> String {
+    format!("pip{track}")
+}
+pub fn audio_key(track: u8) -> String {
+    format!("audio{track}")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -497,6 +586,19 @@ impl TextItem {
 }
 
 impl Timeline {
+    /// 静音 / 隐藏 / 锁定 of a track ("main", "text", "voice", "music", "pip1", "audio1"…).
+    pub fn track(&self, key: &str) -> TrackState {
+        self.tracks.get(key).copied().unwrap_or_default()
+    }
+
+    /// How many 画中画 / 音频 tracks are in use (the highest track number).
+    pub fn pip_tracks(&self) -> u8 {
+        self.overlays.iter().map(|o| o.track).max().unwrap_or(0)
+    }
+    pub fn audio_tracks(&self) -> u8 {
+        self.sounds.iter().map(|o| o.track).max().unwrap_or(0)
+    }
+
     pub fn duration(&self) -> f64 {
         self.clips.iter().map(|c| c.duration()).sum()
     }

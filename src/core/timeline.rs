@@ -224,8 +224,127 @@ impl History {
     }
 }
 
+// ---------------------------------------------------------------- other tracks
+
+/// What an item on another track (画中画, sound, text, narration) sits over: the main clip under its start and
+/// how far into it, so 联动 can move it with that clip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Anchor {
+    kind: u8,
+    id: String,
+    start: f64,
+    clip: String,
+    offset: f64,
+}
+
+fn items(tl: &Timeline) -> Vec<(u8, String, f64)> {
+    let mut v: Vec<(u8, String, f64)> = Vec::new();
+    v.extend(tl.overlays.iter().map(|o| (0, o.id.clone(), o.start)));
+    v.extend(tl.sounds.iter().map(|o| (1, o.id.clone(), o.start)));
+    v.extend(tl.texts.iter().map(|o| (2, o.id.clone(), o.start)));
+    v.extend(tl.voice.iter().map(|o| (3, o.id.clone(), o.start)));
+    v
+}
+
+/// Where every item sits over the main track now.
+pub fn anchors(tl: &Timeline) -> Vec<Anchor> {
+    let st = starts(tl);
+    items(tl)
+        .into_iter()
+        .filter_map(|(kind, id, start)| {
+            let (i, _) = clip_at(tl, start.max(0.))?;
+            // past the last clip's end there is nothing to follow
+            (start < st[st.len() - 1]).then(|| Anchor { kind, id, start, clip: tl.clips[i].id.clone(), offset: start - st[i] })
+        })
+        .collect()
+}
+
+/// 联动: after an edit of the main track, items the edit itself did not move follow the clip they were over
+/// (by its id). Items whose clip is gone stay where they were.
+pub fn relink(tl: &mut Timeline, before: &[Anchor]) {
+    let st = starts(tl);
+    let pos: std::collections::HashMap<&str, f64> = tl.clips.iter().enumerate().map(|(i, c)| (c.id.as_str(), st[i])).collect();
+    let target = |a: &Anchor, now: f64| -> Option<f64> {
+        if (now - a.start).abs() > 1e-9 {
+            return None; // the edit moved it on purpose
+        }
+        pos.get(a.clip.as_str()).map(|s| (s + a.offset).max(0.))
+    };
+    let pos_of = |kind: u8, id: &str| before.iter().find(|a| a.kind == kind && a.id == id);
+    for o in tl.overlays.iter_mut() {
+        if let Some(t) = pos_of(0, &o.id).and_then(|a| target(a, o.start)) {
+            o.start = t;
+        }
+    }
+    for o in tl.sounds.iter_mut() {
+        if let Some(t) = pos_of(1, &o.id).and_then(|a| target(a, o.start)) {
+            o.start = t;
+        }
+    }
+    for o in tl.texts.iter_mut() {
+        if let Some(t) = pos_of(2, &o.id).and_then(|a| target(a, o.start)) {
+            o.start = t;
+        }
+    }
+    for o in tl.voice.iter_mut() {
+        if let Some(t) = pos_of(3, &o.id).and_then(|a| target(a, o.start)) {
+            o.start = t;
+        }
+    }
+}
+
+/// The lowest track (1, 2…) where `start..start + len` is free among `list`, ignoring item `skip`.
+pub fn free_track(list: &[super::model::Placed], start: f64, len: f64, skip: Option<&str>) -> u8 {
+    (1u8..=250)
+        .find(|&tr| !list.iter().any(|o| Some(o.id.as_str()) != skip && o.track == tr && o.start < start + len - 1e-6 && start < o.end() - 1e-6))
+        .unwrap_or(1)
+}
+
+/// Whether item `id` fits on `track` at `start` without covering another one.
+pub fn fits(list: &[super::model::Placed], id: &str, track: u8, start: f64, len: f64) -> bool {
+    !list.iter().any(|o| o.id != id && o.track == track && o.start < start + len - 1e-6 && start < o.end() - 1e-6)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn linked_items_follow_their_clip() {
+        use crate::core::model::{Placed, TextItem};
+        let mut tl = Timeline::default();
+        for (i, d) in [3., 4., 2.].iter().enumerate() {
+            insert(&mut tl, if i == 0 { None } else { Some(i - 1) }, "a", 0., *d);
+        }
+        // a picture-in-picture 1 s into the second clip (starts at 4 s), a text on the third (7.5 s)
+        tl.overlays.push(Placed::new("b", 1, 4.0, 0., 1.));
+        tl.texts.push(TextItem::new(crate::core::model::TextStyle::Title, 7.5, "x"));
+        let before = anchors(&tl);
+        // the first clip goes: everything after moves 3 s left, and so do the items over it
+        tl.clips.remove(0);
+        relink(&mut tl, &before);
+        assert!((tl.overlays[0].start - 1.0).abs() < 1e-9, "{}", tl.overlays[0].start);
+        assert!((tl.texts[0].start - 4.5).abs() < 1e-9);
+        // an item the edit moved itself is left alone
+        let before = anchors(&tl);
+        tl.overlays[0].start = 2.5;
+        let moved = tl.clips.remove(0);
+        tl.clips.push(moved);
+        relink(&mut tl, &before);
+        assert!((tl.overlays[0].start - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn new_items_take_the_first_free_track() {
+        use crate::core::model::Placed;
+        let mut l = vec![Placed::new("a", 1, 0., 0., 4.)];
+        assert_eq!(free_track(&l, 2., 1., None), 2, "track 1 is busy 0–4 s");
+        assert_eq!(free_track(&l, 4., 1., None), 1, "free after it");
+        l.push(Placed::new("b", 2, 1., 0., 2.));
+        assert_eq!(free_track(&l, 1.5, 1., None), 3);
+        let id = l[0].id.clone();
+        assert!(fits(&l, &id, 1, 3., 1.), "an item does not block itself");
+        assert!(!fits(&l, &id, 2, 0.5, 1.));
+    }
+
     use super::*;
 
     fn tl(lens: &[(f64, f64)]) -> Timeline {

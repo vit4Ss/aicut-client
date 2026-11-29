@@ -61,6 +61,20 @@ pub fn from_time(p: &Project, t0: f64) -> Project {
         x.start -= shift;
     }
     tl.texts.retain(|x| x.end() > 0.);
+    // 画中画 and sounds: shifted too; one already playing starts part-way into its source
+    for list in [&mut tl.overlays, &mut tl.sounds] {
+        for o in list.iter_mut() {
+            o.start -= shift;
+            if o.start < 0. {
+                o.src_in = (o.src_in - o.start * o.look.speed()).min(o.src_out);
+                o.start = 0.;
+            }
+        }
+        list.retain(|o| o.duration() > 0.02);
+    }
+    if let Some(crate::core::model::Cover::Frame(t)) = tl.cover.as_mut() {
+        *t -= shift;
+    }
     q
 }
 

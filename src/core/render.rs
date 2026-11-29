@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _, Result};
 
 use super::media::{command, Tools};
-use super::model::{AssetKind, ClipLook, Fit, Motion, Project, SubtitleLook, Transition, TransitionKind};
+use super::model::{AssetKind, ClipLook, Fit, Motion, Placed, Project, SubtitleLook, Transition, TransitionKind};
 #[cfg(test)]
 use super::model::{TextItem, TextStyle};
 
@@ -441,6 +441,49 @@ fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, 
     g
 }
 
+/// A 画中画 picture: its speed, 镜像 / 旋转 / 裁剪 and colour, scaled to its width on a `w`-wide frame and moved
+/// to its start time (it is laid over the main picture with `overlay`).
+fn pip_video(k: usize, i: usize, x: &Placed, still: bool, w: u32, fps: u32, len: f64) -> String {
+    let look = &x.look;
+    let sp = look.speed();
+    let speed = if still || (sp - 1.).abs() < 1e-6 { "setpts=PTS-STARTPTS".to_string() } else { format!("setpts=(PTS-STARTPTS)/{sp:.4}") };
+    let ow = ((w as f64 * x.scale.clamp(0.05, 2.)) / 2.).round().max(1.) as u32 * 2;
+    let mut chain = format!("[{k}:v]{speed}{},scale={ow}:-2,fps={fps},", geometry(look));
+    if let Some((b, c, s)) = look.eq() {
+        if b.abs() > 1e-6 || (c - 1.).abs() > 1e-6 {
+            chain.push_str(&format!("lutyuv=y='clip((val-128)*{c:.3}+128+{:.1},0,255)',", b * 255.));
+        }
+        if (s - 1.).abs() > 1e-6 {
+            chain.push_str(&format!("hue=s={s:.3},"));
+        }
+    }
+    if let Some((r, bl)) = look.tint() {
+        chain.push_str(&format!("colorchannelmixer=rr={r:.3}:bb={bl:.3},"));
+    }
+    format!("{chain}setsar=1,format=yuva420p,trim=duration={len:.3},setpts=PTS-STARTPTS+{:.3}/TB[pv{i}];", x.start.max(0.))
+}
+
+/// The sound of a placed clip (画中画 or 音频轨): speed, volume, fades, delayed to its start.
+fn placed_audio(k: usize, label: &str, x: &Placed, len: f64) -> String {
+    let look = &x.look;
+    let mut chain = format!("[{k}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,");
+    for f in atempo(look.speed()) {
+        chain.push_str(&format!("atempo={f:.4},"));
+    }
+    if (look.volume - 1.).abs() > 0.001 {
+        chain.push_str(&format!("volume={:.3},", look.volume.clamp(0., 2.)));
+    }
+    if look.fade_in > 0.01 {
+        chain.push_str(&format!("afade=t=in:st=0:d={:.3},", look.fade_in.min(len / 2.)));
+    }
+    if look.fade_out > 0.01 {
+        let fo = look.fade_out.min(len / 2.);
+        chain.push_str(&format!("afade=t=out:st={:.3}:d={fo:.3},", (len - fo).max(0.)));
+    }
+    let delay = (x.start.max(0.) * 1000.).round() as u64;
+    format!("{chain}atrim=duration={len:.3},adelay={delay}:all=1[{label}];")
+}
+
 /// Build the inputs and filtergraph for a timeline. Text files for drawtext go to `work`.
 pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Graph> {
     let tl = &p.timeline;
@@ -475,7 +518,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
         let tail = if i + 1 < tl.clips.len() { ov[i + 1] / 2. } else { 0. };
         let len = d + head + tail;
         seg_len.push(len);
-        let sound = a.has_audio && a.kind == AssetKind::Video && look.volume > 0.001;
+        let sound = a.has_audio && a.kind == AssetKind::Video && look.volume > 0.001 && !tl.track("main").muted;
         let needs_input = o.video || (o.audio && sound);
         let idx = needs_input.then(|| {
             let pre: Vec<String> = match a.kind {
@@ -548,11 +591,63 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
     }
     let _ = concat_in;
 
+    // 画中画 and 音频轨: their inputs, and the sounds they add to the mix
+    let mut extra_sound: Vec<String> = Vec::new();
+    let mut pip_layers: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+    {
+        let mut pips: Vec<&Placed> = tl.overlays.iter().filter(|x| x.start < total && x.duration() > 0.01).collect();
+        pips.sort_by_key(|x| x.track);
+        for (k, x) in pips.iter().enumerate() {
+            let Some(a) = p.assets.iter().find(|a| a.id == x.asset_id).filter(|a| a.path.is_file()) else { continue };
+            let key = crate::core::model::pip_key(x.track);
+            let state = tl.track(&key);
+            let show = o.video && !state.hidden;
+            let sound = o.audio && !state.muted && a.has_audio && a.kind == AssetKind::Video && x.look.volume > 0.001;
+            if !show && !sound {
+                continue;
+            }
+            let len = x.duration().min(total - x.start);
+            let sp = x.look.speed();
+            let pre: Vec<String> = match a.kind {
+                AssetKind::Image => vec!["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{len:.3}")],
+                _ => vec!["-ss".into(), format!("{:.3}", x.src_in), "-t".into(), format!("{:.3}", len * sp)],
+            };
+            let idx = add_input(&mut inputs, pre, &a.path);
+            if show {
+                graph.push_str(&pip_video(idx, k, x, a.kind == AssetKind::Image, w, fps, len));
+                pip_layers.push((format!("pv{k}"), x.start, x.start + len, x.x.clamp(-0.5, 1.5), x.y.clamp(-0.5, 1.5)));
+            }
+            if sound {
+                graph.push_str(&placed_audio(idx, &format!("pa{k}"), x, len));
+                extra_sound.push(format!("[pa{k}]"));
+            }
+        }
+        for (k, x) in tl.sounds.iter().enumerate().filter(|(_, x)| x.start < total && x.duration() > 0.01) {
+            if !o.audio || tl.track(&crate::core::model::audio_key(x.track)).muted || x.look.volume <= 0.001 {
+                continue;
+            }
+            let Some(a) = p.assets.iter().find(|a| a.id == x.asset_id).filter(|a| a.path.is_file() && a.has_audio || a.kind == AssetKind::Audio) else { continue };
+            if !a.path.is_file() {
+                continue;
+            }
+            let len = x.duration().min(total - x.start);
+            let idx = add_input(&mut inputs, vec!["-ss".into(), format!("{:.3}", x.src_in), "-t".into(), format!("{:.3}", len * x.look.speed())], &a.path);
+            graph.push_str(&placed_audio(idx, &format!("sa{k}"), x, len));
+            extra_sound.push(format!("[sa{k}]"));
+        }
+    }
+
     let mut video_out = None;
     if o.video {
         let mut vlast = "vc".to_string();
+        // 画中画 over the main track, lower tracks first
+        for (k, (label, a, b, cx_, cy_)) in pip_layers.iter().enumerate() {
+            let next = format!("vp{k}");
+            graph.push_str(&format!("[{vlast}][{label}]overlay=x=main_w*{cx_:.4}-overlay_w/2:y=main_h*{cy_:.4}-overlay_h/2:eof_action=pass:enable='between(t,{a:.3},{b:.3})'[{next}];"));
+            vlast = next;
+        }
         // 文字轨 over the picture, under the subtitles
-        let texts: Vec<_> = tl.texts.iter().filter(|x| !x.text.trim().is_empty() && x.start < total).collect();
+        let texts: Vec<_> = tl.texts.iter().filter(|x| !x.text.trim().is_empty() && x.start < total && !tl.track("text").hidden).collect();
         if !texts.is_empty() {
             let font = subtitle_font().context("找不到中文字体，无法把文字画到画面上")?;
             let mut chain = format!("[{vlast}]");
@@ -656,7 +751,8 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
     if o.audio {
         // narration voice files and music, mixed over the clips' own sound
         let mut mix = vec!["[ac]".to_string()];
-        let spoken: Vec<_> = tl.voice.iter().filter(|v| v.audio.as_ref().is_some_and(|f| f.is_file()) && v.start < total && v.start + v.duration > 0.).collect();
+        let voice_on = !tl.track("voice").muted;
+        let spoken: Vec<_> = tl.voice.iter().filter(|v| voice_on && v.audio.as_ref().is_some_and(|f| f.is_file()) && v.start < total && v.start + v.duration > 0.).collect();
         for (k, v) in spoken.iter().enumerate() {
             let idx = add_input(&mut inputs, Vec::new(), v.audio.as_ref().unwrap());
             let skip = if v.start < 0. { format!("atrim=start={:.3},asetpts=PTS-STARTPTS,", -v.start) } else { String::new() };
@@ -664,7 +760,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
             graph.push_str(&format!("[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,{skip}adelay={delay}:all=1[vo{k}];"));
             mix.push(format!("[vo{k}]"));
         }
-        if let Some(m) = tl.music.as_ref().and_then(|m| m.path.as_ref().filter(|f| f.is_file()).map(|f| (m, f))) {
+        if let Some(m) = tl.music.as_ref().filter(|_| !tl.track("music").muted).and_then(|m| m.path.as_ref().filter(|f| f.is_file()).map(|f| (m, f))) {
             let (m, file) = m;
             let idx = add_input(&mut inputs, vec!["-stream_loop".into(), "-1".into()], file);
             let duck = if m.duck_db < 0. { m.duck_db } else { DEFAULT_DUCK_DB };
@@ -681,6 +777,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
             ));
             mix.push("[mu]".into());
         }
+        mix.extend(extra_sound.iter().cloned());
         let mixed = if mix.len() > 1 {
             graph.push_str(&format!("{}amix=inputs={}:duration=first:dropout_transition=0:normalize=0[am];", mix.join(""), mix.len()));
             "[am]"
@@ -1040,6 +1137,62 @@ mod tests {
         // a second export with the same name does not overwrite
         std::fs::write(dir.path().join("导出").join("x.mp4"), b"x").unwrap();
         assert!(unique_path(&dir.path().join("导出"), "x", "mp4").ends_with("x (2).mp4"));
+    }
+
+    #[test]
+    fn pip_and_sound_tracks_are_in_the_export() {
+        let Ok(tools) = Tools::locate() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = make_project(dir.path(), &tools);
+        p.timeline.voice.clear();
+        p.timeline.texts.clear();
+        // a red picture and a beep, as project files
+        let red = dir.path().join("red.mp4");
+        let beep = dir.path().join("beep.wav");
+        assert!(command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=320x180:r=25:d=3", "-c:v", "mpeg4"]).arg(&red).status().unwrap().success());
+        assert!(command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=1000:d=2"]).arg(&beep).status().unwrap().success());
+        let mut a_red = crate::core::media::new_asset(&red).unwrap();
+        a_red.status = crate::core::model::AssetStatus::Ready;
+        let mut a_beep = crate::core::media::new_asset(&beep).unwrap();
+        a_beep.has_audio = true;
+        let (rid, bid) = (a_red.id.clone(), a_beep.id.clone());
+        p.assets.push(a_red);
+        p.assets.push(a_beep);
+        // 画中画: top-right quarter from 1 s to 3 s; a beep on 音频 1 from 0.5 s
+        let mut pip = Placed::new(&rid, 1, 1.0, 0., 2.);
+        (pip.x, pip.y, pip.scale) = (0.75, 0.25, 0.4);
+        p.timeline.overlays.push(pip);
+        p.timeline.sounds.push(Placed::new(&bid, 1, 0.5, 0., 1.5));
+        let opts = ExportOptions { out: dir.path().join("pip.mp4"), resolution: Resolution::P720, fps: 30, burn_subtitles: false, write_srt: false, loudnorm: false };
+        let r = export(&tools, &p, &opts, &dir.path().join("w"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        let rgb = |at: f64| {
+            command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{at}")]).arg("-i").arg(&r.path).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap().stdout
+        };
+        let px = |f: &[u8], x: usize, y: usize| {
+            let i = (y * 720 + x) * 3;
+            (f[i], f[i + 1], f[i + 2])
+        };
+        let during = rgb(2.0);
+        let (r_, g_, b_) = px(&during, 540, 320);
+        assert!(r_ > 180 && g_ < 80 && b_ < 80, "red picture-in-picture at the top right: {:?}", (r_, g_, b_));
+        let (r2, g2, b2) = px(&rgb(0.5), 540, 320);
+        assert!(!(r2 > 180 && g2 < 80 && b2 < 80), "not there before it starts");
+        let (r3, g3, b3) = px(&during, 180, 960);
+        assert!(!(r3 > 180 && g3 < 80 && b3 < 80), "only in its corner");
+        // the beep is in the sound: louder than the clips' own sound around 1 s
+        let pcm = |muted: bool| {
+            let mut q = p.clone();
+            q.timeline.tracks.insert(crate::core::model::audio_key(1), crate::core::model::TrackState { muted, ..Default::default() });
+            let o = ExportOptions { out: dir.path().join(format!("s{muted}.mp4")), ..opts.clone() };
+            let r = export(&tools, &q, &o, &dir.path().join(format!("ws{muted}")), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+            let raw = command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-ss", "0.8", "-t", "0.5"]).arg("-i").arg(&r.path).args(["-f", "s16le", "-ac", "1", "-ar", "16000", "-"]).output().unwrap().stdout;
+            let n = raw.len() / 2;
+            (raw.chunks_exact(2).map(|c| (i16::from_le_bytes([c[0], c[1]]) as f64).powi(2)).sum::<f64>() / n.max(1) as f64).sqrt()
+        };
+        let (on, off) = (pcm(false), pcm(true));
+        // RMS of two mixed sounds: on² ≈ off² + beep²; the beep alone is ~2000 here
+        let beep = (on * on - off * off).max(0.).sqrt();
+        assert!(beep > 1000., "beep audible: {on:.0} with the track, {off:.0} muted (beep ≈ {beep:.0})");
     }
 
     #[test]

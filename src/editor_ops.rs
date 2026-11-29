@@ -30,6 +30,58 @@ pub enum Drag {
     /// A text item moved along the timeline (`orig` = its start) or made longer / shorter (`orig` = its length).
     Text { idx: usize, x0: f32, orig: f64, moving: bool },
     TextEnd { idx: usize, x0: f32, orig: f64, moving: bool },
+    /// A 画中画 (`pip`) or sound moved along its track, and to another track by moving up / down (`y0` is
+    /// where the pointer started; `orig` its start and track then).
+    Placed { pip: bool, idx: usize, x0: f32, y0: f32, orig: (f64, u8), moving: bool },
+    /// Its left end dragged (`orig` = start, src_in then) or its right end (`orig.1` = src_out then).
+    PlacedIn { pip: bool, idx: usize, x0: f32, orig: (f64, f64) },
+    PlacedOut { pip: bool, idx: usize, x0: f32, orig: (f64, f64) },
+}
+
+/// Height of one 画中画 / 音频 track row on the timeline (moving up / down a row changes the track).
+pub const PLACED_ROW: f32 = 46.;
+
+/// A segment dragged from the 素材 panel onto the timeline.
+#[derive(Clone)]
+pub struct SegDrag {
+    pub asset_id: String,
+    pub start: f64,
+    pub end: f64,
+    pub label: gpui::SharedString,
+    pub thumb: Option<PathBuf>,
+}
+
+/// The card that follows the pointer while a segment is dragged.
+pub struct SegGhost {
+    pub label: gpui::SharedString,
+    pub thumb: Option<PathBuf>,
+    pub bg: gpui::Rgba,
+    pub fg: gpui::Rgba,
+}
+
+impl gpui::Render for SegGhost {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+        use gpui::{div, img, prelude::*};
+        div()
+            .p(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(8.))
+            .bg(self.bg)
+            .shadow_lg()
+            .opacity(0.92)
+            .when_some(self.thumb.clone(), |d, th| d.child(img(th).w(px(64.)).h(px(36.)).rounded(px(4.)).object_fit(gpui::ObjectFit::Cover)))
+            .child(div().pr(px(6.)).text_size(px(12.)).text_color(self.fg).child(self.label.clone()))
+    }
+}
+
+/// Where a dragged segment was dropped on the timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropOn {
+    Main,
+    Pip(u8),
+    Sound(u8),
 }
 
 /// How a click on a clip changes the selection.
@@ -67,6 +119,8 @@ pub struct EditState {
     pub sel_transition: Option<usize>,
     /// The text item the properties pane shows.
     pub sel_text: Option<usize>,
+    /// The 画中画 (true) or sound (false) the properties pane shows.
+    pub sel_placed: Option<(bool, usize)>,
     /// Show 抖音's text and button areas over the player.
     pub safe_area: bool,
     /// Pixels per second on the timeline.
@@ -102,6 +156,8 @@ pub struct EditState {
     pub freezing: bool,
     /// The 裁剪 dialog, while open.
     pub crop: Option<CropEdit>,
+    /// 画中画 pictures under the playhead while paused (id, picture), drawn over the main one.
+    pub scrub_pips: Vec<(String, Arc<RenderImage>)>,
 }
 
 /// The 裁剪 dialog: which clip, the rectangle (shares of the shown picture), a fixed shape or free, the
@@ -148,6 +204,7 @@ impl Default for EditState {
             prop_tab: 0,
             sel_transition: None,
             sel_text: None,
+            sel_placed: None,
             safe_area: false,
             zoom: 80.,
             history: Default::default(),
@@ -170,6 +227,7 @@ impl Default for EditState {
             reversing: None,
             freezing: false,
             crop: None,
+            scrub_pips: Vec::new(),
             decoders: Default::default(),
         }
     }
@@ -182,7 +240,7 @@ pub(crate) fn render_image(size: (u32, u32), bgra: Vec<u8>) -> Option<Arc<Render
 }
 
 impl AicutApp {
-    fn timeline(&self) -> Option<&Timeline> {
+    pub fn timeline(&self) -> Option<&Timeline> {
         self.project.as_ref().map(|p| &p.timeline)
     }
 
@@ -191,7 +249,14 @@ impl AicutApp {
         self.stop_play(cx);
         let Some(before) = self.timeline().cloned() else { return };
         self.ed.history.record(&before, label);
-        self.edit_project(cx, |p| f(&mut p.timeline));
+        // 联动: what sits over a main clip moves with it
+        let anchors = if before.unlinked { Vec::new() } else { tlops::anchors(&before) };
+        self.edit_project(cx, |p| {
+            f(&mut p.timeline);
+            if !p.timeline.unlinked {
+                tlops::relink(&mut p.timeline, &anchors);
+            }
+        });
         self.clamp_editor(cx);
     }
 
@@ -258,6 +323,7 @@ impl AicutApp {
         }
         self.ed.sel_transition = None;
         self.ed.sel_text = None;
+        self.ed.sel_placed = None;
         match how {
             Pick::One => self.ed.sel_more.clear(),
             Pick::Toggle => {
@@ -337,6 +403,12 @@ impl AicutApp {
 
     /// Delete every selected clip (locked ones stay); the rest close up.
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some((pip, k)) = self.ed.sel_placed {
+            return self.delete_placed(pip, k, cx);
+        }
+        if self.track_locked("main", cx) {
+            return;
+        }
         let sel = self.selected();
         if sel.is_empty() {
             return;
@@ -453,6 +525,170 @@ impl AicutApp {
         }
         self.request_preview(cx);
         cx.notify();
+    }
+
+    // ------------------------------------------------------------------ other tracks
+
+    /// A segment from the 素材 panel dropped on the timeline at `t`: into the main track at the nearest cut,
+    /// or onto a 画中画 / 音频 track (a new one when dropped on the empty row).
+    pub fn drop_segment(&mut self, d: SegDrag, on: DropOn, t: f64, cx: &mut Context<Self>) {
+        let Some(a) = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.id == d.asset_id)).cloned() else { return };
+        let end = d.end.min(d.start + 30.).max(d.start + tlops::MIN_CLIP);
+        log::info!("dropped {} on {on:?} at {t:.2}", a.name);
+        match on {
+            DropOn::Main => {
+                if a.kind == AssetKind::Audio {
+                    return self.notify_user("声音请拖到下面的音频轨", true, cx);
+                }
+                if self.track_locked("main", cx) {
+                    return;
+                }
+                let at = self.timeline().map(|tl| tlops::drop_index(tl, t)).unwrap_or(0);
+                let clip = crate::core::model::Clip { id: new_id("c"), asset_id: a.id.clone(), src_in: d.start, src_out: end, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None };
+                self.edit_timeline("添加片段", cx, |tl| tl.clips.insert(at.min(tl.clips.len()), clip));
+                self.select_clip(at, cx);
+                self.request_preview(cx);
+            }
+            DropOn::Pip(tr) => {
+                if a.kind == AssetKind::Audio {
+                    return self.notify_user("声音请拖到下面的音频轨", true, cx);
+                }
+                self.add_placed(true, a.id.clone(), d.start, end, t, Some(tr), cx);
+            }
+            DropOn::Sound(tr) => {
+                if a.kind == AssetKind::Image || (a.kind == AssetKind::Video && !a.has_audio) {
+                    return self.notify_user("这段没有声音", true, cx);
+                }
+                self.add_placed(false, a.id.clone(), d.start, d.end.max(d.start + tlops::MIN_CLIP), t, Some(tr), cx);
+            }
+        }
+        self.refresh_projects();
+    }
+
+    /// A track switched to 锁定: say so and refuse.
+    pub fn track_locked(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let locked = self.timeline().is_some_and(|tl| tl.track(key).locked);
+        if locked {
+            self.notify_user("这条轨道已锁定，点轨道左边的锁解开", true, cx);
+        }
+        locked
+    }
+
+    /// 静音 / 隐藏 / 锁定 a whole track (`what`: 0 静音, 1 隐藏, 2 锁定).
+    pub fn toggle_track(&mut self, key: String, what: u8, cx: &mut Context<Self>) {
+        let label = ["轨道静音", "隐藏轨道", "锁定轨道"][what.min(2) as usize];
+        self.edit_timeline(label, cx, |tl| {
+            let st = tl.tracks.entry(key).or_default();
+            match what {
+                0 => st.muted = !st.muted,
+                1 => st.hidden = !st.hidden,
+                _ => st.locked = !st.locked,
+            }
+        });
+        self.request_preview(cx);
+    }
+
+    /// 联动 on / off.
+    pub fn toggle_linked(&mut self, cx: &mut Context<Self>) {
+        let on = self.timeline().is_some_and(|tl| tl.unlinked);
+        self.edit_timeline(if on { "打开联动" } else { "关闭联动" }, cx, |tl| tl.unlinked = !tl.unlinked);
+        self.notify_user(if on { "联动已打开：上面的画中画、文字、声音跟着主轨的镜头走" } else { "联动已关闭：移动主轨的镜头时，其他轨道不动" }, false, cx);
+    }
+
+    /// Put a piece of an asset on a 画中画 (`pip`) or 音频 track at `at` seconds: on `track` if it fits there,
+    /// else on the first free track. Selected afterwards.
+    pub fn add_placed(&mut self, pip: bool, asset_id: String, src_in: f64, src_out: f64, at: f64, track: Option<u8>, cx: &mut Context<Self>) {
+        let Some(tl) = self.timeline() else { return };
+        let total = tl.duration();
+        if total <= 0. {
+            return self.notify_user("先在主轨放一个镜头", true, cx);
+        }
+        let at = at.clamp(0., (total - 0.1).max(0.));
+        let len = (src_out - src_in).min(total - at).max(0.2);
+        let list = if pip { &tl.overlays } else { &tl.sounds };
+        let probe = crate::core::model::Placed::new(&asset_id, 1, at, src_in, src_in + len);
+        let track = match track {
+            Some(tr) if tlops::fits(list, &probe.id, tr, at, len) => tr,
+            _ => tlops::free_track(list, at, len, None),
+        };
+        let key = if pip { crate::core::model::pip_key(track) } else { crate::core::model::audio_key(track) };
+        if self.track_locked(&key, cx) {
+            return;
+        }
+        let mut item = probe;
+        item.track = track;
+        let mut idx = 0;
+        self.edit_timeline(if pip { "添加画中画" } else { "添加声音" }, cx, |tl| {
+            let list = if pip { &mut tl.overlays } else { &mut tl.sounds };
+            list.push(item);
+            idx = list.len() - 1;
+        });
+        self.pick_placed(pip, idx, cx);
+        self.request_preview(cx);
+    }
+
+    pub fn pick_placed(&mut self, pip: bool, idx: usize, cx: &mut Context<Self>) {
+        self.ed.sel_placed = Some((pip, idx));
+        self.ed.sel_text = None;
+        self.ed.sel_transition = None;
+        self.ed.sel_more.clear();
+        cx.notify();
+    }
+
+    pub fn delete_placed(&mut self, pip: bool, idx: usize, cx: &mut Context<Self>) {
+        let Some(tr) = self.timeline().and_then(|tl| if pip { tl.overlays.get(idx) } else { tl.sounds.get(idx) }).map(|o| o.track) else { return };
+        let key = if pip { crate::core::model::pip_key(tr) } else { crate::core::model::audio_key(tr) };
+        if self.track_locked(&key, cx) {
+            return;
+        }
+        self.edit_timeline(if pip { "删除画中画" } else { "删除声音" }, cx, |tl| {
+            let list = if pip { &mut tl.overlays } else { &mut tl.sounds };
+            if idx < list.len() {
+                list.remove(idx);
+            }
+        });
+        self.ed.sel_placed = None;
+        self.request_preview(cx);
+    }
+
+    /// Change the selected 画中画 / sound (one undo step).
+    pub fn set_placed(&mut self, label: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut crate::core::model::Placed)) {
+        let Some((pip, idx)) = self.ed.sel_placed else { return };
+        self.edit_timeline(label, cx, |tl| {
+            let list = if pip { &mut tl.overlays } else { &mut tl.sounds };
+            if let Some(o) = list.get_mut(idx) {
+                f(o);
+                o.look.speed = o.look.speed();
+            }
+        });
+        self.request_preview(cx);
+    }
+
+    /// 分离音频: the selected clip's sound goes to an audio track (same time, same part, same speed) and the
+    /// clip itself is muted, so its sound can be moved, cut or replaced on its own.
+    pub fn detach_audio(&mut self, cx: &mut Context<Self>) {
+        let Some(i) = self.ed.sel_clip else { return };
+        let Some(p) = self.project.as_ref() else { return };
+        let Some(c) = p.timeline.clips.get(i).cloned() else { return };
+        let has = p.assets.iter().find(|a| a.id == c.asset_id).is_some_and(|a| a.has_audio && a.kind == AssetKind::Video);
+        if !has || c.look.volume <= 0.001 {
+            return self.notify_user("这个镜头没有声音可以分离", true, cx);
+        }
+        let start = tlops::starts(&p.timeline)[i];
+        let track = tlops::free_track(&p.timeline.sounds, start, c.duration(), None);
+        let mut s = crate::core::model::Placed::new(&c.asset_id, track, start, c.src_in, c.src_out);
+        s.look.speed = c.look.speed;
+        s.look.volume = c.look.volume;
+        s.look.fade_in = c.look.fade_in;
+        s.look.fade_out = c.look.fade_out;
+        let mut idx = 0;
+        self.edit_timeline("分离音频", cx, |tl| {
+            tl.clips[i].look.volume = 0.;
+            tl.sounds.push(s);
+            idx = tl.sounds.len() - 1;
+        });
+        self.pick_placed(false, idx, cx);
+        self.notify_user("声音已分离到音频轨，镜头本身静音", false, cx);
     }
 
     /// 镜像 the selected clips (what is shown flips left to right).
@@ -787,6 +1023,7 @@ impl AicutApp {
         let Some(item) = self.timeline().and_then(|t| t.texts.get(i)).cloned() else { return };
         self.ed.sel_text = Some(i);
         self.ed.sel_transition = None;
+        self.ed.sel_placed = None;
         let input = self.inputs().text_item.clone();
         input.update(cx, |inp, cx| inp.set_text(item.text.clone(), cx));
         if self.ed.playhead < item.start || self.ed.playhead > item.end() {
@@ -922,7 +1159,7 @@ impl AicutApp {
     }
 
     /// Mouse drag on the timeline. `x` is the window x of the pointer, `time` the timeline time under it.
-    pub fn drag_to(&mut self, x: f32, time: f64, cx: &mut Context<Self>) {
+    pub fn drag_to(&mut self, x: f32, y: f32, time: f64, cx: &mut Context<Self>) {
         let Some(drag) = self.ed.drag else { return };
         self.ed.drag_t = time;
         match drag {
@@ -1046,12 +1283,94 @@ impl AicutApp {
                 }
                 cx.notify();
             }
+            Drag::Placed { pip, idx, x0, y0, orig, moving } => {
+                if !moving && (x - x0).abs() < 4. && (y - y0).abs() < 10. {
+                    return;
+                }
+                if !moving {
+                    if let Some(tl) = self.timeline().cloned() {
+                        self.ed.history.record(&tl, if pip { "移动画中画" } else { "移动声音" });
+                    }
+                }
+                self.ed.drag = Some(Drag::Placed { pip, idx, x0, y0, orig, moving: true });
+                let Some(tl) = self.timeline().cloned() else { return };
+                let tl = &tl;
+                let total = tl.duration();
+                let list = if pip { &tl.overlays } else { &tl.sounds };
+                let Some(item) = list.get(idx).cloned() else { return };
+                let len = item.duration();
+                // rows: 画中画 tracks count up above the main track, 音频 tracks count down below it
+                let rows = ((y - y0) / PLACED_ROW).round() as i32;
+                let max = if pip { tl.pip_tracks() } else { tl.audio_tracks() } as i32;
+                let tr = (orig.1 as i32 + if pip { -rows } else { rows }).clamp(1, max + 1) as u8;
+                // time: snaps (both ends) to cuts, the playhead and the other items on these tracks
+                let mut pts = tlops::snap_points(tl);
+                pts.push(self.ed.playhead);
+                pts.extend(list.iter().filter(|o| o.id != item.id).flat_map(|o| [o.start, o.end()]));
+                let want = (orig.0 + ((x - x0) / self.ed.zoom) as f64).clamp(0., (total - 0.1).max(0.));
+                let tol = self.snap_tol();
+                let mut start = tlops::snap(want, &pts, tol);
+                if start == want {
+                    let e = tlops::snap(want + len, &pts, tol);
+                    if e != want + len {
+                        start = (e - len).max(0.);
+                    }
+                }
+                self.ed.snap_at = (start != want).then_some(start);
+                // never on top of another item: stay on the track it is on if the new one is taken
+                let tr = if tlops::fits(list, &item.id, tr, start, len) {
+                    tr
+                } else if tlops::fits(list, &item.id, item.track, start, len) {
+                    item.track
+                } else {
+                    return;
+                };
+                self.edit_project(cx, |p| {
+                    let list = if pip { &mut p.timeline.overlays } else { &mut p.timeline.sounds };
+                    if let Some(o) = list.get_mut(idx) {
+                        o.start = start;
+                        o.track = tr;
+                    }
+                });
+                cx.notify();
+            }
+            Drag::PlacedIn { pip, idx, x0, orig } | Drag::PlacedOut { pip, idx, x0, orig } => {
+                let left = matches!(drag, Drag::PlacedIn { .. });
+                let Some(p) = self.project.as_ref() else { return };
+                let tl = &p.timeline;
+                let total = tl.duration();
+                let list = if pip { &tl.overlays } else { &tl.sounds };
+                let Some(item) = list.get(idx).cloned() else { return };
+                let sp = item.look.speed();
+                let len_src = tlops::source_len(p, &item.asset_id);
+                let delta = ((x - x0) / self.ed.zoom) as f64;
+                let mut o = item.clone();
+                if left {
+                    // the left end: start and in point move together
+                    let d = delta.max(-orig.0).max(-orig.1 / sp).min((o.src_out - orig.1) / sp - tlops::MIN_CLIP);
+                    o.start = orig.0 + d;
+                    o.src_in = orig.1 + d * sp;
+                } else {
+                    let max_out = len_src.min(o.src_in + (total - o.start).max(tlops::MIN_CLIP) * sp);
+                    o.src_out = (orig.1 + delta * sp).clamp(o.src_in + tlops::MIN_CLIP * sp, max_out.max(o.src_in + tlops::MIN_CLIP * sp));
+                }
+                if !tlops::fits(list, &o.id, o.track, o.start, o.duration()) {
+                    return;
+                }
+                self.edit_project(cx, |p| {
+                    let list = if pip { &mut p.timeline.overlays } else { &mut p.timeline.sounds };
+                    if let Some(it) = list.get_mut(idx) {
+                        *it = o;
+                    }
+                });
+                cx.notify();
+            }
         }
     }
 
     pub fn start_drag(&mut self, d: Drag, cx: &mut Context<Self>) {
         self.stop_play(cx);
-        if matches!(d, Drag::TrimIn { .. } | Drag::TrimOut { .. }) {
+        if matches!(d, Drag::TrimIn { .. } | Drag::TrimOut { .. } | Drag::PlacedIn { .. } | Drag::PlacedOut { .. }) {
             if let Some(tl) = self.timeline().cloned() {
                 self.ed.history.record(&tl, "裁剪");
             }
@@ -1068,6 +1387,16 @@ impl AicutApp {
             if self.timeline().and_then(|t| t.clips.get(clip)).is_some_and(|c| c.src_in == orig.0 && c.src_out == orig.1) {
                 self.ed.history.pop_last();
             }
+        }
+        if let Drag::PlacedIn { pip, idx, orig, .. } | Drag::PlacedOut { pip, idx, orig, .. } = d {
+            let left = matches!(d, Drag::PlacedIn { .. });
+            let same = self.timeline().and_then(|t| if pip { t.overlays.get(idx) } else { t.sounds.get(idx) }).is_some_and(|o| if left { o.start == orig.0 } else { o.src_out == orig.1 });
+            if same {
+                self.ed.history.pop_last();
+            }
+        }
+        if matches!(d, Drag::Placed { .. } | Drag::PlacedIn { .. } | Drag::PlacedOut { .. }) {
+            self.request_preview(cx);
         }
         if let Drag::Move { clip, moving: true, .. } = d {
             let to = self.ed.drop_at.take().unwrap_or(clip);
@@ -1356,11 +1685,45 @@ impl AicutApp {
         let tools = self.tools.clone();
         let pool = self.ed.decoders.clone();
         let look = self.timeline().and_then(|tl| tlops::clip_at(tl, self.ed.playhead).map(|(i, _)| tl.clips[i].look.clone())).unwrap_or_default();
+        // 画中画 under the playhead on tracks that are shown: (id, file, source time, look)
+        let pips: Vec<(String, PathBuf, f64, crate::core::model::ClipLook)> = self
+            .project
+            .as_ref()
+            .map(|p| {
+                let ph = self.ed.playhead;
+                p.timeline
+                    .overlays
+                    .iter()
+                    .filter(|o| ph >= o.start && ph < o.end() && !p.timeline.track(&crate::core::model::pip_key(o.track)).hidden)
+                    .filter_map(|o| {
+                        let a = p.assets.iter().find(|a| a.id == o.asset_id)?;
+                        let at = if a.kind == AssetKind::Video { o.src_in + (ph - o.start) * o.look.speed() } else { 0. };
+                        Some((o.id.clone(), a.path.clone(), at, o.look.clone()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.ed.preview_busy = true;
         enum Got {
             Decoded((u32, u32), Vec<u8>),
             Jpg(PathBuf),
         }
+        let pool2 = pool.clone();
+        let pip_job = cx.background_executor().spawn(async move {
+            let mut out = Vec::new();
+            for (id, path, t, look) in pips {
+                let f = pool2.lock().map_err(|_| anyhow::anyhow!("decoder pool poisoned")).and_then(|mut p| p.frame_at(&path, t, 640));
+                match f {
+                    Ok(f) => {
+                        let (mut bgra, w, h) = crate::core::decode::geometry(f.bgra, f.width, f.height, &look);
+                        crate::core::decode::apply_colour(&mut bgra, look.eq(), look.tint());
+                        out.push((id, (w, h), bgra));
+                    }
+                    Err(e) => log::warn!("画中画 frame: {e:#}"),
+                }
+            }
+            out
+        });
         let job = cx.background_executor().spawn(async move {
             let decoded = pool.lock().map_err(|_| anyhow::anyhow!("decoder pool poisoned")).and_then(|mut p| p.frame_at(&src, at, 960));
             match decoded {
@@ -1383,8 +1746,20 @@ impl AicutApp {
         });
         cx.spawn(async move |this, cx| {
             let r = job.await;
+            let pip_frames = pip_job.await;
             this.update(cx, |app, cx| {
                 app.ed.preview_busy = false;
+                if app.ed.preview_want.is_none() {
+                    let mut fresh = Vec::new();
+                    for (id, size, bgra) in pip_frames {
+                        if let Some(img) = render_image(size, bgra) {
+                            fresh.push((id, img));
+                        }
+                    }
+                    for (_, old) in std::mem::replace(&mut app.ed.scrub_pips, fresh) {
+                        crate::ui::release_image(old, cx);
+                    }
+                }
                 // only show it if nothing newer was asked for meanwhile; otherwise fetch the newer one
                 if app.ed.preview_want.is_none() {
                     match r {

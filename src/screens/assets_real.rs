@@ -429,6 +429,14 @@ pub fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx
                 .gap(px(4.))
                 .cursor_pointer().hover_fx(6., t.hover_tint)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_source(&sid, cx)))
+                // drag onto the timeline: the main track, a 画中画 track above it or an 音频 track below
+                .on_drag(
+                    crate::editor_ops::SegDrag { asset_id: a.id.clone(), start: s.start, end: s.end, label: s.label.clone().into(), thumb: s.thumb.clone() },
+                    {
+                        let (bg, fg) = (t.pop_bg, t.text);
+                        move |d: &crate::editor_ops::SegDrag, _, _, cx: &mut gpui::App| cx.new(|_| crate::editor_ops::SegGhost { label: d.label.clone(), thumb: d.thumb.clone(), bg, fg })
+                    },
+                )
                 .child(cover)
                 .child(div().text_size(px(12.)).truncate().text_color(if sel { t.text } else { t.text2 }).child(s.label.clone()))
                 .child(hint(format!("{} · {}–{}", short_name(&a.name), fmt_sec(s.start), fmt_sec(s.end)), t).truncate()),
