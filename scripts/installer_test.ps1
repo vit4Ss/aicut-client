@@ -8,6 +8,20 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{4C34FF09-88F2
 $work = Join-Path $PWD 'installer-test'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
+function Stamp([string]$what) { Write-Host "[$((Get-Date).ToString('HH:mm:ss'))] $what" }
+
+# Start-Process -Wait waits for every child process too, with no limit; this waits for the process itself, up to
+# $seconds, and says what was still running if it did not finish.
+function RunAndWait([string]$file, [string]$argLine, [int]$seconds, [string]$what) {
+  $proc = Start-Process -FilePath $file -ArgumentList $argLine -PassThru
+  if (-not $proc.WaitForExit($seconds * 1000)) {
+    Get-Process | Where-Object { $_.ProcessName -match 'aicut|unins|setup|_iu|is-' } | ForEach-Object { Write-Host "still running: $($_.ProcessName) $($_.Id)" }
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    throw "timed out after $seconds s: $what"
+  }
+  $proc
+}
+
 function WaitFor([scriptblock]$cond, [int]$seconds, [string]$what) {
   $deadline = (Get-Date).AddSeconds($seconds)
   while (-not (& $cond)) {
@@ -22,7 +36,9 @@ Remove-Item (Join-Path $data 'install.ini') -ErrorAction SilentlyContinue
 if (Test-Path (Join-Path $data 'aicut.db')) { throw "this runner already has $data\aicut.db: not a first install" }
 $wantProjects = Join-Path $work '我的项目'
 $wantLibrary = Join-Path $work '素材 库'
-$p = Start-Process -FilePath $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/LOG=$work\install.log`" `"/PROJECTSDIR=$wantProjects`" `"/LIBRARYDIR=$wantLibrary`" /THEME=light" -PassThru -Wait
+Stamp 'installing'
+$p = RunAndWait $Installer "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/LOG=$work\install.log`" `"/PROJECTSDIR=$wantProjects`" `"/LIBRARYDIR=$wantLibrary`" /THEME=light" 240 'first install'
+Stamp 'installed' 
 if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
 # the choices wait in install.ini for AICut's first start
 $ini = Get-Content (Join-Path $data 'install.ini') -Encoding UTF8
@@ -44,6 +60,7 @@ if (-not (Get-ChildItem $dir -Filter 'avcodec-*.dll')) { throw 'FFmpeg DLLs not 
 if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'AICut.lnk'))) { throw 'no Start menu shortcut' }
 
 # 2. the installed app updates itself: check → download → verify → run the installer → quit → started again
+Stamp 'self-update' 
 $mockArgs = "scripts\mock_backend.py --port 8790 --release `"$Installer`" --release-version 99.0.0"
 $mock = Start-Process -FilePath python -ArgumentList $mockArgs -PassThru -RedirectStandardOutput "$work\mock.out.log" -RedirectStandardError "$work\mock.err.log"
 Start-Sleep -Seconds 2
@@ -71,7 +88,9 @@ try {
 
 # 3. uninstall: program gone, user data (AICUT_HOME) untouched
 Start-Sleep -Seconds 2
-$p = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+Stamp 'uninstalling'
+$p = RunAndWait (Join-Path $dir 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' 180 'uninstall'
+Stamp 'uninstaller done' 
 WaitFor { -not (Test-Path (Join-Path $dir 'aicut.exe')) } 90 'uninstall'
 if (Test-Path $key) { throw 'uninstall key left behind' }
 if (Test-Path 'HKCU:\Software\Classes\AICut.Project') { throw '.aicut association left behind' }

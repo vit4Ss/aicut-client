@@ -99,6 +99,7 @@ jobs:
           name: aicut-windows-${{ github.sha }}
           path: package
       - name: Title bar, panels and the 原片时间线, with the mouse
+        timeout-minutes: 10
         shell: pwsh
         run: ./scripts/window_test.ps1
       - name: Build the installer (Inno Setup)
@@ -112,6 +113,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
           Get-ChildItem dist | ForEach-Object { Write-Host "$($_.Name) $([math]::Round($_.Length / 1MB, 1)) MB" }
       - name: Install, update and uninstall on the runner
+        timeout-minutes: 12
         shell: pwsh
         run: ./scripts/installer_test.ps1 -Installer "dist\AICut-Setup-$env:AICUT_VERSION.exe" -Version $env:AICUT_VERSION
       - name: Upload the installer
