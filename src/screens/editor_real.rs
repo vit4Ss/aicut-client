@@ -293,12 +293,15 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
     }
     // Narration under the playhead shown as a subtitle, styled like the export (playback frames come without it).
     {
-        if let Some(v) = tl.voice.iter().find(|v| app.ed.playhead >= v.start && app.ed.playhead <= v.start + v.duration.max(0.5)) {
-            if !v.text.is_empty() {
+        let ph_now = app.ed.playhead;
+        let spoken = tl.voice.iter().find(|v| ph_now >= v.start && ph_now <= v.start + v.duration.max(0.5)).map(|v| v.text.clone()).filter(|s| !s.is_empty());
+        let said = tl.captions.iter().find(|c| ph_now >= c.start && ph_now <= c.end).map(|c| c.text.clone());
+        if let Some(text) = spoken.or(said) {
+            if !text.is_empty() {
                 let st = tl.subtitle;
                 let fh = h as f32 * k;
                 let size = (fh * 0.034 * st.scale.clamp(0.6, 1.8) as f32).max(9.);
-                let mut sub = div().px(px(size * 0.33)).rounded(px(2.)).text_size(px(size)).line_height(px(size * 1.3)).font_weight(FontWeight::BOLD).child(v.text.clone());
+                let mut sub = div().px(px(size * 0.33)).rounded(px(2.)).text_size(px(size)).line_height(px(size * 1.3)).font_weight(FontWeight::BOLD).child(text);
                 sub = match st.look {
                     SubtitleLook::Plate => sub.bg(gpui::rgba(0x00000073)).text_color(gpui::rgb(0xffffff)),
                     SubtitleLook::Outline => sub.text_color(gpui::rgb(0xffffff)),
@@ -450,6 +453,11 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
     let base = div().size_full().flex().flex_col().child(clip_tabs(app, t, cx));
     if app.ed.prop_tab == 3 && app.ed.sel_text.is_none() && app.ed.sel_transition.is_none() {
         return base.child(subtitle_pane(app, tl.subtitle, t, cx));
+    }
+    if let Some(k) = app.ed.sel_caption {
+        if let Some(c) = tl.captions.get(k) {
+            return div().size_full().flex().flex_col().child(caption_pane(app, c, window, t, cx));
+        }
     }
     if let Some((pip, k)) = app.ed.sel_placed {
         if let Some(o) = if pip { tl.overlays.get(k) } else { tl.sounds.get(k) } {
@@ -834,6 +842,38 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .when(v.by_ai, |d| d.child(icon("sparkles", 11., t.amber)))
                 .child(icon("text", 11., t.text3))
                 .child(div().flex_1().min_w_0().truncate().child(if v.text.is_empty() { "（空）".to_string() } else { v.text.clone() })),
+        );
+    }
+    // 字幕 of the footage's speech, in the subtitle row (click to fix the words)
+    for (k, c) in tl.captions.iter().enumerate() {
+        let w = ((c.end - c.start).max(0.3) as f32 * z - 2.).max(8.);
+        let sel = app.ed.sel_caption == Some(k);
+        content = content.child(
+            div()
+                .id(("caption", k))
+                .absolute()
+                .left(px(x(c.start) + 1.))
+                .top(px(ys))
+                .w(px(w))
+                .h(px(hs))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(5.))
+                .overflow_hidden()
+                .cursor_pointer()
+                .bg(gpui::rgba(0x14b8a633))
+                .border_1()
+                .border_color(if sel { t.accent } else { gpui::rgba(0x14b8a6aa) })
+                .text_size(px(11.))
+                .text_color(t.text2)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.pick_caption(k, cx);
+                }))
+                .child(icon("captions", 11., gpui::rgb(0x14b8a6)))
+                .child(div().flex_1().min_w_0().truncate().child(c.text.clone())),
         );
     }
     // video clips
@@ -1848,7 +1888,7 @@ fn transition_pane(p: &Project, i: usize, t: &Theme, cx: &mut Context<AicutApp>)
 /// A text item drawn over the player like the export draws it (size from the frame height).
 fn text_overlay(item: &TextItem, frame: (f32, f32), selected: bool, t: &Theme) -> Div {
     let (fw, fh) = frame;
-    let (_, plate) = item.style.colours();
+    let plate = item.plate_colour();
     let base = (fh as f64 * item.style.size() * item.scale.clamp(0.4, 3.)).max(6.);
     let (lines, size) = crate::core::render::fit_text(&item.text, fw as f64 * if plate.is_some() { 0.82 } else { 0.9 }, base);
     let size = (size as f32).max(5.);
@@ -1862,6 +1902,7 @@ fn text_overlay(item: &TextItem, frame: (f32, f32), selected: bool, t: &Theme) -
         .text_size(px(size))
         .line_height(px(size * 1.25))
         .font_weight(FontWeight::BOLD)
+        .font_family(item.font.family())
         .text_color(gpui::rgb(item.text_color()))
         .children(lines.into_iter().map(|l| div().child(l)));
     if let Some(pc) = plate {
@@ -1914,6 +1955,32 @@ fn text_pane(app: &AicutApp, item: &TextItem, window: &Window, t: &Theme, cx: &m
     for (n, (name, v)) in [("默认", None), ("白", Some(0xffffff)), ("黄", Some(0xffd43b)), ("红", Some(0xe5322d)), ("黑", Some(0x1a1a1a))].into_iter().enumerate() {
         colours = colours.child(chip(("tx-col", n), name, item.color == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字颜色", cx, |x| x.color = v))));
     }
+    let mut fonts = div().flex().flex_wrap().gap(px(6.));
+    for (n, f) in crate::core::model::TextFont::ALL.into_iter().enumerate() {
+        fonts = fonts.child(chip(("tx-font", n), f.label(), item.font == f).font_family(f.family()).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("字体", cx, |x| x.font = f))));
+    }
+    let mut strokes = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("默认", None), ("无", Some((0x000000, 0.))), ("黑", Some((0x000000, 0.1))), ("白", Some((0xffffff, 0.1))), ("红", Some((0xe5322d, 0.12))), ("粗黑", Some((0x000000, 0.18)))].into_iter().enumerate() {
+        strokes = strokes.child(chip(("tx-stroke", n), name, item.stroke == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("描边", cx, |x| x.stroke = v))));
+    }
+    let mut plates = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("默认", None), ("无", Some(None)), ("红", Some(Some(0xe5322d))), ("黄", Some(Some(0xffd43b))), ("黑", Some(Some(0x111111))), ("白", Some(Some(0xffffff)))].into_iter().enumerate() {
+        plates = plates.child(chip(("tx-plate", n), name, item.plate == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("底色", cx, |x| x.plate = v))));
+    }
+    let shadow = chip(("tx-shadow", 0), "阴影", item.shadow).on_click(cx.listener(|this, _, _, cx| this.set_text_prop("阴影", cx, |x| x.shadow = !x.shadow)));
+    use crate::core::model::TextAnim as TA;
+    let mut ins = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("无", TA::None), ("渐显", TA::Fade), ("打字机", TA::Type), ("向左", TA::Left), ("向右", TA::Right), ("向上", TA::Up), ("向下", TA::Down)].into_iter().enumerate() {
+        ins = ins.child(chip(("tx-in", n), name, item.anim_in == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字入场", cx, |x| x.anim_in = v))));
+    }
+    let mut outs = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("无", TA::None), ("渐隐", TA::Fade), ("向左", TA::Left), ("向右", TA::Right), ("向上", TA::Up), ("向下", TA::Down)].into_iter().enumerate() {
+        outs = outs.child(chip(("tx-out", n), name, item.anim_out == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字出场", cx, |x| x.anim_out = v))));
+    }
+    let mut alens = div().flex().flex_wrap().gap(px(6.));
+    for (n, (name, v)) in [("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0), ("1.5 秒", 1.5)].into_iter().enumerate() {
+        alens = alens.child(chip(("tx-alen", n), name, (item.anim_len - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("动画时长", cx, |x| x.anim_len = v))));
+    }
     let mut ys = div().flex().flex_wrap().gap(px(6.));
     for (n, (name, v)) in [("顶部", 0.12), ("偏上", 0.25), ("中间", 0.5), ("偏下", 0.66), ("底部", 0.85)].into_iter().enumerate() {
         ys = ys.child(chip(("tx-y", n), name, (item.y - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字位置", cx, |x| x.y = v))));
@@ -1939,8 +2006,15 @@ fn text_pane(app: &AicutApp, item: &TextItem, window: &Window, t: &Theme, cx: &m
         .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("文字 · {:.1}–{:.1} 秒", item.start, item.end())))
         .child(input_box(&app.inputs().text_item, 36., window, cx, t))
         .child(field("样式", styles))
+        .child(field("字体", fonts))
         .child(field("大小", sizes))
         .child(field("颜色", colours))
+        .child(field("描边", strokes))
+        .child(field("底色", plates))
+        .child(field("效果", div().flex().gap(px(6.)).child(shadow)))
+        .child(field("入场动画", ins))
+        .child(field("出场动画", outs))
+        .child(field("动画时长", alens))
         .child(field("上下位置", ys))
         .child(field("左右位置", xs))
         .child(field("显示多久", durs))
@@ -1952,6 +2026,33 @@ fn text_pane(app: &AicutApp, item: &TextItem, window: &Window, t: &Theme, cx: &m
                 .child(button("tx-del", "删除文字", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_text(cx))))
                 .child(button("tx-back", "回到镜头属性", Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
                     this.ed.sel_text = None;
+                    cx.notify();
+                }))),
+        )
+}
+
+/// One 字幕 (caption): its words, its time, delete.
+fn caption_pane(app: &AicutApp, c: &crate::core::model::Caption, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    div()
+        .id("cap-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(18.))
+        .py(px(14.))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("字幕 · {:.1}–{:.1} 秒", c.start, c.end)))
+        .child(input_box(&app.inputs().caption, 36., window, cx, t))
+        .child(hint("改错字直接在上面改；字幕的样式在「字幕」标签里统一设置，和旁白字幕一样", t))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(button("cap-del", "删除这条字幕", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_caption(cx))))
+                .child(button("cap-back", "回到镜头属性", Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+                    this.ed.sel_caption = None;
                     cx.notify();
                 }))),
         )

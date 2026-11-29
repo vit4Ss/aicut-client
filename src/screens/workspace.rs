@@ -69,7 +69,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         },
         SideTab::Brief => crate::screens::assets_real::brief_pane(app, &p, window, t, cx).into_any_element(),
         SideTab::Audio => crate::screens::side_tabs::audio_pane(app, &p, t, cx).into_any_element(),
-        SideTab::Text => crate::screens::side_tabs::text_pane(t, cx).into_any_element(),
+        SideTab::Text => crate::screens::side_tabs::text_pane(&p, t, cx).into_any_element(),
         SideTab::Transition => crate::screens::side_tabs::transitions_pane(app, &p, t, cx).into_any_element(),
         SideTab::Filter => crate::screens::side_tabs::filters_pane(app, &p, t, cx).into_any_element(),
     };

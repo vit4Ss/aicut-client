@@ -94,6 +94,22 @@ pub enum Pick {
     Range,
 }
 
+/// 花字: name, style, colour, 描边, 底色, 阴影, 字体.
+#[allow(clippy::type_complexity)]
+pub const TEXT_PRESETS: [(&str, crate::core::model::TextStyle, Option<u32>, Option<(u32, f64)>, Option<Option<u32>>, bool, crate::core::model::TextFont); 8] = {
+    use crate::core::model::{TextFont as F, TextStyle as S};
+    [
+        ("白字黑边", S::Title, Some(0xffffff), Some((0x000000, 0.1)), Some(None), false, F::YaHei),
+        ("黄字黑边", S::Title, Some(0xffd43b), Some((0x000000, 0.1)), Some(None), false, F::YaHei),
+        ("白字红底", S::Title, Some(0xffffff), Some((0x000000, 0.)), Some(Some(0xe5322d)), false, F::YaHei),
+        ("黑字黄底", S::Title, Some(0x1a1a1a), Some((0x000000, 0.)), Some(Some(0xffd43b)), false, F::YaHei),
+        ("白字黑底", S::Title, Some(0xffffff), Some((0x000000, 0.)), Some(Some(0x111111)), false, F::YaHei),
+        ("红字白边", S::Title, Some(0xe5322d), Some((0xffffff, 0.12)), Some(None), false, F::Hei),
+        ("综艺描边", S::Title, Some(0xffe14d), Some((0xd6262b, 0.16)), Some(None), true, F::Hei),
+        ("楷体投影", S::Title, Some(0xffffff), Some((0x000000, 0.)), Some(None), true, F::Kai),
+    ]
+};
+
 /// Snap distance on the timeline, in pixels.
 const SNAP_PX: f32 = 8.;
 
@@ -119,6 +135,8 @@ pub struct EditState {
     pub sel_transition: Option<usize>,
     /// The text item the properties pane shows.
     pub sel_text: Option<usize>,
+    /// The 字幕 (caption) the properties pane shows.
+    pub sel_caption: Option<usize>,
     /// The 画中画 (true) or sound (false) the properties pane shows.
     pub sel_placed: Option<(bool, usize)>,
     /// Show 抖音's text and button areas over the player.
@@ -220,6 +238,7 @@ impl Default for EditState {
             prop_tab: 0,
             sel_transition: None,
             sel_text: None,
+            sel_caption: None,
             sel_placed: None,
             safe_area: false,
             zoom: 80.,
@@ -342,6 +361,7 @@ impl AicutApp {
         self.ed.sel_transition = None;
         self.ed.sel_text = None;
         self.ed.sel_placed = None;
+        self.ed.sel_caption = None;
         match how {
             Pick::One => self.ed.sel_more.clear(),
             Pick::Toggle => {
@@ -431,6 +451,9 @@ impl AicutApp {
 
     /// Delete every selected clip (locked ones stay); the rest close up.
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        if self.ed.sel_caption.is_some() {
+            return self.delete_caption(cx);
+        }
         if let Some((pip, k)) = self.ed.sel_placed {
             return self.delete_placed(pip, k, cx);
         }
@@ -778,6 +801,7 @@ impl AicutApp {
 
     pub fn pick_placed(&mut self, pip: bool, idx: usize, cx: &mut Context<Self>) {
         self.ed.sel_placed = Some((pip, idx));
+        self.ed.sel_caption = None;
         self.ed.sel_text = None;
         self.ed.sel_transition = None;
         self.ed.sel_more.clear();
@@ -1146,6 +1170,114 @@ impl AicutApp {
         .detach();
     }
 
+    /// 花字: a ready-made look for a new text at the playhead.
+    pub fn add_text_preset(&mut self, k: usize, cx: &mut Context<Self>) {
+        let Some(&(_, style, colour, stroke, plate, shadow, font)) = TEXT_PRESETS.get(k) else { return };
+        self.add_text(style, cx);
+        let Some(i) = self.ed.sel_text else { return };
+        // part of the same undo step as adding it
+        self.edit_project(cx, |p| {
+            if let Some(x) = p.timeline.texts.get_mut(i) {
+                (x.color, x.stroke, x.plate, x.shadow, x.font) = (colour, stroke, plate, shadow, font);
+            }
+        });
+        cx.notify();
+    }
+
+    /// 识别原声字幕: what is said in the main clips (from 素材库's AI analysis), as 字幕 at their times.
+    pub fn captions_from_speech(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.project.as_ref() else { return };
+        let tl = &p.timeline;
+        let st = tlops::starts(tl);
+        let mut caps = Vec::new();
+        for (i, c) in tl.clips.iter().enumerate() {
+            let Some(item) = p.assets.iter().find(|a| a.id == c.asset_id).and_then(|a| a.lib.as_deref()).and_then(|l| self.lib.get(l)) else { continue };
+            let sp = c.look.speed();
+            for l in item.transcript.iter().filter(|l| l.end > c.src_in && l.start < c.src_out && !l.text.trim().is_empty()) {
+                let a = st[i] + (l.start.max(c.src_in) - c.src_in) / sp;
+                let b = st[i] + (l.end.min(c.src_out) - c.src_in) / sp;
+                if b - a > 0.2 {
+                    caps.push(crate::core::model::Caption { id: new_id("cap"), start: a, end: b, text: l.text.trim().to_string() });
+                }
+            }
+        }
+        if caps.is_empty() {
+            return self.notify_user("没有找到原声里的话：素材要先做过「AI 分析并切分」（需要连接后端），才知道里面说了什么", true, cx);
+        }
+        let n = caps.len();
+        self.edit_timeline("识别原声字幕", cx, |tl| tl.captions = caps);
+        self.notify_user(format!("已生成 {n} 条字幕，点时间线上的字幕可以改字"), false, cx);
+    }
+
+    /// 导入 SRT as the 字幕 (replacing them).
+    pub fn import_srt(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择字幕文件（.srt）".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    this.update(cx, |app, cx| {
+                        let raw = std::fs::read(&path).unwrap_or_default();
+                        let text = String::from_utf8(raw.clone()).unwrap_or_else(|_| String::from_utf8_lossy(&raw).into_owned());
+                        let cues = crate::core::render::parse_srt(&text);
+                        if cues.is_empty() {
+                            return app.notify_user("这个文件里没有读到字幕（要 .srt 格式，UTF-8 编码）", true, cx);
+                        }
+                        let n = cues.len();
+                        let caps = cues.into_iter().map(|(a, b, t)| crate::core::model::Caption { id: new_id("cap"), start: a, end: b, text: t }).collect();
+                        app.edit_timeline("导入字幕", cx, |tl| tl.captions = caps);
+                        app.notify_user(format!("已导入 {n} 条字幕"), false, cx);
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn clear_captions(&mut self, cx: &mut Context<Self>) {
+        self.ed.sel_caption = None;
+        self.edit_timeline("清空字幕", cx, |tl| tl.captions.clear());
+    }
+
+    pub fn pick_caption(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(c) = self.timeline().and_then(|t| t.captions.get(i)).cloned() else { return };
+        self.ed.sel_caption = Some(i);
+        self.ed.sel_text = None;
+        self.ed.sel_placed = None;
+        self.ed.sel_transition = None;
+        let input = self.inputs().caption.clone();
+        input.update(cx, |inp, cx| inp.set_text(c.text.clone(), cx));
+        if self.ed.playhead < c.start || self.ed.playhead > c.end {
+            self.stop_play(cx);
+            self.ed.playhead = c.start + 0.05;
+            self.request_preview(cx);
+        }
+        cx.notify();
+    }
+
+    /// Typing in the caption box (no undo step per keystroke).
+    pub fn set_caption_text(&mut self, text: String, cx: &mut Context<Self>) {
+        let Some(i) = self.ed.sel_caption else { return };
+        if self.timeline().and_then(|t| t.captions.get(i)).is_none_or(|c| c.text == text) {
+            return;
+        }
+        self.edit_project(cx, |p| {
+            if let Some(c) = p.timeline.captions.get_mut(i) {
+                c.text = text;
+            }
+        });
+        cx.notify();
+    }
+
+    pub fn delete_caption(&mut self, cx: &mut Context<Self>) {
+        let Some(i) = self.ed.sel_caption.take() else { return };
+        self.edit_timeline("删除字幕", cx, |tl| {
+            if i < tl.captions.len() {
+                tl.captions.remove(i);
+            }
+        });
+    }
+
     /// 「文字」: a new text item of `style` at the playhead, selected with its words ready to type.
     pub fn add_text(&mut self, style: crate::core::model::TextStyle, cx: &mut Context<Self>) {
         let at = self.ed.playhead;
@@ -1174,6 +1306,7 @@ impl AicutApp {
         self.ed.sel_text = Some(i);
         self.ed.sel_transition = None;
         self.ed.sel_placed = None;
+        self.ed.sel_caption = None;
         let input = self.inputs().text_item.clone();
         input.update(cx, |inp, cx| inp.set_text(item.text.clone(), cx));
         if self.ed.playhead < item.start || self.ed.playhead > item.end() {

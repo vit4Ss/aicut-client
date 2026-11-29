@@ -384,6 +384,80 @@ pub struct Timeline {
     /// 封面 for the export.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<Cover>,
+    /// 字幕 of the footage's own speech.
+    #[serde(default)]
+    pub captions: Vec<Caption>,
+}
+
+/// 字体 for text: Windows' Chinese fonts (other systems use their CJK font).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextFont {
+    #[default]
+    YaHei,
+    Hei,
+    Song,
+    Kai,
+    Fang,
+}
+
+impl TextFont {
+    pub const ALL: [TextFont; 5] = [TextFont::YaHei, TextFont::Hei, TextFont::Song, TextFont::Kai, TextFont::Fang];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextFont::YaHei => "雅黑",
+            TextFont::Hei => "黑体",
+            TextFont::Song => "宋体",
+            TextFont::Kai => "楷体",
+            TextFont::Fang => "仿宋",
+        }
+    }
+
+    /// The font's name for drawing on screen.
+    pub fn family(self) -> &'static str {
+        match self {
+            TextFont::YaHei => "Microsoft YaHei",
+            TextFont::Hei => "SimHei",
+            TextFont::Song => "SimSun",
+            TextFont::Kai => "KaiTi",
+            TextFont::Fang => "FangSong",
+        }
+    }
+
+    /// Its file in C:\Windows\Fonts (bold YaHei for 雅黑).
+    pub fn windows_file(self) -> &'static str {
+        match self {
+            TextFont::YaHei => "msyhbd.ttc",
+            TextFont::Hei => "simhei.ttf",
+            TextFont::Song => "simsun.ttc",
+            TextFont::Kai => "simkai.ttf",
+            TextFont::Fang => "simfang.ttf",
+        }
+    }
+}
+
+/// 文字动画: fade, slide moving left / right / up / down, or 打字机 (letters one after another; 入场 only).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAnim {
+    #[default]
+    None,
+    Fade,
+    Left,
+    Right,
+    Up,
+    Down,
+    Type,
+}
+
+/// 字幕 of what is said in the footage (识别原声 or 导入 SRT), drawn like the narration subtitles.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Caption {
+    pub id: String,
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
 }
 
 /// A clip placed at a time on a track other than the main one: 画中画 (a picture over the main track) or a
@@ -563,6 +637,25 @@ pub struct TextItem {
     pub color: Option<u32>,
     #[serde(default)]
     pub by_ai: bool,
+    /// 字体 (the default is 微软雅黑).
+    #[serde(default)]
+    pub font: TextFont,
+    /// 描边: colour (0xRRGGBB) and width as a share of the font size; None = as the style draws it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<(u32, f64)>,
+    /// 底色: Some(Some(colour)) a plate, Some(None) no plate, None = as the style draws it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate: Option<Option<u32>>,
+    /// 阴影 under the letters.
+    #[serde(default)]
+    pub shadow: bool,
+    /// 入场 / 出场 动画 and how long each takes.
+    #[serde(default)]
+    pub anim_in: TextAnim,
+    #[serde(default)]
+    pub anim_out: TextAnim,
+    #[serde(default = "half")]
+    pub anim_len: f64,
 }
 
 fn half() -> f64 {
@@ -575,7 +668,38 @@ fn one() -> f64 {
 
 impl TextItem {
     pub fn new(style: TextStyle, start: f64, text: &str) -> Self {
-        Self { id: new_id("t"), start, duration: 2.5, text: text.to_string(), style, x: 0.5, y: style.default_y(), scale: 1., color: None, by_ai: false }
+        Self {
+            id: new_id("t"),
+            start,
+            duration: 2.5,
+            text: text.to_string(),
+            style,
+            x: 0.5,
+            y: style.default_y(),
+            scale: 1.,
+            color: None,
+            by_ai: false,
+            font: TextFont::default(),
+            stroke: None,
+            plate: None,
+            shadow: false,
+            anim_in: TextAnim::None,
+            anim_out: TextAnim::None,
+            anim_len: 0.5,
+        }
+    }
+
+    /// The plate colour it is drawn on, if any.
+    pub fn plate_colour(&self) -> Option<u32> {
+        self.plate.unwrap_or(self.style.colours().1)
+    }
+
+    /// The outline: colour and width share; plated text has none unless one is set.
+    pub fn outline(&self) -> Option<(u32, f64)> {
+        match self.stroke {
+            Some(s) => Some(s).filter(|s| s.1 > 0.001),
+            None => self.plate_colour().is_none().then_some((0x000000, 0.08)),
+        }
     }
     pub fn end(&self) -> f64 {
         self.start + self.duration

@@ -101,8 +101,8 @@ pub fn audio_pane(_app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<Aicu
     body.child(hint("拖到时间线最下面的音频轨（拖动时会多出一条新轨道）；剪辑页右边可以改音量、淡入淡出", t))
 }
 
-/// 文本: the text styles; a click puts one at the playhead.
-pub fn text_pane(t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+/// 文本: the text styles and 花字 (a click puts one at the playhead), and 字幕 (识别原声 / 导入 SRT).
+pub fn text_pane(p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
     let mut body = pane("side-text").child(div().text_size(px(12.)).text_color(t.text2).child("点一下加到播放头处，在右边改字"));
     let styles = [
         (TextStyle::Title, "大字标题", "片头、卖点大字"),
@@ -127,7 +127,60 @@ pub fn text_pane(t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
                 .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(13.)).child(name)).child(hint(note, t))),
         );
     }
-    body
+    // 花字: ready-made looks
+    body = body.child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("花字"));
+    let mut grid = div().flex().flex_wrap().gap(px(8.));
+    for (k, (name, _, colour, stroke, plate, shadow, font)) in crate::editor_ops::TEXT_PRESETS.iter().enumerate() {
+        let mut sample = div().px(px(6.)).py(px(2.)).rounded(px(3.)).text_size(px(15.)).font_weight(FontWeight::BOLD).font_family(font.family()).text_color(gpui::rgb(colour.unwrap_or(0xffffff))).child(*name);
+        if let Some(Some(pc)) = plate {
+            sample = sample.bg(gpui::rgb(*pc));
+        }
+        if let Some((sc, sw)) = stroke.filter(|s| s.1 > 0.001) {
+            // the outline, roughly: a thin border of its colour
+            sample = sample.border_1().border_color(gpui::rgba((sc << 8) | if sw > 0.13 { 0xff } else { 0x99 }));
+        }
+        if *shadow {
+            sample = sample.shadow_md();
+        }
+        grid = grid.child(
+            div()
+                .id(("txt-preset", k))
+                .w(px(124.))
+                .h(px(52.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .bg(gpui::rgb(0x2a2a2e))
+                .cursor_pointer()
+                .tooltip(crate::ui::tip("加到播放头处"))
+                .hover_fx(8., gpui::rgba(0xffffff1f))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.work(crate::app::Focus::Edit, cx);
+                    this.side_tab = crate::app::SideTab::Text;
+                    this.add_text_preset(k, cx);
+                }))
+                .child(sample),
+        );
+    }
+    body = body.child(grid);
+    // 字幕 of what is said in the footage
+    let n = p.timeline.captions.len();
+    body.child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("字幕 {n}")))
+        .child(hint("原声里说的话做成字幕：素材做过「AI 分析并切分」后可以识别；也可以导入 .srt。样式在右边「字幕」标签里和旁白字幕一起设置", t))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(button("cap-speech", "识别原声字幕", Some("captions"), BtnKind::Primary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+                    this.work(crate::app::Focus::Edit, cx);
+                    this.side_tab = crate::app::SideTab::Text;
+                    this.captions_from_speech(cx);
+                })))
+                .child(button("cap-srt", "导入 SRT…", Some("upload"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.import_srt(cx))))
+                .when(n > 0, |d| d.child(button("cap-clear", "清空字幕", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.clear_captions(cx))))),
+        )
 }
 
 /// The cut a 转场 goes to: the one picked on the timeline, else the one nearest the playhead.

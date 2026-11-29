@@ -37,6 +37,7 @@ pub struct Inputs {
     pub ed_search: gpui::Entity<TextInput>,
     /// 文字轨: the selected text item's words.
     pub text_item: gpui::Entity<TextInput>,
+    pub caption: gpui::Entity<TextInput>,
     /// 新建宣传片: the new project's name.
     pub new_name: gpui::Entity<TextInput>,
 }
@@ -88,6 +89,7 @@ impl AicutApp {
             lib_search: mk(cx, "描述你要的画面，比如：杯口冒热气的特写，3 秒以内"),
             ed_search: mk(cx, "按画面找片段，比如：杯口冒热气的特写"),
             text_item: mk(cx, "输入画面上的文字"),
+            caption: mk(cx, "字幕的文字"),
             folder_name: mk(cx, "文件夹名称"),
             link_text: mk(cx, "粘贴抖音分享文本，比如：7.43 复制打开抖音，看看【…的作品】… https://v.douyin.com/…/"),
             find_query: mk(cx, "输入关键词，比如：露营咖啡"),
@@ -116,6 +118,11 @@ impl AicutApp {
         self.subs.push(cx.subscribe(&inputs.text_item, |this, _, e: &InputEvent, cx| {
             if let InputEvent::Changed(s) = e {
                 this.set_text_content(s.clone(), cx);
+            }
+        }));
+        self.subs.push(cx.subscribe(&inputs.caption, |this, _, e: &InputEvent, cx| {
+            if let InputEvent::Changed(s) = e {
+                this.set_caption_text(s.clone(), cx);
             }
         }));
         self.subs.push(cx.subscribe(&inputs.line, |this, _, e: &InputEvent, cx| {
@@ -264,7 +271,7 @@ impl AicutApp {
     pub fn retheme_inputs(&mut self, cx: &mut Context<Self>) {
         let t = Theme::of(self.mode);
         if let Some(i) = &self.inputs {
-            for e in [&i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link, &i.lib_search, &i.folder_name, &i.link_text, &i.find_query, &i.new_name, &i.ed_search, &i.text_item] {
+            for e in [&i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link, &i.lib_search, &i.folder_name, &i.link_text, &i.find_query, &i.new_name, &i.ed_search, &i.text_item, &i.caption] {
                 e.update(cx, |input, cx| {
                     input.set_theme(&t);
                     cx.notify();

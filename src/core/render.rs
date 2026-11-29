@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _, Result};
 
 use super::media::{command, Tools};
-use super::model::{Anim, AssetKind, BgFill, ClipLook, Fit, Motion, Placed, Project, SubtitleLook, Transition, TransitionKind};
+use super::model::{Anim, AssetKind, BgFill, ClipLook, Fit, Motion, Placed, Project, SubtitleLook, TextAnim, Transition, TransitionKind};
 #[cfg(test)]
 use super::model::{TextItem, TextStyle};
 
@@ -260,12 +260,49 @@ fn srt_time(t: f64) -> String {
 /// Subtitle cues (start, end, text) from the narration lines, clipped to the timeline.
 pub fn cues(p: &Project) -> Vec<(f64, f64, String)> {
     let total = p.timeline.duration();
-    p.timeline
+    let mut v: Vec<(f64, f64, String)> = p
+        .timeline
         .voice
         .iter()
         .filter(|v| !v.text.trim().is_empty() && v.start < total)
         .map(|v| (v.start, (v.start + v.duration.max(0.8)).min(total), v.text.trim().to_string()))
-        .collect()
+        .collect();
+    // 字幕 of the footage's own speech
+    v.extend(p.timeline.captions.iter().filter(|c| !c.text.trim().is_empty() && c.start < total && c.end > c.start).map(|c| (c.start, c.end.min(total), c.text.trim().to_string())));
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    v
+}
+
+/// The file of a text font: Windows' own; elsewhere none (the CJK subtitle font is used).
+fn text_font(f: crate::core::model::TextFont) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let p = PathBuf::from("C:\\Windows\\Fonts").join(f.windows_file());
+    p.is_file().then_some(p)
+}
+
+/// Read an .srt file: (start, end, text) per cue; malformed blocks are skipped.
+pub fn parse_srt(text: &str) -> Vec<(f64, f64, String)> {
+    let time = |s: &str| -> Option<f64> {
+        let s = s.trim().replace(',', ".");
+        let mut it = s.split(':');
+        let (h, m, sec) = (it.next()?.trim().parse::<f64>().ok()?, it.next()?.trim().parse::<f64>().ok()?, it.next()?.trim().parse::<f64>().ok()?);
+        Some(h * 3600. + m * 60. + sec)
+    };
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let mut out = Vec::new();
+    for block in text.split("\n\n") {
+        let lines: Vec<&str> = block.lines().filter(|l| !l.trim().is_empty()).collect();
+        let Some(k) = lines.iter().position(|l| l.contains("-->")) else { continue };
+        let Some((a, b)) = lines[k].split_once("-->") else { continue };
+        let (Some(a), Some(b)) = (time(a), time(b.split_whitespace().next().unwrap_or(""))) else { continue };
+        let words = lines[k + 1..].join("\n").trim().to_string();
+        if b > a && !words.is_empty() {
+            out.push((a, b, words));
+        }
+    }
+    out
 }
 
 pub fn srt(p: &Project) -> String {
@@ -744,28 +781,84 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
             for (k, x) in texts.iter().enumerate() {
                 let base = (h as f64 * x.style.size() * x.scale.clamp(0.4, 3.)).round().max(12.);
                 // plates need room for their padding
-                let (_, plate) = x.style.colours();
+                let plate = x.plate_colour();
                 let room = w as f64 * if plate.is_some() { 0.82 } else { 0.9 };
                 let (lines, size) = fit_text(&x.text, room, base);
                 let size = size.round();
-                let tf = work.join(format!("text_{k}.txt"));
-                std::fs::write(&tf, lines.join("\n"))?;
-                let deco = match plate {
-                    Some(pc) => format!("box=1:boxcolor=0x{pc:06x}:boxborderw={}", (size * 0.35).round() as u32),
-                    None => format!("borderw={}:bordercolor=black@0.85", (size * 0.08).round().max(2.) as u32),
+                let ffile = text_font(x.font).unwrap_or_else(|| font.clone());
+                let mut deco = String::new();
+                if let Some(pc) = plate {
+                    deco.push_str(&format!(":box=1:boxcolor=0x{pc:06x}:boxborderw={}", (size * 0.35).round() as u32));
+                }
+                if let Some((sc, sw)) = x.outline() {
+                    deco.push_str(&format!(":borderw={}:bordercolor=0x{sc:06x}@0.9", (size * sw.clamp(0.02, 0.3)).round().max(1.) as u32));
+                }
+                if x.shadow {
+                    deco.push_str(&format!(":shadowx={0}:shadowy={0}:shadowcolor=black@0.6", (size * 0.06).round().max(2.) as u32));
+                }
+                let (s0, e0) = (x.start, x.end().min(total));
+                let l = x.anim_len.clamp(0.1, ((e0 - s0) / 2.).max(0.1));
+                // fades through alpha, slides through the position (a fifth of the frame, fading on the way)
+                let pin = format!("(1-min(1,max(0,(t-{s0:.3})/{l:.3})))");
+                let pout = format!("min(1,max(0,(t-{:.3})/{l:.3}))", e0 - l);
+                let mut alpha: Vec<String> = Vec::new();
+                let (mut dx, mut dy) = (Vec::<String>::new(), Vec::<String>::new());
+                for (anim, p, sign_in) in [(x.anim_in, &pin, true), (x.anim_out, &pout, false)] {
+                    match anim {
+                        TextAnim::Fade | TextAnim::Left | TextAnim::Right | TextAnim::Up | TextAnim::Down => alpha.push(format!("(1-{p})")),
+                        _ => {}
+                    }
+                    let dir = if sign_in { 1. } else { -1. };
+                    match anim {
+                        TextAnim::Left => dx.push(format!("{}*w*0.2*{p}", dir)),
+                        TextAnim::Right => dx.push(format!("{}*w*0.2*{p}", -dir)),
+                        TextAnim::Up => dy.push(format!("{}*h*0.12*{p}", dir)),
+                        TextAnim::Down => dy.push(format!("{}*h*0.12*{p}", -dir)),
+                        _ => {}
+                    }
+                }
+                let alpha_opt = if alpha.is_empty() { String::new() } else { format!(":alpha='{}'", alpha.join("*")) };
+                let xe = format!("w*{:.4}-text_w/2{}", x.x.clamp(0., 1.), dx.iter().map(|d| format!("+{d}")).collect::<String>());
+                let ye = format!("h*{:.4}-text_h/2{}", x.y.clamp(0., 1.), dy.iter().map(|d| format!("+{d}")).collect::<String>());
+                let draw = |file: &Path, from: f64, to: f64| {
+                    format!(
+                        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:fontcolor=0x{:06x}{deco}:line_spacing={}:x='{xe}':y='{ye}'{alpha_opt}:enable='between(t,{from:.3},{to:.3})',",
+                        filter_escape(&ffile.to_string_lossy()),
+                        filter_escape(&file.to_string_lossy()),
+                        size as u32,
+                        x.text_color(),
+                        (size * 0.25).round() as u32,
+                    )
                 };
-                chain.push_str(&format!(
-                    "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:fontcolor=0x{:06x}:{deco}:line_spacing={}:x=w*{:.4}-text_w/2:y=h*{:.4}-text_h/2:enable='between(t,{:.3},{:.3})',",
-                    filter_escape(&font.to_string_lossy()),
-                    filter_escape(&tf.to_string_lossy()),
-                    size as u32,
-                    x.text_color(),
-                    (size * 0.25).round() as u32,
-                    x.x.clamp(0., 1.),
-                    x.y.clamp(0., 1.),
-                    x.start,
-                    x.end().min(total),
-                ));
+                let full = lines.join("\n");
+                let n = full.chars().filter(|c| *c != '\n').count();
+                if x.anim_in == TextAnim::Type && (2..=60).contains(&n) {
+                    // 打字机: one more letter every step, then the whole text
+                    let step = (l / n as f64).clamp(0.03, 0.12);
+                    let mut shown = String::new();
+                    let mut k = 0;
+                    for ch in full.chars() {
+                        shown.push(ch);
+                        if ch == '\n' {
+                            continue;
+                        }
+                        k += 1;
+                        if k == n {
+                            break;
+                        }
+                        let tf = work.join(format!("text_{k}_{}.txt", x.id));
+                        std::fs::write(&tf, &shown)?;
+                        let a = s0 + (k - 1) as f64 * step;
+                        chain.push_str(&draw(&tf, a, a + step));
+                    }
+                    let tf = work.join(format!("text_{k}.txt"));
+                    std::fs::write(&tf, &full)?;
+                    chain.push_str(&draw(&tf, s0 + (n - 1) as f64 * step, e0));
+                } else {
+                    let tf = work.join(format!("text_{k}.txt"));
+                    std::fs::write(&tf, &full)?;
+                    chain.push_str(&draw(&tf, s0, e0));
+                }
             }
             chain.pop();
             chain.push_str("[vtx];");
@@ -1391,6 +1484,40 @@ mod tests {
         let (inv, pl) = (rgb(&r.path, 4.5), rgb(&plain, 4.5));
         let diff: i64 = (0..720 * 1280 * 3).step_by(997).map(|i| (inv[i] as i64 + pl[i] as i64 - 255).abs()).sum::<i64>() / (720 * 1280 * 3 / 997) as i64;
         assert!(diff < 70, "inverted: mean |inv + plain − 255| = {diff}");
+    }
+
+    #[test]
+    fn srt_files_are_read() {
+        let cues = parse_srt("\u{feff}1\r\n00:00:01,500 --> 00:00:03,000\r\n第一句\r\n\r\n2\r\n00:01:02,250 --> 00:01:04,000 X1:0\r\n第二句\r\n两行\r\n\r\nbad\r\n");
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[0], (1.5, 3.0, "第一句".to_string()));
+        assert!((cues[1].0 - 62.25).abs() < 1e-9 && cues[1].2 == "第二句\n两行");
+    }
+
+    #[test]
+    fn styled_text_typewriter_and_captions() {
+        use crate::core::model::{Caption, TextAnim, TextFont};
+        let Ok(tools) = Tools::locate() else { return };
+        if subtitle_font().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = make_project(dir.path(), &tools);
+        p.timeline.voice.clear();
+        let mut x = TextItem::new(TextStyle::Title, 0.5, "周末上山咖啡也不将就");
+        (x.font, x.stroke, x.plate, x.shadow, x.anim_in, x.anim_out, x.anim_len) = (TextFont::Kai, Some((0xe5322d, 0.12)), Some(Some(0x000000)), true, TextAnim::Type, TextAnim::Up, 1.0);
+        x.duration = 3.;
+        p.timeline.texts = vec![x];
+        p.timeline.captions = vec![Caption { id: "c".into(), start: 3.6, end: 4.6, text: "水温九十二度".into() }];
+        let opts = ExportOptions { out: dir.path().join("t.mp4"), resolution: Resolution::P720, fps: 30, burn_subtitles: true, write_srt: true, loudnorm: false };
+        let r = export(&tools, &p, &opts, &dir.path().join("w"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        let srt = std::fs::read_to_string(r.srt.unwrap()).unwrap();
+        assert!(srt.contains("00:00:03,600 --> 00:00:04,600") && srt.contains("水温九十二度"), "{srt}");
+        // the typewriter has drawn fewer letters early on than at the end of its entrance
+        let gray = |at: f64| command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{at}")]).arg("-i").arg(&r.path).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).output().unwrap().stdout;
+        let band = |f: &[u8]| (720 * 180..720 * 340).filter(|&i| f[i] < 20).count();
+        let (early, later) = (band(&gray(0.62)), band(&gray(1.8)));
+        assert!(later > early + 500, "more of the plate later: {early} → {later}");
     }
 
     #[test]
