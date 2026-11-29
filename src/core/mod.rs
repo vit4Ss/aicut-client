@@ -7,6 +7,7 @@ pub mod media;
 pub mod render;
 pub mod search;
 pub mod segments;
+pub mod crop;
 pub mod model;
 pub mod mpv;
 pub mod preview;

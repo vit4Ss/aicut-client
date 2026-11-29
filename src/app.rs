@@ -88,6 +88,8 @@ pub enum Overlay {
     Export,
     /// Right-click menu of a file in the 素材 tab (`asset_menu` says which file and where).
     AssetMenu,
+    /// 裁剪 for the selected clip (editor_ops::CropEdit).
+    Crop,
 }
 
 pub struct AicutApp {
@@ -539,6 +541,7 @@ impl Render for AicutApp {
             Overlay::NewProject => Some(home::new_project_dialog(self, window, &t, cx).into_any_element()),
             Overlay::Export => Some(crate::screens::export_real::render(self, window, &t, cx).into_any_element()),
             Overlay::AssetMenu => Some(crate::screens::assets_real::asset_menu(self, window, &t, cx).into_any_element()),
+            Overlay::Crop => Some(crate::screens::editor_real::crop_dialog(self, window, &t, cx).into_any_element()),
         };
         let notice = self.notice.clone().map(|n| {
             div()

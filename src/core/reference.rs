@@ -337,7 +337,7 @@ pub fn build_timeline(p: &Project, r: &Reference) -> Built {
             b.skipped += 1;
             continue;
         }
-        b.clips.push(Clip { id: new_id("c"), asset_id: fill.asset_id, src_in: fill.src_in, src_out: fill.src_out, locked: fill.locked, ai: fill.ai, by_ai: false, look: Default::default(), transition: None });
+        b.clips.push(Clip { id: new_id("c"), asset_id: fill.asset_id, src_in: fill.src_in, src_out: fill.src_out, locked: fill.locked, ai: fill.ai, by_ai: false, look: Default::default(), transition: None, reversed_from: None });
     }
     b
 }

@@ -196,6 +196,41 @@ impl Decoder {
 }
 
 /// Turn a packed BGRA picture clockwise by 90 / 180 / 270 degrees.
+/// 镜像, 旋转 and 裁剪 of a clip on a BGRA picture, in the export's order (render::geometry): mirror, turn,
+/// crop what is shown.
+pub fn geometry(bgra: Vec<u8>, w: u32, h: u32, look: &crate::core::model::ClipLook) -> (Vec<u8>, u32, u32) {
+    let (mut px, mut w, mut h) = (bgra, w, h);
+    if look.flip {
+        px = mirror(&px, w, h);
+    }
+    if look.turns % 4 != 0 {
+        (px, w, h) = rotate(px, w, h, (look.turns % 4) as u32 * 90);
+    }
+    if let Some([x, y, cw, ch]) = look.crop_rect() {
+        let (x0, y0) = ((x * w as f64).round() as u32, (y * h as f64).round() as u32);
+        let nw = ((cw * w as f64).round() as u32).clamp(1, w - x0.min(w - 1));
+        let nh = ((ch * h as f64).round() as u32).clamp(1, h - y0.min(h - 1));
+        let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+        for row in y0..y0 + nh {
+            let start = ((row * w + x0) * 4) as usize;
+            out.extend_from_slice(&px[start..start + (nw * 4) as usize]);
+        }
+        (px, w, h) = (out, nw, nh);
+    }
+    (px, w, h)
+}
+
+fn mirror(src: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let (w, h) = (w as usize, h as usize);
+    let mut out = Vec::with_capacity(src.len());
+    for y in 0..h {
+        for x in (0..w).rev() {
+            out.extend_from_slice(&src[(y * w + x) * 4..(y * w + x) * 4 + 4]);
+        }
+    }
+    out
+}
+
 fn rotate(src: Vec<u8>, w: u32, h: u32, deg: u32) -> (Vec<u8>, u32, u32) {
     let (w, h) = (w as usize, h as usize);
     let px = |x: usize, y: usize| &src[(y * w + x) * 4..(y * w + x) * 4 + 4];
@@ -281,6 +316,33 @@ impl Pool {
 mod tests {
     use super::*;
     use crate::core::media::{command, Tools};
+
+    #[test]
+    fn mirror_turn_and_crop_like_the_export() {
+        use crate::core::model::ClipLook;
+        // 2×1 picture: red, blue
+        let px = vec![0, 0, 255, 255, 255, 0, 0, 255];
+        let mut l = ClipLook::default();
+        l.mirror();
+        assert_eq!(geometry(px.clone(), 2, 1, &l), (vec![255, 0, 0, 255, 0, 0, 255, 255], 2, 1), "blue, red");
+        let mut l = ClipLook::default();
+        l.turn();
+        let (out, w, h) = geometry(px.clone(), 2, 1, &l);
+        assert_eq!((w, h), (1, 2));
+        assert_eq!(out, vec![0, 0, 255, 255, 255, 0, 0, 255], "turned clockwise: red on top");
+        // keep the right half of what is shown
+        let l = ClipLook { crop: Some([0.5, 0., 0.5, 1.]), ..Default::default() };
+        assert_eq!(geometry(px.clone(), 2, 1, &l), (vec![255, 0, 0, 255], 1, 1));
+        // mirroring a turned picture = turning the mirrored one back: the shown picture is mirrored left–right
+        let mut l = ClipLook::default();
+        l.turn();
+        l.mirror();
+        assert_eq!((l.flip, l.turns), (true, 3));
+        // a crop follows a turn: the left half of a wide picture is the top half once turned
+        let mut l = ClipLook { crop: Some([0., 0., 0.5, 1.]), ..Default::default() };
+        l.turn();
+        assert_eq!(l.crop, Some([0., 0., 1., 0.5]));
+    }
 
     #[test]
     fn rotations_turn_the_picture() {

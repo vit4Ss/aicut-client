@@ -524,6 +524,9 @@ pub struct Clip {
     /// How the previous clip hands over to this one (none on the first clip = 硬切).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<Transition>,
+    /// 倒放: this clip plays a reversed copy; what it showed before (asset, in, out), so 倒放 again puts it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reversed_from: Option<(String, f64, f64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -632,15 +635,68 @@ pub struct ClipLook {
     pub brightness: f64,
     pub contrast: f64,
     pub saturation: f64,
+    /// 镜像: the source mirrored left to right (before it is turned).
+    pub flip: bool,
+    /// 旋转: quarter turns clockwise, 0–3 (after mirroring).
+    pub turns: u8,
+    /// 裁剪: the part of the (turned, mirrored) picture kept — x, y, width, height as shares of it; None keeps
+    /// all of it.
+    pub crop: Option<[f64; 4]>,
 }
 
 impl Default for ClipLook {
     fn default() -> Self {
-        Self { fit: Fit::Fill, zoom: 1., pan_x: 0., pan_y: 0., motion: Motion::None, speed: 1., volume: 1., fade_in: 0., fade_out: 0., filter: Filter::None, brightness: 0., contrast: 0., saturation: 0. }
+        Self {
+            fit: Fit::Fill,
+            zoom: 1.,
+            pan_x: 0.,
+            pan_y: 0.,
+            motion: Motion::None,
+            speed: 1.,
+            volume: 1.,
+            fade_in: 0.,
+            fade_out: 0.,
+            filter: Filter::None,
+            brightness: 0.,
+            contrast: 0.,
+            saturation: 0.,
+            flip: false,
+            turns: 0,
+            crop: None,
+        }
     }
 }
 
+/// The smallest crop, as a share of the picture's side.
+pub const MIN_CROP: f64 = 0.05;
+
+/// A crop rectangle kept inside the picture and at least MIN_CROP wide and high.
+pub fn clamp_crop(r: [f64; 4]) -> [f64; 4] {
+    let w = r[2].clamp(MIN_CROP, 1.);
+    let h = r[3].clamp(MIN_CROP, 1.);
+    [r[0].clamp(0., 1. - w), r[1].clamp(0., 1. - h), w, h]
+}
+
 impl ClipLook {
+    /// The crop to apply, None when it keeps (nearly) the whole picture.
+    pub fn crop_rect(&self) -> Option<[f64; 4]> {
+        self.crop.map(clamp_crop).filter(|r| r[2] < 0.999 || r[3] < 0.999)
+    }
+
+    /// One more quarter turn clockwise; the crop turns with the picture.
+    pub fn turn(&mut self) {
+        self.turns = (self.turns + 1) % 4;
+        self.crop = self.crop.map(|[x, y, w, h]| [1. - y - h, x, h, w]);
+    }
+
+    /// Mirror what is shown left to right; the crop is mirrored with it. The picture is mirrored first and
+    /// turned after (see render), and mirroring a turned picture equals turning the mirrored one the other way.
+    pub fn mirror(&mut self) {
+        self.flip = !self.flip;
+        self.turns = (4 - self.turns % 4) % 4;
+        self.crop = self.crop.map(|[x, y, w, h]| [1. - x - w, y, w, h]);
+    }
+
     pub fn speed(&self) -> f64 {
         if self.speed.is_finite() && self.speed > 0. {
             self.speed.clamp(0.25, 4.)

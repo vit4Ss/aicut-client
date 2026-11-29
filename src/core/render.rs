@@ -115,6 +115,85 @@ pub fn cut_clip(tools: &Tools, input: &Path, start: f64, end: f64, width: u32, h
     bail!("切不出这一段：{}", last.unwrap_or_else(|| "没有可用的编码器".into()))
 }
 
+/// 倒放: `start..end` of a file played backwards (sound too), as its own MP4. Made in pieces of a few seconds,
+/// last piece first, each reversed on its own and joined: FFmpeg's reverse filter keeps every frame of what it
+/// reverses in memory. `progress` gets 0–1.
+pub fn reverse_range(tools: &Tools, input: &Path, start: f64, end: f64, width: u32, has_audio: bool, out: &Path, progress: &dyn Fn(f32)) -> Result<()> {
+    const PIECE: f64 = 2.0;
+    let dir = out.with_extension("parts");
+    std::fs::create_dir_all(&dir)?;
+    let len = (end - start).max(0.05);
+    let n = (len / PIECE).ceil().max(1.) as usize;
+    let encs = encoders(tools);
+    let mut enc_ok: Option<String> = None;
+    let mut list = String::new();
+    for k in 0..n {
+        let b = end - k as f64 * PIECE;
+        let a = (b - PIECE).max(start);
+        let part = dir.join(format!("{k:04}.mp4"));
+        let mut last = None;
+        let tries: Vec<String> = match &enc_ok {
+            Some(e) => vec![e.clone()],
+            None => encs.clone(),
+        };
+        for enc in tries {
+            let mut c = command(&tools.ffmpeg);
+            c.args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &format!("{a:.3}"), "-t", &format!("{:.3}", b - a)]).arg("-i").arg(input);
+            c.args(["-vf", "reverse"]);
+            if has_audio {
+                c.args(["-af", "areverse", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]);
+            } else {
+                c.arg("-an");
+            }
+            c.args(encoder_args(&enc, width.max(2)));
+            c.arg(&part);
+            match c.stdout(Stdio::null()).stderr(Stdio::piped()).output() {
+                Ok(o) if o.status.success() && part.is_file() => {
+                    enc_ok = Some(enc);
+                    break;
+                }
+                Ok(o) => last = Some(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("").to_string()),
+                Err(e) => last = Some(e.to_string()),
+            }
+        }
+        if enc_ok.is_none() || !part.is_file() {
+            std::fs::remove_dir_all(&dir).ok();
+            bail!("倒放失败：{}", last.unwrap_or_else(|| "没有可用的编码器".into()));
+        }
+        list.push_str(&format!("file '{}'\n", part.file_name().unwrap().to_string_lossy()));
+        progress((k + 1) as f32 / (n + 1) as f32);
+    }
+    let lf = dir.join("list.txt");
+    std::fs::write(&lf, list)?;
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i"]).arg(&lf).args(["-c", "copy", "-movflags", "+faststart"]).arg(out);
+    let o = c.stdout(Stdio::null()).stderr(Stdio::piped()).output()?;
+    std::fs::remove_dir_all(&dir).ok();
+    if !o.status.success() || !out.is_file() {
+        bail!("倒放失败：{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+    }
+    progress(1.);
+    Ok(())
+}
+
+/// 定格: the frame at `at` seconds, full size, as a PNG.
+pub fn still_frame(tools: &Tools, input: &Path, at: f64, out: &Path) -> Result<()> {
+    if let Some(d) = out.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    if at > 0.001 {
+        c.args(["-ss", &format!("{at:.3}")]);
+    }
+    c.arg("-i").arg(input).args(["-frames:v", "1", "-update", "1"]).arg(out);
+    let o = c.stdout(Stdio::null()).stderr(Stdio::piped()).output()?;
+    if !o.status.success() || !out.is_file() {
+        bail!("取不到这一帧：{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+    }
+    Ok(())
+}
+
 /// A CJK font for burnt-in subtitles: Microsoft YaHei on Windows, Noto CJK elsewhere.
 pub fn subtitle_font() -> Option<PathBuf> {
     let candidates: &[&str] = if cfg!(windows) {
@@ -282,6 +361,25 @@ fn atempo(speed: f64) -> Vec<f64> {
 /// One clip's picture as `[v{i}]`: speed, framing (fill / whole picture on a blurred copy, zoom, position),
 /// slow camera move, colour, constant fps, exact length `d`.
 #[allow(clippy::too_many_arguments)]
+/// 镜像, 旋转 and 裁剪 at the source, before the picture is framed: mirror, then turn, then crop what is
+/// shown (the order ClipLook::mirror / turn / crop assume). Empty when there is nothing to do.
+pub(crate) fn geometry(look: &ClipLook) -> String {
+    let mut g = String::new();
+    if look.flip {
+        g.push_str(",hflip");
+    }
+    match look.turns % 4 {
+        1 => g.push_str(",transpose=clock"),
+        2 => g.push_str(",hflip,vflip"),
+        3 => g.push_str(",transpose=cclock"),
+        _ => {}
+    }
+    if let Some([x, y, cw, ch]) = look.crop_rect() {
+        g.push_str(&format!(",crop=iw*{cw:.4}:ih*{ch:.4}:iw*{x:.4}:ih*{y:.4}"));
+    }
+    g
+}
+
 fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, fps: u32, d: f64, fades: (Option<(f64, &str)>, Option<(f64, &str)>)) -> String {
     let sp = look.speed();
     let z = look.zoom.clamp(1., 3.);
@@ -290,6 +388,7 @@ fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, 
     let (px, py) = ((look.pan_x.clamp(-1., 1.) + 1.) / 2., (look.pan_y.clamp(-1., 1.) + 1.) / 2.);
     let mut g = String::new();
     let speed = if still || (sp - 1.).abs() < 1e-6 { "setpts=PTS-STARTPTS".to_string() } else { format!("setpts=(PTS-STARTPTS)/{sp:.4}") };
+    let speed = format!("{speed}{}", geometry(look));
     let framed = format!("vf{i}");
     // the blurred background is blurred small: much cheaper, looks the same
     let (qw, qh) = (even(w as f64 / 4.), even(h as f64 / 4.));
@@ -725,9 +824,9 @@ mod tests {
         let b = analyze(tools, new_asset(&img).unwrap(), &dir.join("c2"), &|_| {}).unwrap();
         let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"p","name":"测试","created":"2026-11-27T00:00:00+08:00","modified":"2026-11-27T00:00:00+08:00"}"#).unwrap();
         p.timeline.clips = vec![
-            Clip { id: "c1".into(), asset_id: a.id.clone(), src_in: 1.0, src_out: 3.5, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None },
-            Clip { id: "c2".into(), asset_id: b.id.clone(), src_in: 0.0, src_out: 1.5, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None },
-            Clip { id: "c3".into(), asset_id: a.id.clone(), src_in: 4.0, src_out: 5.0, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None },
+            Clip { id: "c1".into(), asset_id: a.id.clone(), src_in: 1.0, src_out: 3.5, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None },
+            Clip { id: "c2".into(), asset_id: b.id.clone(), src_in: 0.0, src_out: 1.5, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None },
+            Clip { id: "c3".into(), asset_id: a.id.clone(), src_in: 4.0, src_out: 5.0, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None },
         ];
         p.timeline.voice = vec![VoiceLine { id: "v".into(), start: 0.2, text: "周末上山，咖啡也不将就：100%".into(), duration: 1.8, audio: None, by_ai: false }];
         p.assets = vec![a, b];
@@ -860,6 +959,39 @@ mod tests {
         let log = String::from_utf8_lossy(&vol.stderr);
         let max = log.lines().find_map(|l| l.split("max_volume:").nth(1)).and_then(|v| v.trim().trim_end_matches(" dB").parse::<f64>().ok()).unwrap_or(0.);
         assert!(max < -50., "muted clip max volume {max} dB");
+    }
+
+    #[test]
+    fn reverses_a_range_in_pieces() {
+        let Ok(tools) = Tools::locate() else { return };
+        let d = tempfile::tempdir().unwrap();
+        // 5 s whose frames carry their own time: the reversed copy starts with the last one
+        let src = d.path().join("count.mp4");
+        let st = command(&tools.ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=160x120:r=25:d=5,format=yuv420p", "-f", "lavfi", "-i", "sine=f=300:d=5"])
+            .args(["-vf", "geq=lum='if(lt(T,2.5),40,220)':cb=128:cr=128", "-c:v", "mpeg4", "-c:a", "aac", "-shortest"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let out = d.path().join("rev.mp4");
+        let steps = std::cell::Cell::new(0);
+        reverse_range(&tools, &src, 0.5, 4.5, 160, true, &out, &|_| steps.set(steps.get() + 1)).unwrap();
+        assert!(steps.get() >= 3, "progress per piece");
+        let info = crate::core::media::probe(&tools, &out).unwrap();
+        assert!((info.duration - 4.0).abs() < 0.25, "length {}", info.duration);
+        assert!(info.has_audio);
+        // first frame bright (it was the end), last dark
+        let luma = |at: f64| {
+            let o = command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{at}")]).arg("-i").arg(&out).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).output().unwrap();
+            o.stdout.iter().map(|&b| b as u64).sum::<u64>() / o.stdout.len().max(1) as u64
+        };
+        let (a, b) = (luma(0.1), luma(3.8));
+        assert!(a > 150 && b < 90, "reversed: {a} then {b}");
+        // 定格 takes a full-size still
+        let still = d.path().join("s.png");
+        still_frame(&tools, &src, 1.0, &still).unwrap();
+        assert!(still.is_file());
     }
 
     #[test]

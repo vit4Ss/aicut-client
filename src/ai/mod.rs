@@ -152,7 +152,7 @@ pub fn clips_from_plan(project: &Project, resp: types::PlanCutResponse) -> Resul
         if src_out - src_in < 0.2 {
             continue;
         }
-        clips.push(Clip { id: new_id("c"), asset_id: asset.id.clone(), src_in, src_out, locked: project.pinned.contains(&seg.id), ai: false, by_ai: false, look: Default::default(), transition: None });
+        clips.push(Clip { id: new_id("c"), asset_id: asset.id.clone(), src_in, src_out, locked: project.pinned.contains(&seg.id), ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None });
     }
     let voice = resp
         .voice

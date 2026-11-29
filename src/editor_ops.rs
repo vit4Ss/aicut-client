@@ -96,6 +96,35 @@ pub struct EditState {
     /// The picture under the playhead, decoded in-process (core/decode.rs) while not playing.
     pub scrub_frame: Option<Arc<RenderImage>>,
     pub decoders: Arc<std::sync::Mutex<crate::core::decode::Pool>>,
+    /// 倒放 being made: the clip's id and how far it is (0–1).
+    pub reversing: Option<(String, f32)>,
+    /// 定格 being taken.
+    pub freezing: bool,
+    /// The 裁剪 dialog, while open.
+    pub crop: Option<CropEdit>,
+}
+
+/// The 裁剪 dialog: which clip, the rectangle (shares of the shown picture), a fixed shape or free, the
+/// picture (mirrored and turned, not cropped) and its size, and what is being dragged.
+pub struct CropEdit {
+    pub clip: usize,
+    pub rect: [f64; 4],
+    /// Width ÷ height of the crop in pixels; None = 自由.
+    pub ratio: Option<f64>,
+    pub frame: Option<Arc<RenderImage>>,
+    pub size: (u32, u32),
+    pub drag: Option<CropDrag>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CropDrag {
+    /// 0–3 corners (left-top, right-top, right-bottom, left-bottom), 4–7 edges (top, right, bottom, left), 8 the
+    /// whole rectangle.
+    pub handle: u8,
+    /// Pointer position when the drag began (window px) and the rectangle then.
+    pub x0: f32,
+    pub y0: f32,
+    pub start: [f64; 4],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -138,6 +167,9 @@ impl Default for EditState {
             shortening: None,
             voicing: None,
             scrub_frame: None,
+            reversing: None,
+            freezing: false,
+            crop: None,
             decoders: Default::default(),
         }
     }
@@ -421,6 +453,311 @@ impl AicutApp {
         }
         self.request_preview(cx);
         cx.notify();
+    }
+
+    /// 镜像 the selected clips (what is shown flips left to right).
+    pub fn mirror_clips(&mut self, cx: &mut Context<Self>) {
+        self.set_look("镜像", cx, |l| l.mirror());
+    }
+
+    /// 旋转 the selected clips a quarter turn clockwise.
+    pub fn turn_clips(&mut self, cx: &mut Context<Self>) {
+        self.set_look("旋转", cx, |l| l.turn());
+    }
+
+    /// 向左裁剪 (Q) / 向右裁剪 (W): cut the clip under the playhead away before (or after) it; the rest closes up.
+    pub fn trim_to_playhead(&mut self, left: bool, cx: &mut Context<Self>) {
+        let t = self.ed.playhead;
+        let Some(p) = self.project.as_ref() else { return };
+        let tl = &p.timeline;
+        let Some((i, off)) = tlops::clip_at(tl, t) else { return };
+        if tl.clips[i].locked {
+            self.notify_user("这个镜头已锁定，先解锁才能裁剪", true, cx);
+            return;
+        }
+        let d = tl.clips[i].duration();
+        if off < tlops::MIN_CLIP || d - off < tlops::MIN_CLIP {
+            self.notify_user("播放头离镜头边缘太近", true, cx);
+            return;
+        }
+        let len = tlops::source_len(p, &tl.clips[i].asset_id);
+        let start = tlops::starts(tl)[i];
+        self.edit_timeline(if left { "向左裁剪" } else { "向右裁剪" }, cx, |tl| {
+            if left {
+                tlops::trim_in(tl, i, off, len);
+            } else {
+                tlops::trim_out(tl, i, -(d - off), len);
+            }
+            tl.clips[i].by_ai = false;
+        });
+        self.select_clip(i, cx);
+        // the playhead stays on the cut: the clip's new start (left) or its new end (right)
+        self.set_playhead(if left { start } else { start + off - 0.001 }, cx);
+    }
+
+    /// 定格: the frame under the playhead becomes a 3-second still right there; the clip is split around it.
+    /// The picture is saved in the project folder (「定格」) and joins the project's 素材.
+    pub fn freeze_frame(&mut self, cx: &mut Context<Self>) {
+        if self.ed.freezing {
+            return;
+        }
+        let t = self.ed.playhead;
+        let Some(p) = self.project.as_ref() else { return };
+        let Some((i, src_t)) = tlops::source_time_at(&p.timeline, t) else {
+            self.notify_user("把播放头放到要定格的镜头上", true, cx);
+            return;
+        };
+        let clip = p.timeline.clips[i].clone();
+        let Some(a) = p.assets.iter().find(|a| a.id == clip.asset_id).cloned() else { return };
+        let Some(tools) = self.tools.clone() else {
+            self.notify_user("没有找到 FFmpeg", true, cx);
+            return;
+        };
+        let at = if a.kind == AssetKind::Video { src_t } else { 0. };
+        let dir = self.store.project_dir(&p.id).join("定格");
+        let stem = a.name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&a.name).to_string();
+        let out = crate::core::render::unique_path(&dir, &format!("定格 {stem} {at:.1}s"), "png");
+        let (pid, clip_id) = (p.id.clone(), clip.id.clone());
+        self.ed.freezing = true;
+        cx.notify();
+        let job = cx.background_executor().spawn(async move { crate::core::render::still_frame(&tools, &a.path, at, &out).map(|_| out) });
+        cx.spawn(async move |this, cx| {
+            let r = job.await;
+            this.update(cx, |app, cx| {
+                app.ed.freezing = false;
+                if app.project.as_ref().map(|p| p.id.as_str()) != Some(pid.as_str()) {
+                    return;
+                }
+                let file = match r {
+                    Ok(f) => f,
+                    Err(e) => return app.notify_user(format!("定格失败：{e:#}"), true, cx),
+                };
+                let Ok(asset) = media::new_asset(&file) else { return };
+                let aid = asset.id.clone();
+                app.edit_project(cx, |p| p.assets.push(asset));
+                app.kick_analysis(cx);
+                let mut at_idx = 0;
+                app.edit_timeline("定格", cx, |tl| {
+                    let Some(i) = tl.clips.iter().position(|c| c.id == clip_id) else { return };
+                    let start = tlops::starts(tl)[i];
+                    let off = t - start;
+                    let d = tl.clips[i].duration();
+                    // a still of the clip's picture: same framing and colour, played as it is
+                    let mut look = tl.clips[i].look.clone();
+                    look.speed = 1.;
+                    look.motion = crate::core::model::Motion::None;
+                    look.volume = 0.;
+                    let still = crate::core::model::Clip { id: new_id("c"), asset_id: aid.clone(), src_in: 0., src_out: 3., locked: false, ai: false, by_ai: false, look, transition: None, reversed_from: None };
+                    at_idx = if off < tlops::MIN_CLIP {
+                        i
+                    } else if d - off < tlops::MIN_CLIP {
+                        i + 1
+                    } else {
+                        tlops::split(tl, t).unwrap_or(i + 1)
+                    };
+                    tl.clips.insert(at_idx, still);
+                });
+                app.select_clip(at_idx, cx);
+                app.notify_user("已定格 3 秒，可以拖它的边改长短", false, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 裁剪: the dialog on the selected clip's picture (at the playhead when it is in the clip, else its middle),
+    /// mirrored and turned like the clip, with its current crop.
+    pub fn open_crop(&mut self, _window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let Some(i) = self.ed.sel_clip else {
+            return self.notify_user("先在时间线上选一个镜头", true, cx);
+        };
+        let Some(p) = self.project.as_ref() else { return };
+        let Some(clip) = p.timeline.clips.get(i).cloned() else { return };
+        if clip.locked {
+            return self.notify_user("这个镜头已锁定，先解锁才能裁剪", true, cx);
+        }
+        let Some(a) = p.assets.iter().find(|a| a.id == clip.asset_id).cloned() else { return };
+        let s = tlops::starts(&p.timeline)[i];
+        let d = clip.duration();
+        let t = if self.ed.playhead >= s && self.ed.playhead < s + d { self.ed.playhead } else { s + d / 2. };
+        let at = if a.kind == AssetKind::Video { clip.src_in + (t - s) * clip.look.speed() } else { 0. };
+        self.stop_play(cx);
+        self.ed.crop = Some(CropEdit { clip: i, rect: clip.look.crop_rect().unwrap_or([0., 0., 1., 1.]), ratio: None, frame: None, size: (0, 0), drag: None });
+        self.open(crate::app::Overlay::Crop, cx);
+        let mut look = clip.look.clone();
+        look.crop = None;
+        let pool = self.ed.decoders.clone();
+        let path = a.path.clone();
+        let job = cx.background_executor().spawn(async move {
+            let f = pool.lock().map_err(|_| anyhow::anyhow!("decoder pool poisoned")).and_then(|mut p| p.frame_at(&path, at, 1280))?;
+            let (mut bgra, w, h) = crate::core::decode::geometry(f.bgra, f.width, f.height, &look);
+            crate::core::decode::apply_colour(&mut bgra, look.eq(), look.tint());
+            anyhow::Ok(((w, h), bgra))
+        });
+        cx.spawn(async move |this, cx| {
+            let r = job.await;
+            this.update(cx, |app, cx| match r {
+                Ok((size, bgra)) => {
+                    if let (Some(img), Some(e)) = (render_image(size, bgra), app.ed.crop.as_mut().filter(|e| e.clip == i)) {
+                        e.size = size;
+                        if let Some(old) = e.frame.replace(img) {
+                            crate::ui::release_image(old, cx);
+                        }
+                        cx.notify();
+                    }
+                }
+                Err(e) => log::warn!("crop picture: {e:#}"),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The crop's shape: a pixel width ÷ height, or None for 自由. A new shape starts as the largest such
+    /// rectangle in the middle.
+    pub fn crop_ratio(&mut self, px_ratio: Option<f64>, cx: &mut Context<Self>) {
+        let Some(e) = self.ed.crop.as_mut() else { return };
+        e.ratio = px_ratio;
+        if let Some(r) = px_ratio {
+            e.rect = crate::core::crop::fit(crate::core::crop::share_ratio(r, e.size.0, e.size.1));
+        }
+        cx.notify();
+    }
+
+    pub fn crop_reset(&mut self, cx: &mut Context<Self>) {
+        if let Some(e) = self.ed.crop.as_mut() {
+            e.rect = [0., 0., 1., 1.];
+            e.ratio = None;
+        }
+        cx.notify();
+    }
+
+    /// Close the dialog; `apply` keeps the rectangle on the clip (the whole picture means no crop).
+    pub fn close_crop(&mut self, apply: bool, cx: &mut Context<Self>) {
+        let Some(mut e) = self.ed.crop.take() else { return };
+        if let Some(f) = e.frame.take() {
+            crate::ui::release_image(f, cx);
+        }
+        self.open(crate::app::Overlay::None, cx);
+        if apply {
+            let rect = crate::core::model::clamp_crop(e.rect);
+            let keep = rect[2] < 0.999 || rect[3] < 0.999;
+            self.edit_timeline("裁剪", cx, |tl| {
+                if let Some(c) = tl.clips.get_mut(e.clip) {
+                    c.look.crop = keep.then_some(rect);
+                    c.by_ai = false;
+                }
+            });
+            self.request_preview(cx);
+        }
+    }
+
+    /// 倒放: the selected clip plays backwards. A reversed copy of its part of the file is made in the project
+    /// folder (「倒放」); 倒放 again puts the original back.
+    pub fn reverse_clip(&mut self, cx: &mut Context<Self>) {
+        let Some(i) = self.ed.sel_clip else { return };
+        let Some(p) = self.project.as_ref() else { return };
+        let Some(clip) = p.timeline.clips.get(i).cloned() else { return };
+        if clip.locked {
+            self.notify_user("这个镜头已锁定，先解锁才能倒放", true, cx);
+            return;
+        }
+        // already reversed: back to the original part of the file (a piece of a reversed clip maps back too)
+        if let Some((orig, o_in, o_out)) = clip.reversed_from.clone() {
+            let (a, b) = ((o_out - clip.src_out).max(o_in), (o_out - clip.src_in).min(o_out));
+            self.edit_timeline("取消倒放", cx, |tl| {
+                if let Some(c) = tl.clips.get_mut(i) {
+                    c.asset_id = orig;
+                    c.src_in = a;
+                    c.src_out = b.max(a + tlops::MIN_CLIP);
+                    c.reversed_from = None;
+                }
+            });
+            self.request_preview(cx);
+            return;
+        }
+        if self.ed.reversing.is_some() {
+            self.notify_user("正在倒放另一个镜头，稍等", true, cx);
+            return;
+        }
+        let Some(a) = p.assets.iter().find(|a| a.id == clip.asset_id).cloned() else { return };
+        if a.kind != AssetKind::Video {
+            self.notify_user("图片不用倒放", true, cx);
+            return;
+        }
+        let Some(tools) = self.tools.clone() else {
+            self.notify_user("没有找到 FFmpeg", true, cx);
+            return;
+        };
+        let dir = self.store.project_dir(&p.id).join("倒放");
+        let stem = a.name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&a.name).to_string();
+        let out = crate::core::render::unique_path(&dir, &format!("倒放 {stem} {:.1}-{:.1}s", clip.src_in, clip.src_out), "mp4");
+        if std::fs::create_dir_all(&dir).is_err() {
+            return self.notify_user("项目文件夹里建不了「倒放」文件夹", true, cx);
+        }
+        let (pid, cid, orig) = (p.id.clone(), clip.id.clone(), (clip.asset_id.clone(), clip.src_in, clip.src_out));
+        self.ed.reversing = Some((cid.clone(), 0.));
+        cx.notify();
+        let state = Arc::new(std::sync::Mutex::new(0f32));
+        let st2 = state.clone();
+        let (path, width, sound) = (a.path.clone(), a.width.max(640), a.has_audio);
+        let (s_in, s_out) = (clip.src_in, clip.src_out);
+        let job = cx.background_executor().spawn(async move {
+            crate::core::render::reverse_range(&tools, &path, s_in, s_out, width, sound, &out, &|f| *st2.lock().unwrap() = f).map(|_| out)
+        });
+        // progress on the clip while it works
+        let st3 = state.clone();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let go = this
+                .update(cx, |app, cx| match app.ed.reversing.as_mut() {
+                    Some(r) => {
+                        r.1 = *st3.lock().unwrap();
+                        cx.notify();
+                        true
+                    }
+                    None => false,
+                })
+                .unwrap_or(false);
+            if !go {
+                break;
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let r = job.await;
+            this.update(cx, |app, cx| {
+                app.ed.reversing = None;
+                if app.project.as_ref().map(|p| p.id.as_str()) != Some(pid.as_str()) {
+                    return;
+                }
+                let file = match r {
+                    Ok(f) => f,
+                    Err(e) => return app.notify_user(format!("{e:#}"), true, cx),
+                };
+                let Ok(asset) = media::new_asset(&file) else { return };
+                let aid = asset.id.clone();
+                app.edit_project(cx, |p| p.assets.push(asset));
+                app.kick_analysis(cx);
+                let mut found = false;
+                app.edit_timeline("倒放", cx, |tl| {
+                    if let Some(c) = tl.clips.iter_mut().find(|c| c.id == cid) {
+                        c.asset_id = aid.clone();
+                        c.src_in = 0.;
+                        c.src_out = orig.2 - orig.1;
+                        c.reversed_from = Some(orig.clone());
+                        c.by_ai = false;
+                        found = true;
+                    }
+                });
+                if found {
+                    app.request_preview(cx);
+                    app.notify_user("已倒放；再点一次「倒放」恢复正常播放", false, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 「文字」: a new text item of `style` at the playhead, selected with its words ready to type.
@@ -1027,9 +1364,11 @@ impl AicutApp {
         let job = cx.background_executor().spawn(async move {
             let decoded = pool.lock().map_err(|_| anyhow::anyhow!("decoder pool poisoned")).and_then(|mut p| p.frame_at(&src, at, 960));
             match decoded {
-                Ok(mut f) => {
-                    crate::core::decode::apply_colour(&mut f.bgra, look.eq(), look.tint());
-                    Ok(Got::Decoded((f.width, f.height), f.bgra))
+                Ok(f) => {
+                    // 镜像 / 旋转 / 裁剪 and colour, as the export does them
+                    let (mut bgra, w, h) = crate::core::decode::geometry(f.bgra, f.width, f.height, &look);
+                    crate::core::decode::apply_colour(&mut bgra, look.eq(), look.tint());
+                    Ok(Got::Decoded((w, h), bgra))
                 }
                 Err(e) => {
                     log::warn!("in-process decode failed, using ffmpeg: {e:#}");

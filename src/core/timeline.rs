@@ -86,7 +86,7 @@ pub fn shift(tl: &mut Timeline, i: usize, dir: i32) -> usize {
 
 /// Insert a piece of a source after clip `after` (None = at the end). Returns its index.
 pub fn insert(tl: &mut Timeline, after: Option<usize>, asset_id: &str, src_in: f64, src_out: f64) -> usize {
-    let c = Clip { id: new_id("c"), asset_id: asset_id.to_string(), src_in, src_out: src_out.max(src_in + MIN_CLIP), locked: false, ai: false, by_ai: false, look: Default::default(), transition: None };
+    let c = Clip { id: new_id("c"), asset_id: asset_id.to_string(), src_in, src_out: src_out.max(src_in + MIN_CLIP), locked: false, ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None };
     let at = after.map(|i| (i + 1).min(tl.clips.len())).unwrap_or(tl.clips.len());
     tl.clips.insert(at, c);
     at
@@ -104,9 +104,14 @@ pub fn replace(tl: &mut Timeline, i: usize, asset_id: &str, seg_start: f64, seg_
     c.ai = false;
 }
 
-/// Source length of the clip's asset (images: their still duration).
+/// How far a clip of this asset may reach into it: a video's length; an image (photos, 定格) can be shown for as
+/// long as the user wants.
 pub fn source_len(p: &Project, asset_id: &str) -> f64 {
-    p.assets.iter().find(|a| a.id == asset_id).map(|a| if a.duration > 0. { a.duration } else { 3. }).unwrap_or(0.)
+    p.assets
+        .iter()
+        .find(|a| a.id == asset_id)
+        .map(|a| if a.kind == crate::core::model::AssetKind::Image { 3600. } else if a.duration > 0. { a.duration } else { 3. })
+        .unwrap_or(0.)
 }
 
 /// Move clip `from` so it lands at boundary `to` (0 = first … len = after the last), counted on the timeline
@@ -225,7 +230,7 @@ mod tests {
 
     fn tl(lens: &[(f64, f64)]) -> Timeline {
         Timeline {
-            clips: lens.iter().map(|(a, b)| Clip { id: new_id("c"), asset_id: "a".into(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None }).collect(),
+            clips: lens.iter().map(|(a, b)| Clip { id: new_id("c"), asset_id: "a".into(), src_in: *a, src_out: *b, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None }).collect(),
             ..Default::default()
         }
     }

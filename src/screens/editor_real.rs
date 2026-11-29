@@ -14,7 +14,7 @@ use crate::theme::Theme;
 use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 
-actions!(editor, [DeleteClip, Undo, Redo, Split, PrevFrame, NextFrame, PrevClip, NextClip, PlayPause, CopyClips, PasteClips, DuplicateClips, SelectAllClips, ClearSelection]);
+actions!(editor, [DeleteClip, Undo, Redo, Split, PrevFrame, NextFrame, PrevClip, NextClip, PlayPause, CopyClips, PasteClips, DuplicateClips, SelectAllClips, ClearSelection, TrimLeft, TrimRight]);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys(bindings());
@@ -38,11 +38,21 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-d", DuplicateClips, Some("Editor")),
         KeyBinding::new("secondary-a", SelectAllClips, Some("Editor")),
         KeyBinding::new("escape", ClearSelection, Some("Editor")),
+        // 剪映's 向左裁剪 / 向右裁剪
+        KeyBinding::new("q", TrimLeft, Some("Editor")),
+        KeyBinding::new("w", TrimRight, Some("Editor")),
+        KeyBinding::new("q", gpui::NoAction, Some("TextInput")),
+        KeyBinding::new("w", gpui::NoAction, Some("TextInput")),
         // the text input handles its own copy / paste / select all; Ctrl+D must not copy clips while typing
         KeyBinding::new("secondary-d", gpui::NoAction, Some("TextInput")),
         // typing a space in the narration box must not start playback
         KeyBinding::new("space", gpui::NoAction, Some("TextInput")),
     ]
+}
+
+/// A timeline tool button: icon with a tooltip.
+fn tb(id: &'static str, ic: &'static str, tip: &'static str, t: &Theme) -> gpui::Stateful<Div> {
+    div().id(id).cursor_pointer().tooltip(crate::ui::tip(tip)).hover_fx(6., t.hover_tint).child(tool_icon(ic, false, t))
 }
 
 /// Window x where the scrollable track area starts (page padding + header column).
@@ -891,7 +901,15 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     let can_redo = app.ed.history.can_redo();
     let ai_n = tlops::ai_marks(tl);
     let nsel = app.selected().len();
+    let busy = if let Some((_, f)) = &app.ed.reversing {
+        Some(format!("正在倒放 {}%…", (f * 100.) as u32))
+    } else if app.ed.freezing {
+        Some("正在定格…".to_string())
+    } else {
+        None
+    };
     let status = match (nsel > 1, app.ed.history.undo_label()) {
+        _ if busy.is_some() => busy.unwrap_or_default(),
         (true, _) => format!("选中 {nsel} 个镜头 · Delete 删除、Ctrl+C 复制、Ctrl+D 复制一份、Esc 取消"),
         (false, Some(l)) => format!("{} 个镜头 · {:.1} 秒 · Ctrl+Z 撤销「{l}」", tl.clips.len(), total),
         (false, None) => format!("{} 个镜头 · {:.1} 秒 · 拖动镜头换顺序，Ctrl/Shift 多选，Ctrl+滚轮缩放", tl.clips.len(), total),
@@ -913,9 +931,17 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .child(div().id("tb-undo").cursor_pointer().hover_fx(6., t.hover_tint).when(!can_undo, |d| d.opacity(0.4)).child(tool_icon("undo", false, t)).on_click(cx.listener(|this, _, _, cx| this.undo(cx))))
                 .child(div().id("tb-redo").cursor_pointer().hover_fx(6., t.hover_tint).when(!can_redo, |d| d.opacity(0.4)).child(tool_icon("redo", false, t)).on_click(cx.listener(|this, _, _, cx| this.redo(cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
-                .child(div().id("tb-split").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("scissors", false, t)).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
-                .child(div().id("tb-del").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("trash", false, t)).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
-                .child(div().id("tb-lock").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("lock", false, t)).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
+                .child(tb("tb-split", "scissors", "分割（Ctrl+B）", t).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
+                .child(tb("tb-trim-l", "trim_left", "向左裁剪：去掉播放头左边（Q）", t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(true, cx))))
+                .child(tb("tb-trim-r", "trim_right", "向右裁剪：去掉播放头右边（W）", t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(false, cx))))
+                .child(tb("tb-del", "trash", "删除（Delete）", t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
+                .child(tb("tb-lock", "lock", "锁定 / 解锁镜头", t).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
+                .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
+                .child(tb("tb-freeze", "freeze", "定格：播放头处的画面停 3 秒", t).on_click(cx.listener(|this, _, _, cx| this.freeze_frame(cx))))
+                .child(tb("tb-reverse", "reverse", "倒放（再点一次恢复）", t).on_click(cx.listener(|this, _, _, cx| this.reverse_clip(cx))))
+                .child(tb("tb-mirror", "flip", "镜像：左右翻转", t).on_click(cx.listener(|this, _, _, cx| this.mirror_clips(cx))))
+                .child(tb("tb-turn", "rotate", "旋转 90°", t).on_click(cx.listener(|this, _, _, cx| this.turn_clips(cx))))
+                .child(tb("tb-crop", "crop", "裁剪画面", t).on_click(cx.listener(|this, _, window, cx| this.open_crop(window, cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
                 .child(button("tb-text", "文字", Some("type"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.add_text(TextStyle::Title, cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
@@ -1040,6 +1066,8 @@ pub fn wire(el: gpui::Stateful<Div>, cx: &mut Context<AicutApp>) -> gpui::Statef
     .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
     .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
     .on_action(cx.listener(|this, _: &Split, _, cx| this.split_at_playhead(cx)))
+    .on_action(cx.listener(|this, _: &TrimLeft, _, cx| this.trim_to_playhead(true, cx)))
+    .on_action(cx.listener(|this, _: &TrimRight, _, cx| this.trim_to_playhead(false, cx)))
     .on_action(cx.listener(|this, _: &PrevFrame, _, cx| {
         let p = this.ed.playhead - FRAME;
         this.set_playhead(p, cx)
@@ -1193,6 +1221,36 @@ fn look_pane(app: &AicutApp, c: &Clip, t: &Theme, cx: &mut Context<AicutApp>) ->
             .child(section("画面"))
             .child(field("方式", look_chips("fit", &[("填满画面", Fit::Fill), ("完整显示", Fit::Fit)], l.fit, "调整画面", t, cx, |l, v| l.fit = v)))
             .child(hint(if l.fit == Fit::Fill { "横拍放进竖屏会裁掉两边，用「位置」选留哪一边" } else { "整个画面都在，上下用模糊的画面补齐" }, t))
+            .child(field("镜像 · 旋转 · 裁剪", {
+                let chip = |id: &'static str, ic: &'static str, label: String, on: bool| {
+                    div()
+                        .id(id)
+                        .h(px(28.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .cursor_pointer()
+                        .hover_fx(6., t.hover_tint)
+                        .border_1()
+                        .border_color(if on { t.accent } else { t.line })
+                        .bg(if on { t.accent_soft } else { t.raised })
+                        .text_color(if on { t.text } else { t.text2 })
+                        .child(icon(ic, 13., if on { t.accent } else { t.text2 }))
+                        .child(label)
+                };
+                let turned = l.turns % 4 != 0;
+                let cropped = l.crop_rect().is_some();
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(chip("lk-mirror", "flip", "镜像".into(), l.flip).on_click(cx.listener(|this, _, _, cx| this.mirror_clips(cx))))
+                    .child(chip("lk-turn", "rotate", if turned { format!("旋转 {}°", l.turns % 4 * 90) } else { "旋转 90°".into() }, turned).on_click(cx.listener(|this, _, _, cx| this.turn_clips(cx))))
+                    .child(chip("lk-crop", "crop", if cropped { "已裁剪".into() } else { "裁剪…".into() }, cropped).on_click(cx.listener(|this, _, window, cx| this.open_crop(window, cx))))
+            }))
             .child(field("放大", look_chips("zoom", &[("不放大", 1.0), ("1.2 倍", 1.2), ("1.5 倍", 1.5), ("2 倍", 2.0)], l.zoom, "放大画面", t, cx, |l, v| l.zoom = v)))
             .child(field("左右位置", look_chips("panx", &[("靠左", -1.0), ("居中", 0.0), ("靠右", 1.0)], l.pan_x, "调整位置", t, cx, |l, v| l.pan_x = v)))
             .child(field("上下位置", look_chips("pany", &[("靠上", -1.0), ("居中", 0.0), ("靠下", 1.0)], l.pan_y, "调整位置", t, cx, |l, v| l.pan_y = v)))
@@ -1498,4 +1556,211 @@ fn subtitle_pane(app: &AicutApp, st: SubtitleStyle, t: &Theme, cx: &mut Context<
                     cx.notify();
                 })),
         )
+}
+
+// ---------------------------------------------------------------- 裁剪
+
+const CROP_W: f32 = 760.;
+const CROP_H: f32 = 596.;
+const CROP_PAD: f32 = 24.;
+/// The picture area: below the 52 px header, 420 px high.
+const CROP_TOP: f32 = 64.;
+const CROP_BOX_H: f32 = 420.;
+
+/// The dialog's top-left in the window (it is centred) and the picture's place in it: left, top, width, height
+/// relative to the dialog.
+fn crop_geometry(window: &Window, size: (u32, u32)) -> ((f32, f32), (f32, f32, f32, f32)) {
+    let vs = window.viewport_size();
+    let origin = ((f32::from(vs.width) - CROP_W) / 2., (f32::from(vs.height) - CROP_H) / 2.);
+    let bw = CROP_W - 2. * CROP_PAD;
+    let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+    let k = (bw / w).min(CROP_BOX_H / h);
+    let (dw, dh) = (w * k, h * k);
+    (origin, (CROP_PAD + (bw - dw) / 2., CROP_TOP + (CROP_BOX_H - dh) / 2., dw, dh))
+}
+
+/// The 裁剪 dialog: the clip's picture with the crop rectangle — drag its corners or edges to resize, its middle
+/// to move; shapes 自由 / 原始 / 9:16 / 16:9 / 1:1 / 4:3 / 3:4.
+pub fn crop_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let Some(e) = app.ed.crop.as_ref() else { return div() };
+    let (_, (lx, ly, dw, dh)) = crop_geometry(window, e.size);
+    let [x, y, w, h] = e.rect;
+    let (rx, ry, rw, rh) = (lx + x as f32 * dw, ly + y as f32 * dh, w as f32 * dw, h as f32 * dh);
+    let start_drag = |handle: u8| {
+        cx.listener(move |this: &mut AicutApp, ev: &MouseDownEvent, _, cx| {
+            if let Some(e) = this.ed.crop.as_mut() {
+                e.drag = Some(crate::editor_ops::CropDrag { handle, x0: f32::from(ev.position.x), y0: f32::from(ev.position.y), start: e.rect });
+            }
+            cx.stop_propagation();
+            cx.notify();
+        })
+    };
+    let mut modal = div()
+        .id("crop-dialog")
+        .occlude()
+        .relative()
+        .w(px(CROP_W))
+        .h(px(CROP_H))
+        .bg(t.pop_bg)
+        .border_1()
+        .border_color(t.pop_line)
+        .rounded(px(14.))
+        .shadow_lg()
+        .overflow_hidden()
+        .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+            let Some(e) = this.ed.crop.as_mut() else { return };
+            let Some(d) = e.drag else { return };
+            let (_, (_, _, dw, dh)) = crop_geometry(window, e.size);
+            let dx = (f32::from(ev.position.x) - d.x0) / dw.max(1.);
+            let dy = (f32::from(ev.position.y) - d.y0) / dh.max(1.);
+            let k = e.ratio.map(|r| crate::core::crop::share_ratio(r, e.size.0, e.size.1));
+            e.rect = crate::core::crop::drag(d.start, d.handle, dx as f64, dy as f64, k);
+            cx.notify();
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            if let Some(e) = this.ed.crop.as_mut() {
+                e.drag = None;
+            }
+            cx.notify();
+        }))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
+            if let Some(e) = this.ed.crop.as_mut() {
+                e.drag = None;
+            }
+            cx.notify();
+        }))
+        .child(
+            div()
+                .h(px(52.))
+                .px(px(20.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .border_b_1()
+                .border_color(t.pop_line)
+                .child(div().flex().items_baseline().gap(px(10.)).child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("裁剪")).child(hint("拖四角或四边调整，拖中间移动", t)))
+                .child(div().id("crop-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.close_crop(false, cx)))),
+        )
+        .child(div().absolute().left(px(CROP_PAD)).top(px(CROP_TOP)).w(px(CROP_W - 2. * CROP_PAD)).h(px(CROP_BOX_H)).rounded(px(6.)).bg(t.stage));
+    match &e.frame {
+        Some(f) => {
+            modal = modal.child(img(f.clone()).absolute().left(px(lx)).top(px(ly)).w(px(dw)).h(px(dh)));
+            // dim what is cut away
+            let shade = gpui::rgba(0x0000008c);
+            for (l, tp, ww, hh) in [(lx, ly, dw, ry - ly), (lx, ry + rh, dw, ly + dh - ry - rh), (lx, ry, rx - lx, rh), (rx + rw, ry, lx + dw - rx - rw, rh)] {
+                if ww > 0.5 && hh > 0.5 {
+                    modal = modal.child(div().absolute().left(px(l)).top(px(tp)).w(px(ww)).h(px(hh)).bg(shade));
+                }
+            }
+            // the rectangle with thirds; its middle moves it
+            let line = gpui::rgba(0xffffff66);
+            modal = modal.child(
+                div()
+                    .id("crop-rect")
+                    .absolute()
+                    .left(px(rx))
+                    .top(px(ry))
+                    .w(px(rw))
+                    .h(px(rh))
+                    .border_2()
+                    .border_color(gpui::rgb(0xffffff))
+                    .cursor(gpui::CursorStyle::OpenHand)
+                    .on_mouse_down(MouseButton::Left, start_drag(8))
+                    .child(div().absolute().left(px(rw / 3.)).top_0().bottom_0().w(px(1.)).bg(line))
+                    .child(div().absolute().left(px(rw * 2. / 3.)).top_0().bottom_0().w(px(1.)).bg(line))
+                    .child(div().absolute().top(px(rh / 3.)).left_0().right_0().h(px(1.)).bg(line))
+                    .child(div().absolute().top(px(rh * 2. / 3.)).left_0().right_0().h(px(1.)).bg(line)),
+            );
+            let handles: [(u8, f32, f32, gpui::CursorStyle); 8] = [
+                (0, rx, ry, gpui::CursorStyle::ResizeUpLeftDownRight),
+                (1, rx + rw, ry, gpui::CursorStyle::ResizeUpRightDownLeft),
+                (2, rx + rw, ry + rh, gpui::CursorStyle::ResizeUpLeftDownRight),
+                (3, rx, ry + rh, gpui::CursorStyle::ResizeUpRightDownLeft),
+                (4, rx + rw / 2., ry, gpui::CursorStyle::ResizeUpDown),
+                (5, rx + rw, ry + rh / 2., gpui::CursorStyle::ResizeLeftRight),
+                (6, rx + rw / 2., ry + rh, gpui::CursorStyle::ResizeUpDown),
+                (7, rx, ry + rh / 2., gpui::CursorStyle::ResizeLeftRight),
+            ];
+            for (hid, hx, hy, cur) in handles {
+                modal = modal.child(
+                    div()
+                        .id(("crop-h", hid as usize))
+                        .absolute()
+                        .left(px(hx - 10.))
+                        .top(px(hy - 10.))
+                        .size(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor(cur)
+                        .on_mouse_down(MouseButton::Left, start_drag(hid))
+                        .child(div().size(px(10.)).rounded(px(2.)).bg(gpui::rgb(0xffffff)).border_1().border_color(gpui::rgba(0x00000080))),
+                );
+            }
+        }
+        None => {
+            modal = modal.child(div().absolute().left(px(CROP_PAD)).top(px(CROP_TOP)).w(px(CROP_W - 2. * CROP_PAD)).h(px(CROP_BOX_H)).flex().items_center().justify_center().child(hint("正在取画面…", t)));
+        }
+    }
+    // shapes, then the buttons
+    let own = (e.size.0 > 0 && e.size.1 > 0).then(|| e.size.0 as f64 / e.size.1 as f64);
+    let shapes: Vec<(&'static str, Option<f64>)> = vec![("自由", None), ("原始", own), ("9:16", Some(9. / 16.)), ("16:9", Some(16. / 9.)), ("1:1", Some(1.)), ("4:3", Some(4. / 3.)), ("3:4", Some(3. / 4.))];
+    let mut chips = div().flex().gap(px(6.));
+    for (k, (name, r)) in shapes.into_iter().enumerate() {
+        let on = match (e.ratio, r) {
+            (None, None) => true,
+            (Some(a), Some(b)) => (a - b).abs() < 1e-6,
+            _ => false,
+        };
+        chips = chips.child(
+            div()
+                .id(("crop-shape", k))
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .cursor_pointer()
+                .hover_fx(6., t.hover_tint)
+                .border_1()
+                .border_color(if on { t.accent } else { t.pop_line })
+                .bg(if on { t.accent_soft } else { t.pop_ctl })
+                .text_color(if on { t.text } else { t.text2 })
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| this.crop_ratio(r, cx))),
+        );
+    }
+    modal = modal.child(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(88.))
+            .px(px(CROP_PAD))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_t_1()
+            .border_color(t.pop_line)
+            .child(chips)
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(button("crop-reset", "重置", Some("undo"), BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.crop_reset(cx))))
+                    .child(button("crop-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.close_crop(false, cx))))
+                    .child(button("crop-ok", "确定", None, BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.close_crop(true, cx)))),
+            ),
+    );
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(t.dim)
+        .child(div().id("crop-backdrop").absolute().inset_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+        .child(modal)
 }

@@ -41,7 +41,7 @@ pub fn build(project: &Project) -> Vec<Clip> {
         }
         // Take the middle of the segment: the start often still carries the previous shot's motion.
         let src_in = s.start + ((s.duration() - len) / 2.).max(0.);
-        picked.push((s, Clip { id: new_id("c"), asset_id: s.asset_id.clone(), src_in, src_out: src_in + len, locked: pinned, ai: false, by_ai: false, look: Default::default(), transition: None }));
+        picked.push((s, Clip { id: new_id("c"), asset_id: s.asset_id.clone(), src_in, src_out: src_in + len, locked: pinned, ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None }));
         total += len;
     }
     // Not enough footage at the fair share: let shots grow inside their own segment,
