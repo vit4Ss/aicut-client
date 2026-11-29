@@ -9,6 +9,9 @@ use serde_json::Value;
 
 use super::model::{new_id, Asset, AssetKind, AssetStatus, CutBy, Segment};
 
+/// What `analyze` produces: 2 = the file is not cut, picture changes are kept as candidates (0.12.61).
+pub const IMPORT_VERSION: u32 = 2;
+
 /// Seconds an imported still image lasts by default.
 pub const IMAGE_SECONDS: f64 = 3.0;
 const FILMSTRIP_FRAMES: usize = 18;
@@ -510,6 +513,7 @@ pub fn analyze(tools: &Tools, mut asset: Asset, cache: &Path, progress: &dyn Fn(
         }
     }
     asset.status = AssetStatus::Ready;
+    asset.import_v = IMPORT_VERSION;
     progress(1.0);
     Ok(asset)
 }
@@ -711,6 +715,7 @@ pub fn new_asset(path: &Path) -> Result<Asset> {
         lib: None,
         cuts: Vec::new(),
         cut_by: Default::default(),
+        import_v: 0,
     })
 }
 

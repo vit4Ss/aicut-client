@@ -160,6 +160,17 @@ pub struct LibItem {
 }
 
 impl LibItem {
+    /// A video an older version cut by itself on import (into 1–8 s pieces, ~1750 for a 2½-hour file) and
+    /// nobody has AI-analysed: read again so it is whole, with its picture changes kept as candidates.
+    pub fn cut_by_old_import(&self) -> bool {
+        self.asset.kind == super::model::AssetKind::Video
+            && self.asset.is_ready()
+            && self.asset.import_v < super::media::IMPORT_VERSION
+            && self.asset.cut_by == super::model::CutBy::Scene
+            && self.ai != AiState::Done
+            && !self.missing
+    }
+
     pub fn id(&self) -> &str {
         &self.asset.id
     }
@@ -547,6 +558,36 @@ pub fn collect_media(paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    /// A library item saved by an older version (no cut_by / import_v yet, cut into many pieces) is read again;
+    /// AI-analysed ones, new imports and images are left alone.
+    #[test]
+    fn old_imports_are_read_again() {
+        let mut a = crate::core::media::new_asset(std::path::Path::new("a.mp4")).unwrap();
+        a.status = crate::core::model::AssetStatus::Ready;
+        a.duration = 20.;
+        a.segments = crate::core::segments::from_ranges(&a.id, &[(0., 5.), (5., 10.), (10., 20.)]);
+        let mut v = serde_json::to_value(LibItem::local(a, "fp".into())).unwrap();
+        let asset = v["asset"].as_object_mut().unwrap();
+        asset.remove("cut_by");
+        asset.remove("import_v");
+        asset.remove("cuts");
+        let old: LibItem = serde_json::from_value(v).unwrap();
+        assert_eq!(old.asset.cut_by, crate::core::model::CutBy::Scene);
+        assert!(old.cut_by_old_import());
+        let mut done = old.clone();
+        done.ai = AiState::Done;
+        assert!(!done.cut_by_old_import(), "AI descriptions are kept");
+        let mut new = old.clone();
+        new.asset.import_v = crate::core::media::IMPORT_VERSION;
+        assert!(!new.cut_by_old_import());
+        let mut hand = old.clone();
+        hand.asset.cut_by = crate::core::model::CutBy::Hand;
+        assert!(!hand.cut_by_old_import(), "cut by hand stays");
+        let mut img = old;
+        img.asset.kind = crate::core::model::AssetKind::Image;
+        assert!(!img.cut_by_old_import());
+    }
+
     use super::*;
 
     fn write(path: &Path, bytes: &[u8]) {

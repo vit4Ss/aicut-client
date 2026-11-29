@@ -263,6 +263,10 @@ pub struct Asset {
     /// How the segments came about (older imports were cut by picture changes).
     #[serde(default = "CutBy::legacy")]
     pub cut_by: CutBy,
+    /// Version of the import analysis that made this record (`media::IMPORT_VERSION`; 0 = before imports
+    /// stopped cutting, 0.12.60 and older).
+    #[serde(default)]
+    pub import_v: u32,
 }
 
 /// How an asset's segments were made.

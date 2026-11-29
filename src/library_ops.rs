@@ -172,8 +172,16 @@ pub fn sync_project(p: &mut Project, lib: &Library) -> bool {
 impl AicutApp {
     pub fn open_library(&mut self) {
         match Library::open(&self.store.library_dir) {
-            Ok(l) => {
+            Ok(mut l) => {
                 log::info!("library: {} ({} items)", self.store.library_dir.display(), l.items.len());
+                // videos an older version cut on import go back to one piece (read again, quickly)
+                let old: Vec<String> = l.items.iter().filter(|it| it.cut_by_old_import()).map(|it| it.id().to_string()).collect();
+                for id in &old {
+                    l.update(id, |it| it.asset.status = AssetStatus::Queued).ok();
+                }
+                if !old.is_empty() {
+                    log::info!("library: {} videos cut by an older import are read again", old.len());
+                }
                 self.lib.lib = Some(l);
             }
             Err(e) => {
@@ -456,6 +464,8 @@ impl AicutApp {
                 };
                 let applied = this.update(cx, |app, cx| {
                     let err = outcome.as_ref().err().map(|e| format!("{e:#}"));
+                    let before = app.lib.get(&id).map(|it| it.asset.segments.clone()).unwrap_or_default();
+                    let after = outcome.as_ref().map(|a| a.segments.clone()).unwrap_or_default();
                     app.lib_update(&id, cx, |it| match outcome {
                         Ok(done) => {
                             let keep_id = it.id().to_string();
@@ -464,6 +474,11 @@ impl AicutApp {
                         }
                         Err(_) => it.asset.status = AssetStatus::Error(err.clone().unwrap_or_default()),
                     });
+                    // read again (an older import's pieces): the project's 必用镜头 and fills move along
+                    if err.is_none() && !before.is_empty() && !after.is_empty() {
+                        let map = crate::core::segments::remap(&before, &after);
+                        app.remap_project_refs(&map, cx);
+                    }
                     if let Some(e) = err {
                         let name = app.lib.get(&id).map(|i| i.title().to_string()).unwrap_or_default();
                         app.notify_user(format!("「{name}」读取失败：{e}"), true, cx);
