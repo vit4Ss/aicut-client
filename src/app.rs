@@ -86,6 +86,8 @@ pub enum Overlay {
     ProjectMenu,
     /// 导出 (settings, progress, result) over the workspace.
     Export,
+    /// Right-click menu of a file in the 素材 tab (`asset_menu` says which file and where).
+    AssetMenu,
 }
 
 pub struct AicutApp {
@@ -142,6 +144,8 @@ pub struct AicutApp {
     pub dock_drag: Option<crate::dock::DockDrag>,
     /// 素材页 原片回看 / 原片时间线 (source_ops.rs).
     pub src: crate::source_ops::SourceView,
+    /// The file a right-click menu is open for, and where the click was (window coordinates).
+    pub asset_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
 }
 
 impl AicutApp {
@@ -170,6 +174,7 @@ impl AicutApp {
             np: Default::default(),
             dock_drag: None,
             src: Default::default(),
+            asset_menu: None,
             ed: Default::default(),
             xp: Default::default(),
             rf: Default::default(),
@@ -533,6 +538,7 @@ impl Render for AicutApp {
             Overlay::PromptCut => Some(crate::screens::prompt_cut::render(self, window, &t, cx).into_any_element()),
             Overlay::NewProject => Some(home::new_project_dialog(self, window, &t, cx).into_any_element()),
             Overlay::Export => Some(crate::screens::export_real::render(self, window, &t, cx).into_any_element()),
+            Overlay::AssetMenu => Some(crate::screens::assets_real::asset_menu(self, window, &t, cx).into_any_element()),
         };
         let notice = self.notice.clone().map(|n| {
             div()

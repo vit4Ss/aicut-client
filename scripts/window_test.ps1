@@ -184,6 +184,15 @@ try {
   MouseClick @{ X = [int]($c.X + 92 * $c.S); Y = [int]($c.Y + 58 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'workspace-edit'
+  # right-click the file in the 素材 panel (in the centre now, from x 566; its row ~y 181): the file's menu
+  [W]::SetCursorPos([int]($c.X + 646 * $c.S), [int]($c.Y + 181 * $c.S)) | Out-Null
+  Start-Sleep -Milliseconds 300
+  [W]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80
+  [W]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Seconds 1
+  Grab 'asset-menu'
+  MouseClick @{ X = [int]($c.X + 420 * $c.S); Y = [int]($c.Y + 400 * $c.S) }   # outside the menu: closes it
+  Start-Sleep -Seconds 1
   # the AICut logo in the title bar goes back to 首页 (it sits in the title bar's drag area)
   MouseClick @{ X = [int]($c.X + 45 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
   Start-Sleep -Seconds 2
@@ -203,6 +212,7 @@ if (-not ($cuts | Where-Object { $_[1] -eq $_[0] + 1 })) { $failures += 'S on th
 if (-not ($cuts | Where-Object { $_[1] -eq $_[0] })) { $failures += 'dragging a cut on the 原片时间线 did not move it' } else { Write-Host 'source cut drag: ok' }
 if (-not ($log | Select-String -SimpleMatch 'source playback: first frame')) { $failures += 'Space did not play the 原片' } else { Write-Host 'source playback: ok' }
 if (-not ($log | Select-String -Pattern 'source playback: first frame.*\(libmpv\)')) { $failures += 'the 原片 did not play with libmpv (libmpv-2.dll next to aicut.exe)' } else { Write-Host 'source playback with libmpv: ok' }
+if (-not ($log | Select-String -SimpleMatch 'asset menu: sample.mp4')) { $failures += 'right-clicking the file did not open its menu' } else { Write-Host 'file right-click menu: ok' }
 if (-not ($log | Select-String -SimpleMatch 'workspace: Edit')) { $failures += 'the player''s 成片 tab did not switch to the cut' } else { Write-Host '成片 tab: ok' }
 if (-not ($log | Select-String -SimpleMatch 'home from the title bar')) { $failures += 'clicking the AICut logo did not go back to 首页' } else { Write-Host 'logo → 首页: ok' }
 

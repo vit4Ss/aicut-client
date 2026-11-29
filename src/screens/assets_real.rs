@@ -131,6 +131,8 @@ fn file_list(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>)
         if let AssetStatus::Analyzing(pr) = a.status {
             info = info.child(div().mt(px(3.)).h(px(2.)).rounded(px(1.)).bg(t.raised2).child(div().h_full().w(relative(pr)).rounded(px(1.)).bg(t.accent)));
         }
+        let menu_on = app.overlay == crate::app::Overlay::AssetMenu && app.asset_menu.as_ref().is_some_and(|(id, _)| id == &a.id);
+        let (mid, mname) = (a.id.clone(), a.name.clone());
         let mut row = div()
             .id(gpui::SharedString::from(format!("asset-{}", a.id)))
             .min_h(px(44.))
@@ -142,6 +144,16 @@ fn file_list(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>)
             .cursor_pointer()
             .text_color(if on { t.text } else { t.text2 })
             .hover_fx(7., t.hover_tint)
+            // right-click: 打开原文件 / 在文件夹中显示 / 重新分析 / 移除
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    log::info!("asset menu: {mname}");
+                    this.asset_menu = Some((mid.clone(), e.position));
+                    this.open(crate::app::Overlay::AssetMenu, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.sel_asset.as_deref() == Some(id.as_str()) {
                     this.sel_asset = None;
@@ -160,23 +172,11 @@ fn file_list(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>)
             }))
             .child(thumb)
             .child(info);
-        if on {
+        if on || menu_on {
             row = row.bg(t.raised);
         }
         rows = rows.child(row);
         if on {
-            let (id_r, id_x) = (a.id.clone(), a.id.clone());
-            let mut acts = div().flex().gap(px(10.)).px(px(8.)).pb(px(4.)).text_size(px(12.));
-            if matches!(a.status, AssetStatus::Error(_)) {
-                acts = acts.child(
-                    div().id("retry-asset").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("重新分析").on_click(cx.listener(move |this, _, _, cx| this.retry_asset(&id_r, cx))),
-                );
-            }
-            let path = a.path.clone();
-            acts = acts
-                .child(div().id("open-asset").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("打开原文件").on_click(move |_, _, cx| cx.open_with_system(&path)))
-                .child(div().id("remove-asset").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.text3).child("移除").on_click(cx.listener(move |this, _, _, cx| this.remove_asset(&id_x, cx))));
-            rows = rows.child(acts);
             if let AssetStatus::Error(e) = &a.status {
                 rows = rows.child(div().px(px(8.)).pb(px(6.)).text_size(px(12.)).text_color(t.amber).child(e.clone()));
             }
@@ -1085,6 +1085,81 @@ fn fmt_ruler(t: f64, step: f64) -> String {
         (0, false) => format!("{m:02}:{:02}", s as u32),
         (_, _) => format!("{h}:{m:02}:{:02}", s as u32),
     }
+}
+
+/// The right-click menu of a file in the 素材 tab, at the pointer (kept inside the window). Any click
+/// outside closes it.
+pub fn asset_menu(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let Some((id, at)) = app.asset_menu.clone() else { return div() };
+    let Some(a) = app.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.id == id)).cloned() else { return div() };
+    let item = |iid: &'static str, ic: &'static str, label: &'static str| {
+        div()
+            .id(iid)
+            .h(px(32.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(px(6.))
+            .text_size(px(13.))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover_anim(move |d, p| d.hover_overlay(6., t.hover_tint, p).child(icon(ic, 15., crate::ui::mix(t.text2, t.text, p))).child(label))
+    };
+    let close = |this: &mut AicutApp, cx: &mut Context<AicutApp>| {
+        this.asset_menu = None;
+        this.open(crate::app::Overlay::None, cx);
+    };
+    let failed = matches!(a.status, AssetStatus::Error(_));
+    let (p_open, p_reveal, id_r, id_x) = (a.path.clone(), a.path.clone(), a.id.clone(), a.id.clone());
+    let mut menu = div()
+        .id("asset-menu")
+        .occlude()
+        .w(px(200.))
+        .p(px(6.))
+        .flex()
+        .flex_col()
+        .bg(t.pop_bg)
+        .border_1()
+        .border_color(t.pop_line)
+        .rounded(px(10.))
+        .shadow_lg()
+        .child(div().px(px(10.)).pt(px(4.)).pb(px(6.)).text_size(px(12.)).text_color(t.text3).truncate().child(a.name.clone()))
+        .child(item("am-open", "external", "打开原文件").on_click(cx.listener(move |this, _, _, cx| {
+            close(this, cx);
+            cx.open_with_system(&p_open);
+        })))
+        .child(item("am-reveal", "folder_open", "在文件夹中显示").on_click(cx.listener(move |this, _, _, cx| {
+            close(this, cx);
+            cx.reveal_path(&p_reveal);
+        })));
+    if failed {
+        menu = menu.child(item("am-retry", "refresh", "重新分析").on_click(cx.listener(move |this, _, _, cx| {
+            close(this, cx);
+            this.retry_asset(&id_r, cx);
+        })));
+    }
+    menu = menu.child(div().h(px(1.)).my(px(5.)).bg(t.pop_line)).child(item("am-remove", "trash", "从项目移除").on_click(cx.listener(move |this, _, _, cx| {
+        close(this, cx);
+        this.remove_asset(&id_x, cx);
+    })));
+    // at the pointer, kept inside the window
+    let vs = window.viewport_size();
+    let h = if failed { 186. } else { 152. };
+    let x = f32::from(at.x).min(f32::from(vs.width) - 208.).max(4.);
+    let y = f32::from(at.y).min(f32::from(vs.height) - h - 8.).max(4.);
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            div()
+                .id("asset-menu-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| close(this, cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| close(this, cx))),
+        )
+        .child(div().absolute().left(px(x)).top(px(y)).child(menu))
 }
 
 /// The 原片 keys (in the "Source" key context) on the workspace page.
