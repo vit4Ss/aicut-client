@@ -15,6 +15,13 @@ const FILMSTRIP_FRAMES: usize = 18;
 const MIN_SEGMENT: f64 = 1.0;
 const MAX_SEGMENT: f64 = 8.0;
 const SCENE_THRESHOLD: f64 = 0.30;
+/// Videos at least this long (seconds) are analysed from their keyframes only: one quick pass instead of
+/// decoding every frame (an hour of 1080p took the better part of an hour). Encoders put a keyframe on most
+/// shot changes, so cuts are still found; shorter videos are decoded fully for exact cut points.
+const KEYFRAME_ANALYSIS_FROM: f64 = 300.;
+/// About the most segments one video gets: longer videos get longer segments (a two-hour video would
+/// otherwise make ~900).
+const MAX_SEGMENTS: f64 = 240.;
 
 #[derive(Clone, Debug)]
 pub struct Tools {
@@ -67,6 +74,35 @@ pub fn command(program: &Path) -> Command {
         c.creation_flags(CREATE_NO_WINDOW);
     }
     c
+}
+
+/// Runs FFmpeg with `-progress pipe:1` (put it before the input), reporting how far it got as a share of
+/// `duration`. Returns FFmpeg's log (stderr).
+fn run_with_progress(mut c: Command, duration: f64, progress: &dyn Fn(f32)) -> Result<String> {
+    use std::io::{BufRead, Read};
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().with_context(|| format!("无法运行 {:?}", c.get_program()))?;
+    let mut err = child.stderr.take().context("no stderr")?;
+    let log = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        err.read_to_end(&mut b).ok();
+        b
+    });
+    let out = std::io::BufReader::new(child.stdout.take().context("no stdout")?);
+    for line in out.lines().map_while(std::result::Result::ok) {
+        if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
+            if duration > 0. {
+                progress((us / 1e6 / duration).clamp(0., 1.) as f32);
+            }
+        }
+    }
+    let status = child.wait()?;
+    let log = String::from_utf8_lossy(&log.join().unwrap_or_default()).into_owned();
+    if !status.success() {
+        let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("未知错误");
+        bail!("FFmpeg 处理失败：{last}");
+    }
+    Ok(log)
 }
 
 fn run(mut c: Command) -> Result<Output> {
@@ -180,14 +216,67 @@ pub fn extract_frame(tools: &Tools, input: &Path, at: f64, width: u32, out: &Pat
     Ok(())
 }
 
-/// Shot boundaries (seconds) where the picture changes a lot.
+/// Shot boundaries (seconds) where the picture changes a lot. Decodes every frame.
 pub fn detect_scenes(tools: &Tools, input: &Path) -> Result<Vec<f64>> {
+    detect_scenes_with(tools, input, 0., &|_| {})
+}
+
+/// `detect_scenes`, reporting progress over a video of `duration` seconds.
+pub fn detect_scenes_with(tools: &Tools, input: &Path, duration: f64, progress: &dyn Fn(f32)) -> Result<Vec<f64>> {
     let mut c = command(&tools.ffmpeg);
-    c.args(["-hide_banner", "-nostats", "-i"])
+    c.args(["-hide_banner", "-nostats", "-progress", "pipe:1", "-i"])
         .arg(input)
-        .args(["-an", "-vf", &format!("scale=240:-2,select='gt(scene,{SCENE_THRESHOLD})',showinfo"), "-f", "null", "-"]);
-    let out = run(c)?;
-    Ok(parse_showinfo_times(&String::from_utf8_lossy(&out.stderr)))
+        .args(["-an", "-sn", "-dn", "-vf", &format!("scale=240:-2,select='gt(scene,{SCENE_THRESHOLD})',showinfo"), "-f", "null", "-"]);
+    let log = run_with_progress(c, duration, progress)?;
+    Ok(parse_showinfo_times(&log))
+}
+
+/// Long videos: one pass over the keyframes only. Returns the shot changes (scdet) and a small picture of
+/// every keyframe with its time, saved in `dir` as kf_00001.jpg…
+pub fn keyframe_pass(tools: &Tools, input: &Path, dir: &Path, duration: f64, progress: &dyn Fn(f32)) -> Result<(Vec<f64>, Vec<(f64, PathBuf)>)> {
+    std::fs::create_dir_all(dir)?;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("kf_")) {
+            std::fs::remove_file(e.path()).ok();
+        }
+    }
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-nostats", "-progress", "pipe:1", "-skip_frame", "nokey", "-i"])
+        .arg(input)
+        .args(["-an", "-sn", "-dn", "-vf", &format!("scale=320:-2,scdet=threshold={},showinfo", SCENE_THRESHOLD * 100.), "-fps_mode", "passthrough", "-q:v", "5"])
+        .arg(dir.join("kf_%05d.jpg"));
+    let log = run_with_progress(c, duration, progress)?;
+    Ok(parse_keyframe_log(&log, dir))
+}
+
+/// scdet's cut times, and showinfo's frame times matched to the numbered pictures (in output order).
+fn parse_keyframe_log(log: &str, dir: &Path) -> (Vec<f64>, Vec<(f64, PathBuf)>) {
+    let cuts = log
+        .lines()
+        .filter_map(|l| {
+            let i = l.find("lavfi.scd.time:")? + "lavfi.scd.time:".len();
+            l[i..].split(|c: char| c.is_whitespace() || c == ',').find(|w| !w.is_empty())?.parse::<f64>().ok()
+        })
+        .collect();
+    let frames = parse_showinfo_times(log)
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| (t, dir.join(format!("kf_{:05}.jpg", i + 1))))
+        .filter(|(_, p)| p.is_file())
+        .collect();
+    (cuts, frames)
+}
+
+/// The keyframe picture for a segment: one inside it, nearest its middle; else the nearest one.
+fn keyframe_for(frames: &[(f64, PathBuf)], a: f64, b: f64) -> Option<PathBuf> {
+    let mid = (a + b) / 2.;
+    let dist = |t: f64| (t - mid).abs();
+    frames
+        .iter()
+        .filter(|(t, _)| *t >= a - 0.05 && *t < b)
+        .min_by(|x, y| dist(x.0).total_cmp(&dist(y.0)))
+        .or_else(|| frames.iter().min_by(|x, y| dist(x.0).total_cmp(&dist(y.0))))
+        .map(|(_, p)| p.clone())
 }
 
 fn parse_showinfo_times(stderr: &str) -> Vec<f64> {
@@ -201,8 +290,11 @@ fn parse_showinfo_times(stderr: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Turn cut points into segments of 1–8 s: short pieces merge into the previous one, long ones are split evenly.
+/// Turn cut points into segments of 1–8 s (longer for very long videos, so there are at most about
+/// `MAX_SEGMENTS`): short pieces merge into the previous one, long ones are split evenly.
 pub fn segments_from_cuts(duration: f64, cuts: &[f64]) -> Vec<(f64, f64)> {
+    // long pieces are cut into ~5/8 of the longest length; keep the count near MAX_SEGMENTS
+    let max_len = MAX_SEGMENT.max(duration / (MAX_SEGMENTS * 0.625));
     if duration <= 0. {
         return Vec::new();
     }
@@ -224,8 +316,8 @@ pub fn segments_from_cuts(duration: f64, cuts: &[f64]) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
     for (a, b) in merged {
         let len = b - a;
-        if len > MAX_SEGMENT {
-            let n = (len / 5.0).ceil().max(2.) as usize;
+        if len > max_len {
+            let n = (len / (max_len * 0.625)).ceil().max(2.) as usize;
             let step = len / n as f64;
             for i in 0..n {
                 out.push((a + step * i as f64, if i + 1 == n { b } else { a + step * (i + 1) as f64 }));
@@ -291,50 +383,77 @@ pub fn analyze(tools: &Tools, mut asset: Asset, cache: &Path, progress: &dyn Fn(
             }
             asset.duration = info.duration;
             let d = info.duration;
+            let long = d >= KEYFRAME_ANALYSIS_FROM;
             let poster = cache.join("poster.jpg");
             extract_frame(tools, &path, (d * 0.1).min(1.0), 480, &poster)?;
             asset.poster = Some(poster);
-            progress(0.25);
+            progress(0.2);
 
-            let n = FILMSTRIP_FRAMES.min((d.ceil() as usize).max(2));
-            let mut strip = Vec::with_capacity(n);
-            for i in 0..n {
-                let at = d * (i as f64 + 0.5) / n as f64;
-                let f = cache.join(format!("strip_{i:02}.jpg"));
-                extract_frame(tools, &path, at, 160, &f)?;
-                strip.push(f);
-                progress(0.25 + 0.35 * (i + 1) as f32 / n as f32);
+            if !long {
+                let n = FILMSTRIP_FRAMES.min((d.ceil() as usize).max(2));
+                let mut strip = Vec::with_capacity(n);
+                for i in 0..n {
+                    let at = d * (i as f64 + 0.5) / n as f64;
+                    let f = cache.join(format!("strip_{i:02}.jpg"));
+                    extract_frame(tools, &path, at, 160, &f)?;
+                    strip.push(f);
+                    progress(0.2 + 0.2 * (i + 1) as f32 / n as f32);
+                }
+                asset.filmstrip = strip;
             }
-            asset.filmstrip = strip;
-
+            progress(0.4);
             if info.has_audio {
                 let wave = cache.join("wave.png");
-                if waveform(tools, &path, &wave).is_ok() {
+                if waveform_with(tools, &path, &wave, d, &|p| progress(0.4 + 0.15 * p)).is_ok() {
                     asset.waveform = Some(wave);
                 }
             }
-            let cuts = detect_scenes(tools, &path).unwrap_or_default();
-            progress(0.75);
+            progress(0.55);
+            // shot changes: every frame for short videos, keyframes only for long ones (with their pictures)
+            let (cuts, keyframes) = if long {
+                keyframe_pass(tools, &path, &cache.join("keyframes"), d, &|p| progress(0.55 + 0.35 * p)).unwrap_or_default()
+            } else {
+                (detect_scenes_with(tools, &path, d, &|p| progress(0.55 + 0.35 * p)).unwrap_or_default(), Vec::new())
+            };
+            progress(0.9);
+            if long && !keyframes.is_empty() {
+                let n = FILMSTRIP_FRAMES.min(keyframes.len());
+                asset.filmstrip = (0..n).map(|i| keyframes[i * keyframes.len() / n].1.clone()).collect();
+            } else if long {
+                // no keyframe pictures (odd file): a filmstrip the slow way
+                asset.filmstrip = (0..FILMSTRIP_FRAMES)
+                    .filter_map(|i| {
+                        let f = cache.join(format!("strip_{i:02}.jpg"));
+                        extract_frame(tools, &path, d * (i as f64 + 0.5) / FILMSTRIP_FRAMES as f64, 160, &f).ok().map(|_| f)
+                    })
+                    .collect();
+            }
             let ranges = segments_from_cuts(d, &cuts);
             let total = ranges.len().max(1);
             asset.segments = ranges
                 .into_iter()
                 .enumerate()
                 .map(|(i, (a, b))| {
-                    let thumb = cache.join(format!("seg_{i:03}.jpg"));
-                    let ok = extract_frame(tools, &path, (a + b) / 2., 320, &thumb).is_ok();
-                    progress(0.75 + 0.25 * (i + 1) as f32 / total as f32);
-                    Segment {
-                        id: new_id("s"),
-                        asset_id: asset.id.clone(),
-                        start: a,
-                        end: b,
-                        label: format!("片段 {}", i + 1),
-                        thumb: ok.then_some(thumb),
-                        ..Default::default()
-                    }
+                    let thumb = match keyframe_for(&keyframes, a, b) {
+                        Some(k) => Some(k),
+                        None => {
+                            let t = cache.join(format!("seg_{i:03}.jpg"));
+                            extract_frame(tools, &path, (a + b) / 2., 320, &t).is_ok().then_some(t)
+                        }
+                    };
+                    progress(0.9 + 0.1 * (i + 1) as f32 / total as f32);
+                    Segment { id: new_id("s"), asset_id: asset.id.clone(), start: a, end: b, label: format!("片段 {}", i + 1), thumb, ..Default::default() }
                 })
                 .collect();
+            if long {
+                // keep only the keyframe pictures something shows
+                let used: std::collections::HashSet<PathBuf> = asset.segments.iter().filter_map(|s| s.thumb.clone()).chain(asset.filmstrip.iter().cloned()).collect();
+                for (_, k) in &keyframes {
+                    if !used.contains(k) {
+                        std::fs::remove_file(k).ok();
+                    }
+                }
+            }
         }
     }
     asset.status = AssetStatus::Ready;
@@ -425,13 +544,19 @@ pub fn new_asset(path: &Path) -> Result<Asset> {
 }
 
 /// Mono waveform of the whole file as a 1600×60 transparent PNG in a neutral grey (works on both themes).
+#[allow(dead_code)]
 pub fn waveform(tools: &Tools, input: &Path, out: &Path) -> Result<()> {
+    waveform_with(tools, input, out, 0., &|_| {})
+}
+
+/// The sound as a 1600×60 picture, reporting progress over `duration` seconds (it reads the whole track).
+pub fn waveform_with(tools: &Tools, input: &Path, out: &Path, duration: f64, progress: &dyn Fn(f32)) -> Result<()> {
     let mut c = command(&tools.ffmpeg);
-    c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+    c.args(["-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-y", "-i"])
         .arg(input)
-        .args(["-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=1600x60:colors=0x8C8C8C", "-frames:v", "1"])
+        .args(["-sn", "-dn", "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=1600x60:colors=0x8C8C8C", "-frames:v", "1"])
         .arg(out);
-    run(c)?;
+    run_with_progress(c, duration, progress)?;
     Ok(())
 }
 
@@ -480,6 +605,66 @@ mod tests {
         }
         assert!(segments_from_cuts(0., &[]).is_empty());
         assert_eq!(segments_from_cuts(5., &[]), vec![(0., 5.)]);
+    }
+
+    #[test]
+    fn long_videos_get_fewer_longer_segments() {
+        let s = segments_from_cuts(7200., &[600., 3600.]);
+        assert!(s.len() <= MAX_SEGMENTS as usize + 10 && s.len() >= 200, "{}", s.len());
+        assert!(s.iter().all(|(a, b)| b - a <= 48. + 1e-6));
+        assert_eq!((s[0].0, s.last().unwrap().1), (0., 7200.));
+        assert!(s.iter().any(|(a, _)| (*a - 600.).abs() < 1e-6), "cuts stay segment starts");
+        assert!(segments_from_cuts(60., &[]).iter().all(|(a, b)| b - a <= MAX_SEGMENT + 1e-6), "short videos unchanged");
+    }
+
+    #[test]
+    fn keyframe_log_parsing() {
+        let d = tempfile::tempdir().unwrap();
+        for i in 1..=3 {
+            std::fs::write(d.path().join(format!("kf_{i:05}.jpg")), b"jpg").unwrap();
+        }
+        let log = "[Parsed_showinfo_2 @ 0x1] config in time_base: 1/15360, frame_rate: 30/1\n\
+                   [Parsed_showinfo_2 @ 0x1] n:   0 pts:      0 pts_time:0       duration:512\n\
+                   [scdet @ 0x2] lavfi.scd.score: 32.181, lavfi.scd.time: 5\n\
+                   [Parsed_showinfo_2 @ 0x1] n:   1 pts:  76800 pts_time:5       duration:512\n\
+                   [Parsed_showinfo_2 @ 0x1] n:   2 pts: 153600 pts_time:10      duration:512\n";
+        let (cuts, frames) = parse_keyframe_log(log, d.path());
+        assert_eq!(cuts, vec![5.]);
+        assert_eq!(frames.iter().map(|f| f.0).collect::<Vec<_>>(), vec![0., 5., 10.]);
+        assert_eq!(frames[1].1, d.path().join("kf_00002.jpg"));
+        assert_eq!(keyframe_for(&frames, 5., 9.), Some(d.path().join("kf_00002.jpg")), "the one inside the segment");
+        assert_eq!(keyframe_for(&frames, 11., 13.), Some(d.path().join("kf_00003.jpg")), "else the nearest");
+    }
+
+    /// A video over 5 minutes is analysed from its keyframes: cut found, a picture for every segment, quickly.
+    #[test]
+    fn long_video_uses_keyframes() {
+        let Ok(tools) = Tools::locate() else { return };
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("long.mp4");
+        let st = std::process::Command::new(&tools.ffmpeg)
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=160", "-f", "lavfi", "-i", "smptebars=size=320x180:rate=10:duration=160"])
+            .args(["-f", "lavfi", "-i", "sine=d=320", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-map", "2:a", "-c:v", "mpeg4", "-g", "50", "-q:v", "8", "-c:a", "aac", "-shortest"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let steps = std::sync::Mutex::new(Vec::new());
+        let started = std::time::Instant::now();
+        let a = analyze(&tools, crate::core::media::new_asset(&src).unwrap(), &d.path().join("cache"), &|p| steps.lock().unwrap().push(p)).unwrap();
+        let took = started.elapsed();
+        assert!((a.duration - 320.).abs() < 1.);
+        assert!(a.segments.iter().any(|s| (s.start - 160.).abs() < 0.6), "the cut at 160 s: {:?}", a.segments.iter().map(|s| s.start).collect::<Vec<_>>());
+        assert!(a.segments.iter().all(|s| s.thumb.as_ref().is_some_and(|t| t.is_file())), "every segment has a picture");
+        assert_eq!(a.filmstrip.len(), FILMSTRIP_FRAMES);
+        assert!(a.waveform.is_some());
+        let steps = steps.into_inner().unwrap();
+        assert!(steps.iter().filter(|p| **p > 0.55 && **p < 0.9).count() >= 1, "progress moves while it reads the video: {steps:?}");
+        assert!(steps.windows(2).all(|w| w[1] >= w[0] - 1e-6), "progress only goes forward");
+        // unused keyframe pictures are cleaned up
+        let kept = std::fs::read_dir(d.path().join("cache").join("keyframes")).unwrap().count();
+        assert!(kept <= a.segments.len() + FILMSTRIP_FRAMES, "{kept}");
+        eprintln!("long video analysed in {took:?}, {} segments", a.segments.len());
     }
 
     #[test]
