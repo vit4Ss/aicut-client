@@ -6,21 +6,26 @@ on:
     paths-ignore: ["server/**", ".github/workflows/server.yml"]
   workflow_dispatch:
 
+env:
+  # 0.12.<run number>: every build is a newer version for the in-app updater
+  AICUT_VERSION: 0.12.${{ github.run_number }}
+  AICUT_COMMIT: ${{ github.sha }}
+  # where installed copies look for updates when no backend is connected
+  AICUT_DEFAULT_UPDATE_URL: https://38-45-72-151.sslip.io
+  HAS_RELEASE_TOKEN: ${{ secrets.AICUT_RELEASE_TOKEN != '' }}
+
 jobs:
+  # Compile, unit-test and package once; the other jobs take the package.
   build:
     runs-on: windows-latest
     timeout-minutes: 75
-    env:
-      # 0.12.<run number>: every build is a newer version for the in-app updater
-      AICUT_VERSION: 0.12.${{ github.run_number }}
-      AICUT_COMMIT: ${{ github.sha }}
-      # where installed copies look for updates when no backend is connected
-      AICUT_DEFAULT_UPDATE_URL: https://38-45-72-151.sslip.io
-      HAS_RELEASE_TOKEN: ${{ secrets.AICUT_RELEASE_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # one cache for both jobs (dependencies are the same); only this job saves it
+          shared-key: build
       - name: FFmpeg (LGPL shared build) for linking and shipping
         shell: pwsh
         run: |
@@ -33,8 +38,6 @@ jobs:
           "FFMPEG_DIR=$root" >> $env:GITHUB_ENV
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
           "$root\bin" >> $env:GITHUB_PATH
-      - name: Unit tests
-        run: cargo test --release
       - name: Build release
         run: cargo build --release
       - name: Package with FFmpeg (LGPL, shared build)
@@ -50,10 +53,52 @@ jobs:
           Copy-Item docs\后端接口.md package\
           Get-ChildItem package | ForEach-Object { Write-Host "$($_.Name) $([math]::Round($_.Length / 1MB, 1)) MB" }
           & package\ffmpeg.exe -version | Select-Object -First 1
-      - name: Screenshots on the runner
+      - name: Upload AICut (exe + FFmpeg)
+        uses: actions/upload-artifact@v4
+        with:
+          name: aicut-windows-${{ github.sha }}
+          path: package/
+          retention-days: 30
+
+  # Unit tests, next to the build (same dependencies, from the build job's cache).
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build
+          save-if: false
+      - name: FFmpeg (LGPL shared build) for linking and shipping
         shell: pwsh
-        run: ./scripts/screenshots.ps1
-      - name: Title bar buttons and hover, with the mouse
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip"
+          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-tmp
+          $root = (Get-ChildItem ffmpeg-tmp -Directory | Select-Object -First 1).FullName
+          Get-ChildItem "$root\lib" -Filter *.lib | ForEach-Object { Write-Host "lib: $($_.Name)" }
+          # headers + import libraries for ffmpeg-sys-next; the DLLs on PATH for the tests
+          "FFMPEG_DIR=$root" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          "$root\bin" >> $env:GITHUB_PATH
+      - name: Unit tests
+        run: cargo test --release
+
+  # The way to a release: mouse test of the real window, installer, install / update / uninstall test, publish.
+  # Runs next to the screenshots, so a new version is out without waiting for them.
+  release:
+    needs: [build, tests]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aicut-windows-${{ github.sha }}
+          path: package
+      - name: Title bar, panels and the 原片时间线, with the mouse
         shell: pwsh
         run: ./scripts/window_test.ps1
       - name: Build the installer (Inno Setup)
@@ -87,16 +132,10 @@ jobs:
             -F "version=$AICUT_VERSION" -F "channel=beta" -F "os=windows-x64" -F "commit=$GITHUB_SHA" \
             -F "notes=<notes.txt" -F "file=@dist/AICut-Setup-$AICUT_VERSION.exe" \
             "$AICUT_DEFAULT_UPDATE_URL/v1/app/releases"
-      - name: Upload AICut (exe + FFmpeg)
-        uses: actions/upload-artifact@v4
-        with:
-          name: aicut-windows-${{ github.sha }}
-          path: package/
-          retention-days: 30
-      - name: Upload screenshots
+      - name: Upload the window test pictures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots-${{ github.sha }}
+          name: window-test-${{ github.sha }}
           path: screenshots/
           retention-days: 14

@@ -1,9 +1,10 @@
-# CI: drive the real AICut window with the mouse on the runner:
+# CI: drive the real AICut window with the mouse on the runner (runs on its own, before the installer is published):
 #   - hover animations on a home card and on the close button (screenshots)
 #   - the title bar buttons: maximize, restore, minimize, close
 #   - double-clicking the empty title bar must NOT maximize
 # Fails the build when a button does nothing.
 $ErrorActionPreference = 'Stop'
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Set-DisplayResolution failed: $_" }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System;
@@ -120,8 +121,9 @@ try {
 } finally {
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 }
-# Panels (剪辑 page of the project the screenshots made): drag the 素材 strip onto the player — they swap —
-# then drag the bar right of the left column 100 px to the right.
+# Panels and the 原片时间线 on the 素材 page of a project made here: a 24 s sample (three pictures, with sound) is
+# imported, then: drag the 素材 strip onto 原片回看 — they swap —, drag the bar right of the left column 100 px,
+# open the project menu, click the middle of the timeline, cut there with S, drag that cut 100 px, play with Space.
 function MouseDrag($from, $to) {
   MouseTo $from
   Start-Sleep -Milliseconds 300
@@ -133,35 +135,39 @@ function MouseDrag($from, $to) {
   Start-Sleep -Milliseconds 200
   [W]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
 }
-$env:AICUT_HOME = Join-Path $PWD 'aicut-home'
+$env:AICUT_HOME = Join-Path $PWD 'aicut-window-home'
+Remove-Item -Recurse -Force $env:AICUT_HOME -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $env:AICUT_HOME | Out-Null
+$sample = Join-Path $env:AICUT_HOME 'sample.mp4'
+& (Resolve-Path 'package\ffmpeg.exe') -hide_banner -loglevel error -y -f lavfi -i 'testsrc2=s=1280x720:d=8:r=30' -f lavfi -i 'smptebars=s=1280x720:d=8:r=30' `
+  -f lavfi -i 'testsrc=s=1280x720:d=8:r=30' -f lavfi -i 'sine=f=330:d=24' -filter_complex '[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]' `
+  -map '[v]' -map 3:a -c:v mpeg4 -q:v 4 -c:a aac -shortest $sample
+if (-not (Test-Path $sample)) { throw 'could not make the sample video' }
 $env:RUST_LOG = 'info'
-$p = Start-Process -FilePath $exe -ArgumentList '--theme dark --open-latest' -PassThru -RedirectStandardError 'screenshots\dock-test.log'
+$p = Start-Process -FilePath $exe -ArgumentList "--theme dark --import `"$sample`"" -PassThru -RedirectStandardError 'screenshots\dock-test.log'
 try {
   $h = [IntPtr]::Zero
   for ($i = 0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $p.Refresh(); $h = $p.MainWindowHandle }
   if ($h -eq [IntPtr]::Zero) { throw 'AICut window did not appear (panels)' }
   [W]::ShowWindow($h, 1) | Out-Null
   [W]::SetForegroundWindow($h) | Out-Null
-  Start-Sleep -Seconds 6
+  Start-Sleep -Seconds 15   # import + local analysis of the sample
   $c = Client $h
   Grab 'dock-default'
-  # default 剪辑 layout at 1440×900: left column 26 % (374 px), strips 30 px under the 44 px title bar
-  MouseDrag @{ X = [int]($c.X + 150 * $c.S); Y = [int]($c.Y + 59 * $c.S) } @{ X = [int]($c.X + 720 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
+  # default 素材 layout at 1440×900: left column 38 % (547 px), centre 553–1045, strips 30 px under the 44 px title bar
+  MouseDrag @{ X = [int]($c.X + 150 * $c.S); Y = [int]($c.Y + 59 * $c.S) } @{ X = [int]($c.X + 800 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'dock-swapped'
-  MouseDrag @{ X = [int]($c.X + 377 * $c.S); Y = [int]($c.Y + 300 * $c.S) } @{ X = [int]($c.X + 477 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
+  MouseDrag @{ X = [int]($c.X + 550 * $c.S); Y = [int]($c.Y + 300 * $c.S) } @{ X = [int]($c.X + 650 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'dock-resized'
   # the project name in the title bar opens the project menu (it sits in the title bar's drag area)
   MouseClick @{ X = [int]($c.X + 160 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'project-menu'
-  # 素材 page: the 原片时间线 at the bottom (default layout at 1440×900: tracks start x 132, segment row ~y 760,
-  # picture row ~y 800). Click the middle of the file, cut there with S, drag the new cut 100 px right, play.
-  MouseClick @{ X = [int]($c.X + 700 * $c.S); Y = [int]($c.Y + 400 * $c.S) }   # closes the menu
+  MouseClick @{ X = [int]($c.X + 300 * $c.S); Y = [int]($c.Y + 300 * $c.S) }   # closes the menu (on 原片回看, now on the left)
   Start-Sleep -Seconds 1
-  MouseClick @{ X = [int]($c.X + 548 * $c.S); Y = [int]($c.Y + 22 * $c.S) }   # step 1 素材
-  Start-Sleep -Seconds 3
+  # 原片时间线 at the bottom (tracks start at x 132; segment row ~y 760, picture row ~y 800): middle of the file = 12 s
   MouseClick @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 800 * $c.S) }
   Start-Sleep -Seconds 1
   [System.Windows.Forms.SendKeys]::SendWait('s')
@@ -178,8 +184,8 @@ try {
 Start-Sleep -Seconds 1
 $log = Get-Content 'screenshots\dock-test.log' -ErrorAction SilentlyContinue
 $log | Select-String 'layout' | ForEach-Object { Write-Host "app: $_" }
-if (-not ($log | Select-String -SimpleMatch 'layout editor: ["player", "material", "props", "timeline"]')) { $failures += 'dragging the 素材 panel onto the player did not swap them' } else { Write-Host 'panel swap: ok' }
-if (-not ($log | Select-String -Pattern 'layout editor resized: left 0\.3[23]')) { $failures += 'dragging the bar did not widen the left column' } else { Write-Host 'bar drag: ok' }
+if (-not ($log | Select-String -SimpleMatch 'layout assets: ["player", "material", "brief", "timeline"]')) { $failures += 'dragging the 素材 panel onto 原片回看 did not swap them' } else { Write-Host 'panel swap: ok' }
+if (-not ($log | Select-String -Pattern 'layout assets resized: left 0\.4[45]')) { $failures += 'dragging the bar did not widen the left column' } else { Write-Host 'bar drag: ok' }
 if (-not ($log | Select-String -SimpleMatch 'project menu')) { $failures += 'clicking the project name did not open the project menu' } else { Write-Host 'project menu: ok' }
 $cuts = @($log | Select-String -Pattern 'segments of .*: (\d+) -> (\d+) \((\w+)\)' | ForEach-Object { , @([int]$_.Matches[0].Groups[1].Value, [int]$_.Matches[0].Groups[2].Value) })
 if (-not ($cuts | Where-Object { $_[1] -eq $_[0] + 1 })) { $failures += 'S on the 原片时间线 did not cut the segment' } else { Write-Host 'source cut (S): ok' }

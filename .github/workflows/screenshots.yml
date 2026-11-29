@@ -1,0 +1,44 @@
+name: Screenshots
+
+# Screenshots of every screen on a Windows runner, for checking the UI. Runs after a successful Windows build
+# (with that build's package), so the build itself is not held up by them; or by hand for a given build run.
+on:
+  workflow_run:
+    workflows: ["Windows build"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Windows build run id whose package to use"
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  screenshots:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: aicut-windows-*
+          merge-multiple: true
+          path: package
+          run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Screenshots on the runner
+        shell: pwsh
+        run: ./scripts/screenshots.ps1
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ github.event.workflow_run.head_sha || github.sha }}
+          path: screenshots/
+          retention-days: 14
