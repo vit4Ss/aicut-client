@@ -1,6 +1,6 @@
 //! 首页 shell: left navigation + main area (首页 content now; other tabs follow in later versions).
 
-use gpui::{div, img, prelude::*, px, Context, Div, FontWeight, MouseButton, ObjectFit, Rgba, Window};
+use gpui::{div, img, prelude::*, px, Context, Div, FontWeight, MouseButton, ObjectFit, Rgba, SharedString, Window};
 
 use crate::core::model::{fmt_duration, friendly_time, ProjectSummary};
 
@@ -545,6 +545,93 @@ pub fn render(app: &AicutApp, tab: HomeTab, window: &Window, t: &Theme, cx: &mut
         HomeTab::Library => crate::screens::library::render(app, window, t, cx),
     };
     div().size_full().flex().child(sidebar(app, tab, t, cx)).child(main)
+}
+
+/// The menu under the project name in the title bar: rename, its folder, other recent projects, new / open.
+pub fn project_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let item = |id: SharedString, ic: &'static str, label: SharedString| {
+        div()
+            .id(id)
+            .h(px(36.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(px(7.))
+            .text_size(px(13.))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover_anim(move |d, p| {
+                d.hover_overlay(7., t.hover_tint, p)
+                    .child(icon(ic, 15., crate::ui::mix(t.text2, t.text, p)).with_transformation(gpui::Transformation::scale(gpui::size(1. + 0.12 * p, 1. + 0.12 * p))))
+                    .child(div().min_w_0().truncate().child(label))
+            })
+    };
+    let sep = || div().h(px(1.)).my(px(6.)).bg(t.pop_line);
+    let Some(p) = app.project.as_ref() else { return div() };
+    let (pid, dir) = (p.id.clone(), app.store.project_dir(&p.id));
+    let mut menu = div()
+        .id("project-menu")
+        .occlude()
+        .absolute()
+        .left(px(70.))
+        .top(px(6.))
+        .w(px(320.))
+        .p(px(8.))
+        .flex()
+        .flex_col()
+        .bg(t.pop_bg)
+        .border_1()
+        .border_color(t.pop_line)
+        .rounded(px(12.))
+        .shadow_lg()
+        .child(
+            div()
+                .px(px(10.))
+                .pt(px(6.))
+                .pb(px(8.))
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).truncate().child(p.name.clone()))
+                .child(hint(dir.display().to_string(), t).truncate()),
+        )
+        .child(item("pm-rename".into(), "type", "重命名".into()).on_click(cx.listener(move |this, _, window, cx| {
+            this.overlay = Overlay::None;
+            this.start_rename(&pid, window, cx);
+        })))
+        .child(item("pm-folder".into(), "folder_open", "打开项目文件夹".into()).on_click(cx.listener(move |this, _, _, cx| {
+            this.open(Overlay::None, cx);
+            cx.open_with_system(&dir);
+        })));
+    let others: Vec<&ProjectSummary> = app.projects.iter().filter(|s| s.id != p.id && !s.missing).take(5).collect();
+    if !others.is_empty() {
+        menu = menu.child(sep()).child(div().px(px(10.)).pb(px(4.)).child(hint("最近项目", t)));
+        for s in others {
+            let id = s.id.clone();
+            menu = menu.child(item(format!("pm-open-{}", s.id).into(), "film", s.name.clone().into()).on_click(cx.listener(move |this, _, window, cx| {
+                this.overlay = Overlay::None;
+                this.open_or_find(&id, window, cx);
+            })));
+        }
+    }
+    menu = menu
+        .child(sep())
+        .child(item("pm-new".into(), "plus", "新建宣传片…".into()).on_click(cx.listener(|this, _, _, cx| this.new_project(cx))))
+        .child(item("pm-open".into(), "folder_plus", "打开项目…".into()).on_click(cx.listener(|this, _, _, cx| {
+            this.open(Overlay::None, cx);
+            this.open_project_dialog(cx);
+        })))
+        .child(item("pm-home".into(), "grid", "回到首页".into()).on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Home), cx))));
+    // closes when anything outside it is clicked (the title bar's own button toggles it)
+    div()
+        .absolute()
+        .top(px(44.))
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .child(div().id("project-menu-backdrop").absolute().inset_0().on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
+        .child(menu)
 }
 
 /// The account popover opened from the avatar (design: 06 首页 · 头像菜单).

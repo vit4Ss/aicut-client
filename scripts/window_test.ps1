@@ -152,6 +152,10 @@ try {
   MouseDrag @{ X = [int]($c.X + 377 * $c.S); Y = [int]($c.Y + 300 * $c.S) } @{ X = [int]($c.X + 477 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'dock-resized'
+  # the project name in the title bar opens the project menu (it sits in the title bar's drag area)
+  MouseClick @{ X = [int]($c.X + 160 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
+  Start-Sleep -Seconds 2
+  Grab 'project-menu'
 } finally {
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 }
@@ -160,6 +164,7 @@ $log = Get-Content 'screenshots\dock-test.log' -ErrorAction SilentlyContinue
 $log | Select-String 'layout' | ForEach-Object { Write-Host "app: $_" }
 if (-not ($log | Select-String -SimpleMatch 'layout editor: ["player", "material", "props", "timeline"]')) { $failures += 'dragging the 素材 panel onto the player did not swap them' } else { Write-Host 'panel swap: ok' }
 if (-not ($log | Select-String -Pattern 'layout editor resized: left 0\.3[23]')) { $failures += 'dragging the bar did not widen the left column' } else { Write-Host 'bar drag: ok' }
+if (-not ($log | Select-String -SimpleMatch 'project menu')) { $failures += 'clicking the project name did not open the project menu' } else { Write-Host 'project menu: ok' }
 
 if ($failures.Count -gt 0) { throw ('window test: ' + ($failures -join '; ')) }
 Write-Host 'window test passed'

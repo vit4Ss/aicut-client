@@ -83,6 +83,8 @@ pub enum Overlay {
     PromptCut,
     /// 新建宣传片: name and place of the project folder.
     NewProject,
+    /// The project menu under the project name in the title bar.
+    ProjectMenu,
 }
 
 pub struct AicutApp {
@@ -236,7 +238,7 @@ impl AicutApp {
         }
     }
 
-    fn titlebar(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn titlebar(&self, window: &Window, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let left = div()
             .w(px(420.))
             .h_full()
@@ -246,12 +248,40 @@ impl AicutApp {
             .pl(px(16.))
             .child(logo(22.))
             .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("AICut"))
-            .when(matches!(self.page, Page::Workflow(_)), |d| {
-                d.child(div().text_color(t.text3).child("/"))
-                    .child(div().font_weight(FontWeight::MEDIUM).text_size(px(13.)).child(
-                        self.project.as_ref().map(|p| p.name.clone()).unwrap_or_else(|| "示例项目 · RIDGE 随行咖啡套装".into()),
-                    ))
-                    .child(icon("chev_down", 14., t.text3))
+            .when_some(self.project.as_ref().filter(|_| matches!(self.page, Page::Workflow(_))), |d, p| {
+                let open = self.overlay == Overlay::ProjectMenu;
+                let name: gpui::AnyElement = if self.renaming.as_deref() == Some(p.id.as_str()) {
+                    // 重命名 from the menu: the name becomes an input right here (Enter saves, Esc cancels)
+                    div().w(px(240.)).occlude().child(crate::screens::assets_real::input_box(&self.inputs().rename, 30., window, cx, t)).into_any_element()
+                } else {
+                    div()
+                        .id("tb-project")
+                        .h(px(30.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        // a click here, not a title bar drag (Windows)
+                        .occlude()
+                        .when(open, |d| d.bg(t.raised))
+                        .hover_anim(|d, k| {
+                            d.hover_overlay(7., t.hover_tint, k)
+                                .child(div().max_w(px(240.)).truncate().font_weight(FontWeight::MEDIUM).text_size(px(13.)).child(p.name.clone()))
+                                .child(icon(if open { "chev_up" } else { "chev_down" }, 14., crate::ui::mix(t.text3, t.text, k)))
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let next = if this.overlay == Overlay::ProjectMenu { Overlay::None } else { Overlay::ProjectMenu };
+                            if next == Overlay::ProjectMenu {
+                                log::info!("project menu");
+                                this.refresh_projects();
+                            }
+                            this.open(next, cx)
+                        }))
+                        .into_any_element()
+                };
+                d.child(div().text_color(t.text3).child("/")).child(name)
             });
 
         let mut mid = div().flex_1().h_full().flex().justify_center().gap(px(28.));
@@ -417,6 +447,7 @@ impl Render for AicutApp {
         let overlay = match self.overlay {
             Overlay::None => None,
             Overlay::AvatarMenu => Some(home::avatar_menu(self, &t, cx).into_any_element()),
+            Overlay::ProjectMenu => Some(home::project_menu(self, &t, cx).into_any_element()),
             Overlay::Settings(cat) => Some(settings::render(self, cat, window, &t, cx).into_any_element()),
             Overlay::Tasks => Some(crate::screens::online::tasks_drawer(self, &t, cx).into_any_element()),
             Overlay::LinkImport => Some(crate::screens::online::link_dialog(self, window, &t, cx).into_any_element()),
@@ -503,7 +534,7 @@ impl Render for AicutApp {
             .text_color(t.text)
             .font_family(ui_font())
             .text_size(px(13.))
-            .child(self.titlebar(&t, cx))
+            .child(self.titlebar(window, &t, cx))
             .child(div().flex_1().min_h_0().flex().child(body))
             .children(overlay)
             .children(notice)
