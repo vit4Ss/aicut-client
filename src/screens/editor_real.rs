@@ -1121,6 +1121,23 @@ fn x_to_time(app: &AicutApp, x: f32) -> f64 {
     ((x - app.ed.tl_x.get() - AREA_X - scroll) / app.ed.zoom).max(0.) as f64
 }
 
+/// The timeline before anything is on it: add segments by hand, or let a first cut be made.
+fn empty_timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(12.))
+        .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("时间线是空的"))
+        .child(hint("点左边素材里片段的「+ 加入」，一段一段放进来自己剪；或者让它先生成一版初剪", t))
+        .child(
+            button("tl-gen", if app.generating { "正在生成…" } else { "生成初剪" }, Some("sparkles"), BtnKind::Secondary, BtnSize::Md, t)
+                .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
+        )
+}
+
 fn empty(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let ready = p.assets.iter().any(|a| a.is_ready());
     div()
@@ -1191,7 +1208,8 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         }))
         .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
         .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)));
-    if p.timeline.clips.is_empty() {
+    // nothing to cut yet: say so; with footage the editor opens with an empty timeline to fill by hand
+    if !p.assets.iter().any(|a| a.is_ready()) {
         return root.child(empty(app, &p, t, cx));
     }
     use crate::dock::{Panel, PageKind};
@@ -1201,7 +1219,11 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         Panel::new("material", "素材", "film", material_pane(app, &p, window, t, cx)).note("本项目的片段，也可以按画面搜素材库"),
         Panel::new("player", "播放器", "play", player).note(note),
         Panel::new("props", "属性", "wand", props_pane(app, &p, window, t, cx)),
-        Panel::new("timeline", "时间线", "scissors", timeline_pane(app, &p, app.panel_rect(page, "timeline", window), t, cx)),
+        if p.timeline.clips.is_empty() {
+            Panel::new("timeline", "时间线", "scissors", empty_timeline(app, t, cx))
+        } else {
+            Panel::new("timeline", "时间线", "scissors", timeline_pane(app, &p, app.panel_rect(page, "timeline", window), t, cx))
+        },
     ];
     root.child(crate::dock::render(app, page, panels, window, t, cx))
 }

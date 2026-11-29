@@ -367,6 +367,26 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
         if pinned {
             cover = cover.child(badge("必用").absolute().left(px(5.)).top(px(5.)).gap(px(3.)).child(icon("pin", 11., gpui::rgb(0xffffff))));
         }
+        // 加入剪辑: straight to the end of the 剪辑 timeline
+        let (aid, st, en) = (a.id.clone(), s.start, s.end);
+        cover = cover.child(
+            div()
+                .id(gpui::SharedString::from(format!("seg-add-{}", s.id)))
+                .absolute()
+                .right(px(5.))
+                .top(px(5.))
+                .size(px(24.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::rgba(0x000000a0))
+                .cursor_pointer()
+                .tooltip(crate::ui::tip("加入剪辑时间线"))
+                .hover_anim(|d, p| d.bg(crate::ui::mix(gpui::rgba(0x000000a0), t.accent, p)).child(icon("plus", 14. + 2. * p, gpui::rgb(0xffffff))))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| this.send_to_edit(aid.clone(), st, en, cx))),
+        );
         grid = grid.child(
             div()
                 .id(gpui::SharedString::from(format!("seg-{}", s.id)))
@@ -879,6 +899,14 @@ fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t: &T
                 .when(a.kind == AssetKind::Video, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_auto_split(cx)))),
         )
         .child(tool("src-whole", "refresh", "恢复整条".into(), "去掉所有切分，回到一整条", a.segments.len() > 1).when(a.segments.len() > 1, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_reset_whole(cx)))))
+        .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(t.line));
+    let (sel_aid, sel_s, sel_e) = (a.id.clone(), sel.start, sel.end);
+    bar = bar
+        .child(
+            tool("src-to-edit", "plus", "加入剪辑".into(), "把选中的片段放到剪辑时间线的最后", true)
+                .text_color(t.accent)
+                .on_click(cx.listener(move |this, _, _, cx| this.send_to_edit(sel_aid.clone(), sel_s, sel_e, cx))),
+        )
         .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(t.line));
     let ai_tip = if remote { "AI 看完整条素材，决定在哪里切、每段是什么（会扣积分，先报价）" } else { "要先连接 AICut 后端（设置 · AI 与云端）" };
     let ai_btn = tool("src-ai", "sparkles", "AI 分析并切分".into(), ai_tip, remote && lib_id.is_some());

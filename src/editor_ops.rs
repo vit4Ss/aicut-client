@@ -746,16 +746,24 @@ impl AicutApp {
         cx.notify();
     }
 
-    /// Add a segment after the selected clip (or at the end).
+    /// Add a segment after the selected clip (or at the end of the timeline): the whole segment — the user
+    /// or the AI cut it — up to 30 s from its start.
     pub fn add_segment(&mut self, asset_id: String, start: f64, end: f64, cx: &mut Context<Self>) {
-        let after = self.ed.sel_clip;
-        // A whole long segment rarely fits a short promo: take up to 3 s from its middle.
-        let len = (end - start).min(3.0);
-        let a = start + ((end - start) - len) / 2.;
+        let after = self.ed.sel_clip.filter(|i| self.timeline().is_some_and(|tl| *i < tl.clips.len()));
+        let b = end.min(start + 30.);
         let mut idx = 0;
-        self.edit_timeline("添加片段", cx, |tl| idx = tlops::insert(tl, after, &asset_id, a, a + len));
+        self.edit_timeline("添加片段", cx, |tl| idx = tlops::insert(tl, after, &asset_id, start, b));
         self.select_clip(idx, cx);
         self.refresh_projects();
+    }
+
+    /// 素材页 「加入剪辑」: the segment goes to the end of the 剪辑 timeline.
+    pub fn send_to_edit(&mut self, asset_id: String, start: f64, end: f64, cx: &mut Context<Self>) {
+        let n = self.timeline().map(|tl| tl.clips.len()).unwrap_or(0);
+        self.ed.sel_clip = n.checked_sub(1);
+        self.add_segment(asset_id, start, end, cx);
+        let n = self.timeline().map(|tl| tl.clips.len()).unwrap_or(0);
+        self.notify_user(format!("已加入剪辑时间线（共 {n} 个镜头），到「3 剪辑」里调整"), false, cx);
     }
 
     pub fn replace_selected(&mut self, asset_id: String, start: f64, end: f64, cx: &mut Context<Self>) {
