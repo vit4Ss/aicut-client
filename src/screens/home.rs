@@ -245,7 +245,8 @@ pub fn project_card(app: &AicutApp, s: &ProjectSummary, width: Option<f32>, wind
     let (p, _) = crate::ui::hover_progress(&key);
     // the picture zooms in a little under the pointer
     let zoom = |e: gpui::AnyElement| div().absolute().top(px(-8. * p)).bottom(px(-8. * p)).left(px(-6. * p)).right(px(-6. * p)).child(e);
-    let mut cover = div().relative().h(px(300.)).rounded(px(10.)).overflow_hidden().bg(t.raised);
+    // explicit full width: the hover overlays added to the card must not shrink it to its content
+    let mut cover = div().relative().w_full().h(px(300.)).rounded(px(10.)).overflow_hidden().bg(t.raised);
     if let Some(c) = &s.cover {
         cover = cover.child(zoom(img(c.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element()));
     } else {
@@ -292,6 +293,9 @@ pub fn project_card(app: &AicutApp, s: &ProjectSummary, width: Option<f32>, wind
         .child(
             div()
                 .id(key)
+                .w_full()
+                .flex()
+                .flex_col()
                 .rounded(px(10.))
                 .cursor_pointer()
                 .child(cover)

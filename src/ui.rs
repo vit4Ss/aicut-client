@@ -173,6 +173,7 @@ pub trait HoverFx: Sized {
     }
 
     /// A card that lifts toward the pointer: rises 3 px, casts a shadow and gets a ring (`ring` colour).
+    /// The card's content must fill it (explicit widths): the shadow shows through any gap.
     fn hover_lift(self, radius: f32, ring: gpui::Rgba) -> Self {
         self.hover_anim(move |el, p| el.lift_by(radius, ring, p))
     }
@@ -254,6 +255,12 @@ impl HoverFx for Stateful<Div> {
     }
 }
 
+/// Mixes `a` toward `b` by `p` (0 = a, 1 = b).
+pub fn mix(a: Rgba, b: Rgba, p: f32) -> Rgba {
+    let p = p.clamp(0., 1.);
+    Rgba { r: a.r + (b.r - a.r) * p, g: a.g + (b.g - a.g) * p, b: a.b + (b.b - a.b) * p, a: a.a + (b.a - a.a) * p }
+}
+
 /// A small dark label shown next to an element on hover (`.tooltip(ui::tip("…"))`).
 pub struct Tip(SharedString);
 
@@ -268,11 +275,6 @@ pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut gpui::Window, &mut gpu
     move |_, cx| cx.new(|_| Tip(text.clone())).into()
 }
 
-/// Mixes `a` toward `b` by `p` (0 = a, 1 = b).
-pub fn mix(a: Rgba, b: Rgba, p: f32) -> Rgba {
-    let p = p.clamp(0., 1.);
-    Rgba { r: a.r + (b.r - a.r) * p, g: a.g + (b.g - a.g) * p, b: a.b + (b.b - a.b) * p, a: a.a + (b.a - a.a) * p }
-}
 
 fn lighten(c: Rgba) -> Rgba {
     Rgba { r: (c.r + 0.06).min(1.), g: (c.g + 0.06).min(1.), b: (c.b + 0.06).min(1.), a: c.a }
