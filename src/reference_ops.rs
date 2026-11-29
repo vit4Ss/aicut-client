@@ -475,7 +475,7 @@ impl AicutApp {
 
     fn clear_ref_frame(&mut self, cx: &mut Context<Self>) {
         if let Some(old) = self.rf.frame.take() {
-            cx.defer(move |cx| cx.drop_image(old, None));
+            crate::ui::release_image(old, cx);
         }
     }
 
@@ -535,7 +535,7 @@ impl AicutApp {
                 if let Some(img) = frame.and_then(|f| image::RgbaImage::from_raw(size.0, size.1, f)) {
                     let img = Arc::new(RenderImage::new(vec![image::Frame::new(img)]));
                     if let Some(old) = self.rf.frame.replace(img) {
-                        cx.defer(move |cx| cx.drop_image(old, None));
+                        crate::ui::release_image(old, cx);
                     }
                 }
                 self.rf.playhead = time;

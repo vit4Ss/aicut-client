@@ -255,6 +255,15 @@ impl HoverFx for Stateful<Div> {
     }
 }
 
+/// Free a picture that may still be on screen (a replaced video frame, still or thumbnail).
+/// The window is marked for redrawing first: when nothing changed, GPUI presents the last drawn scene again
+/// (for a second after any input), and that scene must never point at a freed atlas texture — on Windows
+/// that is a panic in directx_atlas.rs. Marked dirty, the window draws a new scene before presenting.
+pub fn release_image<T: 'static>(old: std::sync::Arc<gpui::RenderImage>, cx: &mut gpui::Context<T>) {
+    cx.notify();
+    cx.defer(move |cx| cx.drop_image(old, None));
+}
+
 /// Mixes `a` toward `b` by `p` (0 = a, 1 = b).
 pub fn mix(a: Rgba, b: Rgba, p: f32) -> Rgba {
     let p = p.clamp(0., 1.);

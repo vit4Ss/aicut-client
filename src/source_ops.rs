@@ -207,14 +207,14 @@ impl AicutApp {
                         Ok(Got::Decoded(size, bgra)) => {
                             if let Some(img) = crate::editor_ops::render_image(size, bgra) {
                                 if let Some(old) = app.src.still.replace(img) {
-                                    cx.defer(move |cx| cx.drop_image(old, None));
+                                    crate::ui::release_image(old, cx);
                                 }
                                 app.src.still_file = None;
                             }
                         }
                         Ok(Got::File(f)) => {
                             if let Some(old) = app.src.still.take() {
-                                cx.defer(move |cx| cx.drop_image(old, None));
+                                crate::ui::release_image(old, cx);
                             }
                             app.src.still_file = Some(f);
                         }
@@ -402,7 +402,7 @@ impl AicutApp {
         self.src_stop(cx);
         self.src.mpv = None;
         if let Some(old) = self.src.still.take() {
-            cx.defer(move |cx| cx.drop_image(old, None));
+            crate::ui::release_image(old, cx);
         }
         self.src.still_file = None;
         self.src.want = None;
@@ -481,8 +481,10 @@ impl AicutApp {
                     log::info!("source playback: first frame at {t:.2} (libmpv)");
                 }
                 if let Some(old) = self.src.play_frame.replace(img) {
-                    cx.defer(move |cx| cx.drop_image(old, None));
+                    crate::ui::release_image(old, cx);
                 }
+                // a new frame is shown even when the play time has not moved yet
+                cx.notify();
             }
         }
         if (t - self.src.playhead).abs() > 1e-4 {
@@ -517,7 +519,7 @@ impl AicutApp {
             self.src.play_gen += 1;
         }
         if let Some(old) = self.src.play_frame.take() {
-            cx.defer(move |cx| cx.drop_image(old, None));
+            crate::ui::release_image(old, cx);
         }
         cx.notify();
     }
@@ -542,7 +544,7 @@ impl AicutApp {
                         log::info!("source playback: first frame at {:.2}", self.src.play_t0 + time);
                     }
                     if let Some(old) = self.src.play_frame.replace(img) {
-                        cx.defer(move |cx| cx.drop_image(old, None));
+                        crate::ui::release_image(old, cx);
                     }
                 }
                 self.src.playhead = self.src.play_t0 + time;

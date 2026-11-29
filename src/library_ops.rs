@@ -786,7 +786,7 @@ impl AicutApp {
         }
         self.lib.play_range = None;
         if let Some(old) = self.lib.play_frame.take() {
-            cx.defer(move |cx| cx.drop_image(old, None));
+            crate::ui::release_image(old, cx);
         }
         cx.notify();
     }
@@ -807,7 +807,7 @@ impl AicutApp {
             Tick::Frame { time, frame } => {
                 if let Some(img) = frame.and_then(|f| crate::editor_ops::render_image(size, f)) {
                     if let Some(old) = self.lib.play_frame.replace(img) {
-                        cx.defer(move |cx| cx.drop_image(old, None));
+                        crate::ui::release_image(old, cx);
                     }
                 }
                 self.lib.play_pos = self.lib.play_range.as_ref().map(|r| r.1).unwrap_or(0.) + time;

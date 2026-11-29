@@ -186,7 +186,7 @@ impl AicutApp {
         self.ed.sel_more.clear();
         self.ed.preview = None;
         if let Some(old) = self.ed.scrub_frame.take() {
-            cx.defer(move |cx| cx.drop_image(old, None));
+            crate::ui::release_image(old, cx);
         }
         self.ed.sel_line = None;
         self.sync_line_input(cx);
@@ -998,7 +998,7 @@ impl AicutApp {
         let Some((i, src_t)) = tlops::source_time_at(&p.timeline, self.ed.playhead) else {
             self.ed.preview = None;
             if let Some(old) = self.ed.scrub_frame.take() {
-                cx.defer(move |cx| cx.drop_image(old, None));
+                crate::ui::release_image(old, cx);
             }
             return;
         };
@@ -1052,7 +1052,7 @@ impl AicutApp {
                         Ok(Got::Decoded(size, bgra)) => {
                             if let Some(img) = render_image(size, bgra) {
                                 if let Some(old) = app.ed.scrub_frame.replace(img) {
-                                    cx.defer(move |cx| cx.drop_image(old, None));
+                                    crate::ui::release_image(old, cx);
                                 }
                             }
                             app.clear_play_frame(cx);
@@ -1060,7 +1060,7 @@ impl AicutApp {
                         Ok(Got::Jpg(path)) => {
                             app.ed.preview = Some(path);
                             if let Some(old) = app.ed.scrub_frame.take() {
-                                cx.defer(move |cx| cx.drop_image(old, None));
+                                crate::ui::release_image(old, cx);
                             }
                             app.clear_play_frame(cx);
                         }
@@ -1163,7 +1163,7 @@ impl AicutApp {
     fn clear_play_frame(&mut self, cx: &mut Context<Self>) {
         if let Some(old) = self.ed.play_frame.take() {
             // free the texture once this update is done (the window is not borrowed then)
-            cx.defer(move |cx| cx.drop_image(old, None));
+            crate::ui::release_image(old, cx);
         }
     }
 
@@ -1183,7 +1183,7 @@ impl AicutApp {
             Tick::Frame { time, frame } => {
                 if let Some(img) = frame.and_then(|f| render_image(size, f)) {
                     if let Some(old) = self.ed.play_frame.replace(img) {
-                        cx.defer(move |cx| cx.drop_image(old, None));
+                        crate::ui::release_image(old, cx);
                     }
                 }
                 self.follow_playhead(time, cx);
