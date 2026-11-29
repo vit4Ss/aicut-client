@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _, Result};
 
 use super::media::{command, Tools};
-use super::model::{AssetKind, ClipLook, Fit, Motion, Placed, Project, SubtitleLook, Transition, TransitionKind};
+use super::model::{Anim, AssetKind, BgFill, ClipLook, Fit, Motion, Placed, Project, SubtitleLook, Transition, TransitionKind};
 #[cfg(test)]
 use super::model::{TextItem, TextStyle};
 
@@ -363,6 +363,54 @@ fn atempo(speed: f64) -> Vec<f64> {
 /// One clip's picture as `[v{i}]`: speed, framing (fill / whole picture on a blurred copy, zoom, position),
 /// slow camera move, colour, constant fps, exact length `d`.
 #[allow(clippy::too_many_arguments)]
+/// 调色 beyond brightness / contrast / saturation: 色温, 锐化, 暗角 and a LUT (LGPL filters only), each with a
+/// trailing comma. Empty when none is set.
+pub(crate) fn colour_extras(look: &ClipLook) -> String {
+    let mut g = String::new();
+    if look.temp.abs() > 0.01 {
+        // lower kelvin = warmer picture
+        g.push_str(&format!("colortemperature=temperature={:.0},", 6500. - look.temp.clamp(-1., 1.) * 2500.));
+    }
+    if look.sharpen > 0.01 {
+        g.push_str(&format!("unsharp=5:5:{:.2}:5:5:0,", look.sharpen.clamp(0., 1.) * 1.5));
+    }
+    if look.vignette > 0.01 {
+        g.push_str(&format!("vignette=angle={:.3},", 0.25 + look.vignette.clamp(0., 1.) * 0.55));
+    }
+    if let Some(l) = look.lut.as_ref().filter(|l| l.is_file()) {
+        g.push_str(&format!("lut3d=file='{}',", filter_escape(&l.to_string_lossy())));
+    }
+    g
+}
+
+/// 入场 / 出场 slide of a clip laid over black: x and y expressions in the clip's own time `t` (0 … `d`) for a
+/// `w` × `h` frame. None when neither animation slides.
+fn slide_exprs(look: &ClipLook, d: f64, w: u32, h: u32) -> Option<(String, String)> {
+    let l = look.anim_len.clamp(0.1, (d / 2.).max(0.1));
+    let pin = format!("(1-min(1,t/{l:.3}))");
+    let pout = format!("max(0,(t-{:.3})/{l:.3})", (d - l).max(0.));
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    match look.anim_in {
+        Anim::Left => x.push(format!("{w}*{pin}")),
+        Anim::Right => x.push(format!("-{w}*{pin}")),
+        Anim::Up => y.push(format!("{h}*{pin}")),
+        Anim::Down => y.push(format!("-{h}*{pin}")),
+        _ => {}
+    }
+    match look.anim_out {
+        Anim::Left => x.push(format!("-{w}*{pout}")),
+        Anim::Right => x.push(format!("{w}*{pout}")),
+        Anim::Up => y.push(format!("-{h}*{pout}")),
+        Anim::Down => y.push(format!("{h}*{pout}")),
+        _ => {}
+    }
+    if x.is_empty() && y.is_empty() {
+        return None;
+    }
+    let join = |v: Vec<String>| if v.is_empty() { "0".to_string() } else { v.join("+") };
+    Some((join(x), join(y)))
+}
+
 /// 镜像, 旋转 and 裁剪 at the source, before the picture is framed: mirror, then turn, then crop what is
 /// shown (the order ClipLook::mirror / turn / crop assume). Empty when there is nothing to do.
 pub(crate) fn geometry(look: &ClipLook) -> String {
@@ -398,6 +446,13 @@ fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, 
         Fit::Fill => g.push_str(&format!(
             "[{k}:v]{speed},scale={zw}:{zh}:force_original_aspect_ratio=increase,crop={w}:{h}:x=(iw-{w})*{px:.3}:y=(ih-{h})*{py:.3},setsar=1[{framed}];"
         )),
+        Fit::Fit if look.bg != BgFill::Blur => {
+            // a plain colour around the picture (pad needs the picture inside the frame: crop what overhangs)
+            let col = if look.bg == BgFill::White { "white" } else { "black" };
+            g.push_str(&format!(
+                "[{k}:v]{speed},scale={zw}:{zh}:force_original_aspect_ratio=decrease,crop='min(iw,{w})':'min(ih,{h})':'(iw-min(iw,{w}))*{px:.3}':'(ih-min(ih,{h}))*{py:.3}',pad={w}:{h}:'({w}-iw)*{px:.3}':'({h}-ih)*{py:.3}':color={col},setsar=1[{framed}];"
+            ))
+        }
         Fit::Fit => g.push_str(&format!(
             "[{k}:v]{speed},split[fa{i}][fb{i}];\
              [fa{i}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},scale={qw}:{qh},gblur=sigma=6,scale={w}:{h},lutyuv=y='val*0.85'[bg{i}];\
@@ -431,6 +486,15 @@ fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, 
     if let Some((r, bl)) = look.tint() {
         chain.push_str(&format!("colorchannelmixer=rr={r:.3}:bb={bl:.3},"));
     }
+    chain.push_str(&colour_extras(look));
+    // 入场 / 出场 渐显 / 渐隐 (from / to black)
+    let al = look.anim_len.clamp(0.1, (d / 2.).max(0.1));
+    if look.anim_in == Anim::Fade {
+        chain.push_str(&format!("fade=t=in:st=0:d={al:.3},"));
+    }
+    if look.anim_out == Anim::Fade {
+        chain.push_str(&format!("fade=t=out:st={:.3}:d={al:.3},", (d - al).max(0.)));
+    }
     // 闪白 / 黑场: fade from the colour after the cut, to it before the next one
     if let Some((t, col)) = fades.0 {
         chain.push_str(&format!("fade=t=in:st=0:d={:.3}:color={col},", (t / 2.).min(d / 2.)));
@@ -439,7 +503,13 @@ fn clip_video(k: usize, i: usize, look: &ClipLook, still: bool, w: u32, h: u32, 
         let f = (t / 2.).min(d / 2.);
         chain.push_str(&format!("fade=t=out:st={:.3}:d={f:.3}:color={col},", (d - f).max(0.)));
     }
-    g.push_str(&format!("{chain}setsar=1,format=yuv420p,trim=duration={d:.3},setpts=PTS-STARTPTS[v{i}];"));
+    match slide_exprs(look, d, w, h) {
+        // 入场 / 出场 slides: the picture moves over black
+        Some((ex, ey)) => g.push_str(&format!(
+            "{chain}setsar=1,format=yuv420p,trim=duration={d:.3},setpts=PTS-STARTPTS[vz{i}];color=c=black:s={w}x{h}:r={fps}:d={d:.3}[bk{i}];[bk{i}][vz{i}]overlay=x='{ex}':y='{ey}':shortest=1,format=yuv420p,setsar=1[v{i}];"
+        )),
+        None => g.push_str(&format!("{chain}setsar=1,format=yuv420p,trim=duration={d:.3},setpts=PTS-STARTPTS[v{i}];")),
+    }
     g
 }
 
@@ -462,8 +532,17 @@ fn pip_video(k: usize, i: usize, x: &Placed, still: bool, w: u32, fps: u32, len:
     if let Some((r, bl)) = look.tint() {
         chain.push_str(&format!("colorchannelmixer=rr={r:.3}:bb={bl:.3},"));
     }
+    chain.push_str(&colour_extras(look));
+    let al = look.anim_len.clamp(0.1, (len / 2.).max(0.1));
+    let mut fades = String::new();
+    if look.anim_in == Anim::Fade {
+        fades.push_str(&format!(",fade=t=in:st=0:d={al:.3}:alpha=1"));
+    }
+    if look.anim_out == Anim::Fade {
+        fades.push_str(&format!(",fade=t=out:st={:.3}:d={al:.3}:alpha=1", (len - al).max(0.)));
+    }
     let alpha = if look.opacity < 0.999 { format!(",colorchannelmixer=aa={:.3}", look.opacity.clamp(0., 1.)) } else { String::new() };
-    format!("{chain}setsar=1,format=yuva420p{alpha},trim=duration={len:.3},setpts=PTS-STARTPTS+{:.3}/TB[pv{i}];", x.start.max(0.))
+    format!("{chain}setsar=1,format=yuva420p{alpha}{fades},trim=duration={len:.3},setpts=PTS-STARTPTS+{:.3}/TB[pv{i}];", x.start.max(0.))
 }
 
 /// The sound of a placed clip (画中画 or 音频轨): speed, volume, fades, delayed to its start.
@@ -596,7 +675,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
 
     // 画中画 and 音频轨: their inputs, and the sounds they add to the mix
     let mut extra_sound: Vec<String> = Vec::new();
-    let mut pip_layers: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+    let mut pip_layers: Vec<(String, f64, f64, String, String)> = Vec::new();
     {
         let mut pips: Vec<&Placed> = tl.overlays.iter().filter(|x| x.start < total && x.duration() > 0.01).collect();
         pips.sort_by_key(|x| x.track);
@@ -618,7 +697,15 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
             let idx = add_input(&mut inputs, pre, &a.path);
             if show {
                 graph.push_str(&pip_video(idx, k, x, a.kind == AssetKind::Image, w, fps, len));
-                pip_layers.push((format!("pv{k}"), x.start, x.start + len, x.x.clamp(-0.5, 1.5), x.y.clamp(-0.5, 1.5)));
+                // position, plus 入场 / 出场 slides in the timeline's time (shifted to the item's own)
+                let (cx_, cy_) = (x.x.clamp(-0.5, 1.5), x.y.clamp(-0.5, 1.5));
+                let (mut ex, mut ey) = (format!("main_w*{cx_:.4}-overlay_w/2"), format!("main_h*{cy_:.4}-overlay_h/2"));
+                if let Some((sx, sy)) = slide_exprs(&x.look, len, w, h) {
+                    let local = |e: &str| e.replace('t', &format!("(t-{:.3})", x.start));
+                    ex = format!("{ex}+{}", local(&sx));
+                    ey = format!("{ey}+{}", local(&sy));
+                }
+                pip_layers.push((format!("pv{k}"), x.start, x.start + len, ex, ey));
             }
             if sound {
                 graph.push_str(&placed_audio(idx, &format!("pa{k}"), x, len));
@@ -644,9 +731,9 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
     if o.video {
         let mut vlast = "vc".to_string();
         // 画中画 over the main track, lower tracks first
-        for (k, (label, a, b, cx_, cy_)) in pip_layers.iter().enumerate() {
+        for (k, (label, a, b, ex, ey)) in pip_layers.iter().enumerate() {
             let next = format!("vp{k}");
-            graph.push_str(&format!("[{vlast}][{label}]overlay=x=main_w*{cx_:.4}-overlay_w/2:y=main_h*{cy_:.4}-overlay_h/2:eof_action=pass:enable='between(t,{a:.3},{b:.3})'[{next}];"));
+            graph.push_str(&format!("[{vlast}][{label}]overlay=x='{ex}':y='{ey}':eof_action=pass:enable='between(t,{a:.3},{b:.3})'[{next}];"));
             vlast = next;
         }
         // 文字轨 over the picture, under the subtitles
@@ -1254,6 +1341,56 @@ mod tests {
         // RMS of two mixed sounds: on² ≈ off² + beep²; the beep alone is ~2000 here
         let beep = (on * on - off * off).max(0.).sqrt();
         assert!(beep > 1000., "beep audible: {on:.0} with the track, {off:.0} muted (beep ≈ {beep:.0})");
+    }
+
+    #[test]
+    fn animations_colour_and_fill_are_in_the_export() {
+        use crate::core::model::{Anim, BgFill, Fit};
+        let Ok(tools) = Tools::locate() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = make_project(dir.path(), &tools);
+        p.timeline.voice.clear();
+        let opts = ExportOptions { out: dir.path().join("a.mp4"), resolution: Resolution::P720, fps: 30, burn_subtitles: false, write_srt: false, loudnorm: false };
+        let rgb = |f: &Path, at: f64| command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{at}")]).arg("-i").arg(f).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap().stdout;
+        let px = |f: &[u8], x: usize, y: usize| {
+            let i = (y * 720 + x) * 3;
+            (f[i] as i32, f[i + 1] as i32, f[i + 2] as i32)
+        };
+        // the plain export, to compare with
+        let plain = export(&tools, &p, &opts, &dir.path().join("w0"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap().path;
+        // clip 1: fades in, slides out to the left, shown whole on white, with 色温 / 锐化 / 暗角; a 画中画 that fades
+        // and slides; clip 3 through an inverting LUT
+        let cube = dir.path().join("invert.cube");
+        std::fs::write(&cube, "LUT_3D_SIZE 2\n1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n").unwrap();
+        {
+            let l = &mut p.timeline.clips[0].look;
+            (l.anim_in, l.anim_out, l.anim_len) = (Anim::Fade, Anim::Left, 0.5);
+            (l.fit, l.bg) = (Fit::Fit, BgFill::White);
+            (l.temp, l.sharpen, l.vignette) = (0.6, 0.5, 0.4);
+        }
+        p.timeline.clips[2].look.lut = Some(cube.clone());
+        let aid = p.assets[0].id.clone();
+        let mut pip = Placed::new(&aid, 1, 0.5, 2., 3.5);
+        (pip.look.anim_in, pip.look.anim_out) = (Anim::Fade, Anim::Right);
+        p.timeline.overlays.push(pip);
+        let o2 = ExportOptions { out: dir.path().join("b.mp4"), ..opts.clone() };
+        let r = export(&tools, &p, &o2, &dir.path().join("w1"), &|_, _| {}, Arc::new(AtomicBool::new(false))).expect("every filter is in this FFmpeg");
+        assert!((probe(&tools, &r.path).unwrap().duration - 5.0).abs() < 0.3);
+        // fades in from black
+        let first = rgb(&r.path, 0.0);
+        let (a, b, c) = px(&first, 360, 640);
+        assert!(a + b + c < 120, "starts dark: {:?}", (a, b, c));
+        // a light fill above and below the landscape picture (white, warmed and darkened a little by 色温 / 暗角,
+        // which act on the whole frame), where the plain export shows the picture itself
+        let mid = rgb(&r.path, 1.2);
+        let (a, b, c) = px(&mid, 360, 200);
+        assert!(a + b + c > 480, "light fill: {:?}", (a, b, c));
+        let (pa, pb, pc) = px(&rgb(&plain, 1.2), 360, 200);
+        assert!(((a - pa).abs() + (b - pb).abs() + (c - pc).abs()) > 60, "differs from the filled-frame picture");
+        // clip 3 (from 4.0 s) through the inverting LUT: colours flipped against the plain export
+        let (inv, pl) = (rgb(&r.path, 4.5), rgb(&plain, 4.5));
+        let diff: i64 = (0..720 * 1280 * 3).step_by(997).map(|i| (inv[i] as i64 + pl[i] as i64 - 255).abs()).sum::<i64>() / (720 * 1280 * 3 / 997) as i64;
+        assert!(diff < 70, "inverted: mean |inv + plain − 255| = {diff}");
     }
 
     #[test]

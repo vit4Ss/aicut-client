@@ -687,6 +687,32 @@ impl AicutApp {
         cx.notify();
     }
 
+    /// 导入 LUT: a .cube file, copied into the project folder (「LUT」), on the selected clips.
+    pub fn pick_lut(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择 LUT（.cube）".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    this.update(cx, |app, cx| {
+                        let ok = std::fs::read_to_string(&path).ok().and_then(|t| crate::core::decode::read_cube(&t)).is_some();
+                        if !ok {
+                            return app.notify_user("读不了这个 LUT：请选 .cube 格式的 3D LUT", true, cx);
+                        }
+                        let Some(pid) = app.project.as_ref().map(|p| p.id.clone()) else { return };
+                        let dir = app.store.project_dir(&pid).join("LUT");
+                        let dest = dir.join(path.file_name().unwrap_or_default());
+                        if std::fs::create_dir_all(&dir).and_then(|_| if dest != path { std::fs::copy(&path, &dest).map(|_| ()) } else { Ok(()) }).is_err() {
+                            return app.notify_user("LUT 复制不进项目文件夹", true, cx);
+                        }
+                        app.set_look("LUT", cx, move |l| l.lut = Some(dest.clone()));
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
     /// 封面: a frame of the cut (its time), a picture, or none.
     pub fn set_cover(&mut self, c: Option<crate::core::model::Cover>, cx: &mut Context<Self>) {
         self.edit_timeline(if c.is_some() { "设置封面" } else { "去掉封面" }, cx, |tl| tl.cover = c);
@@ -951,6 +977,7 @@ impl AicutApp {
             let f = pool.lock().map_err(|_| anyhow::anyhow!("decoder pool poisoned")).and_then(|mut p| p.frame_at(&path, at, 1280))?;
             let (mut bgra, w, h) = crate::core::decode::geometry(f.bgra, f.width, f.height, &look);
             crate::core::decode::apply_colour(&mut bgra, look.eq(), look.tint());
+            crate::core::decode::apply_extras(&mut bgra, w, h, &look);
             anyhow::Ok(((w, h), bgra))
         });
         cx.spawn(async move |this, cx| {
@@ -1840,6 +1867,7 @@ impl AicutApp {
                     Ok(f) => {
                         let (mut bgra, w, h) = crate::core::decode::geometry(f.bgra, f.width, f.height, &look);
                         crate::core::decode::apply_colour(&mut bgra, look.eq(), look.tint());
+                        crate::core::decode::apply_extras(&mut bgra, w, h, &look);
                         out.push((id, (w, h), bgra));
                     }
                     Err(e) => log::warn!("画中画 frame: {e:#}"),
@@ -1854,6 +1882,7 @@ impl AicutApp {
                     // 镜像 / 旋转 / 裁剪 and colour, as the export does them
                     let (mut bgra, w, h) = crate::core::decode::geometry(f.bgra, f.width, f.height, &look);
                     crate::core::decode::apply_colour(&mut bgra, look.eq(), look.tint());
+                    crate::core::decode::apply_extras(&mut bgra, w, h, &look);
                     Ok(Got::Decoded((w, h), bgra))
                 }
                 Err(e) => {

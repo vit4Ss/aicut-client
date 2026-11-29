@@ -196,6 +196,98 @@ impl Decoder {
 }
 
 /// Turn a packed BGRA picture clockwise by 90 / 180 / 270 degrees.
+/// A .cube LUT: its size and the RGB values, red changing fastest.
+pub struct Lut {
+    n: usize,
+    rgb: Vec<[f32; 3]>,
+}
+
+/// Read a .cube file (3D LUTs; DOMAIN lines other than 0–1 are not supported).
+pub fn read_cube(text: &str) -> Option<Lut> {
+    let mut n = 0;
+    let mut rgb = Vec::new();
+    for line in text.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        if let Some(v) = l.strip_prefix("LUT_3D_SIZE") {
+            n = v.trim().parse().ok()?;
+            continue;
+        }
+        if l.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+            continue; // TITLE, DOMAIN_MIN …
+        }
+        let v: Vec<f32> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        if v.len() == 3 {
+            rgb.push([v[0], v[1], v[2]]);
+        }
+    }
+    (n >= 2 && rgb.len() == n * n * n).then_some(Lut { n, rgb })
+}
+
+fn lut_for(path: &std::path::Path) -> Option<std::sync::Arc<Lut>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<std::path::PathBuf, Option<Arc<Lut>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().ok()?.get(path) {
+        return hit.clone();
+    }
+    let lut = std::fs::read_to_string(path).ok().and_then(|t| read_cube(&t)).map(Arc::new);
+    cache.lock().ok()?.insert(path.to_path_buf(), lut.clone());
+    lut
+}
+
+impl Lut {
+    /// Trilinear look-up of an RGB colour in 0–1.
+    fn apply(&self, r: f32, g: f32, b: f32) -> [f32; 3] {
+        let m = (self.n - 1) as f32;
+        let (fr, fg, fb) = (r.clamp(0., 1.) * m, g.clamp(0., 1.) * m, b.clamp(0., 1.) * m);
+        let (r0, g0, b0) = (fr.floor() as usize, fg.floor() as usize, fb.floor() as usize);
+        let (r1, g1, b1) = ((r0 + 1).min(self.n - 1), (g0 + 1).min(self.n - 1), (b0 + 1).min(self.n - 1));
+        let (dr, dg, db) = (fr - r0 as f32, fg - g0 as f32, fb - b0 as f32);
+        let at = |r: usize, g: usize, b: usize| self.rgb[r + g * self.n + b * self.n * self.n];
+        let mix = |a: [f32; 3], b: [f32; 3], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        let c00 = mix(at(r0, g0, b0), at(r1, g0, b0), dr);
+        let c10 = mix(at(r0, g1, b0), at(r1, g1, b0), dr);
+        let c01 = mix(at(r0, g0, b1), at(r1, g0, b1), dr);
+        let c11 = mix(at(r0, g1, b1), at(r1, g1, b1), dr);
+        mix(mix(c00, c10, dg), mix(c01, c11, dg), db)
+    }
+}
+
+/// 色温, 暗角 and the LUT of a clip on a BGRA picture, close enough for the paused player (锐化 is left to
+/// playback and the export).
+pub fn apply_extras(bgra: &mut [u8], w: u32, h: u32, look: &crate::core::model::ClipLook) {
+    let lut = look.lut.as_deref().and_then(lut_for);
+    let temp = look.temp.clamp(-1., 1.) as f32;
+    let vig = look.vignette.clamp(0., 1.) as f32;
+    if lut.is_none() && temp.abs() < 0.01 && vig < 0.01 {
+        return;
+    }
+    let (rg, bg) = (1. + 0.12 * temp, 1. - 0.12 * temp);
+    let (cx, cy) = (w as f32 / 2., h as f32 / 2.);
+    let rmax = (cx * cx + cy * cy).sqrt().max(1.);
+    for (i, px) in bgra.chunks_exact_mut(4).enumerate() {
+        let (mut r, mut g, mut b) = (px[2] as f32 / 255., px[1] as f32 / 255., px[0] as f32 / 255.);
+        if let Some(l) = &lut {
+            [r, g, b] = l.apply(r, g, b);
+        }
+        r *= rg;
+        b *= bg;
+        if vig > 0.01 {
+            let (x, y) = ((i as u32 % w) as f32 - cx, (i as u32 / w) as f32 - cy);
+            let d = (x * x + y * y).sqrt() / rmax;
+            let k = 1. - vig * 0.7 * (d * d);
+            (r, g, b) = (r * k, g * k, b * k);
+        }
+        px[2] = (r * 255.).clamp(0., 255.) as u8;
+        px[1] = (g * 255.).clamp(0., 255.) as u8;
+        px[0] = (b * 255.).clamp(0., 255.) as u8;
+    }
+}
+
 /// 镜像, 旋转 and 裁剪 of a clip on a BGRA picture, in the export's order (render::geometry): mirror, turn,
 /// crop what is shown.
 pub fn geometry(bgra: Vec<u8>, w: u32, h: u32, look: &crate::core::model::ClipLook) -> (Vec<u8>, u32, u32) {
@@ -316,6 +408,17 @@ impl Pool {
 mod tests {
     use super::*;
     use crate::core::media::{command, Tools};
+
+    #[test]
+    fn cube_luts_invert_and_interpolate() {
+        let lut = read_cube("TITLE \"x\"\nLUT_3D_SIZE 2\n1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n").unwrap();
+        let c = lut.apply(0.2, 0.5, 1.0);
+        assert!((c[0] - 0.8).abs() < 1e-5 && (c[1] - 0.5).abs() < 1e-5 && c[2].abs() < 1e-5, "{c:?}");
+        let mut px = vec![0u8, 0, 255, 255]; // red
+        let look = crate::core::model::ClipLook { temp: 1., ..Default::default() };
+        apply_extras(&mut px, 1, 1, &look);
+        assert!(px[0] == 0 && px[2] == 255, "warm keeps red, cools nothing: {px:?}");
+    }
 
     #[test]
     fn mirror_turn_and_crop_like_the_export() {

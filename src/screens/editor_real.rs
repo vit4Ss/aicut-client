@@ -4,7 +4,7 @@
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
 use crate::app::AicutApp;
-use crate::core::model::{Asset, Clip, ClipLook, Filter, Fit, Motion, Project, SubtitleLook, SubtitleStyle, TextItem, TextStyle, Transition, TransitionKind};
+use crate::core::model::{Anim, Asset, Clip, ClipLook, Filter, Fit, Motion, Project, SubtitleLook, SubtitleStyle, TextItem, TextStyle, Transition, TransitionKind};
 use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::{Drag, Pick};
@@ -1531,7 +1531,13 @@ fn look_pane(app: &AicutApp, c: &Clip, t: &Theme, cx: &mut Context<AicutApp>) ->
         body = body
             .child(section("画面"))
             .child(field("方式", look_chips("fit", &[("填满画面", Fit::Fill), ("完整显示", Fit::Fit)], l.fit, "调整画面", t, cx, |l, v| l.fit = v)))
-            .child(hint(if l.fit == Fit::Fill { "横拍放进竖屏会裁掉两边，用「位置」选留哪一边" } else { "整个画面都在，上下用模糊的画面补齐" }, t))
+            .child(hint(if l.fit == Fit::Fill { "横拍放进竖屏会裁掉两边，用「位置」选留哪一边；也可以在播放器里直接拖" } else { "整个画面都在，四周用背景补齐" }, t))
+            .when(l.fit == Fit::Fit, |d| {
+                d.child(field(
+                    "背景",
+                    look_chips("bgfill", &[("模糊", crate::core::model::BgFill::Blur), ("黑色", crate::core::model::BgFill::Black), ("白色", crate::core::model::BgFill::White)], l.bg, "背景填充", t, cx, |l, v| l.bg = v),
+                ))
+            })
             .child(field("镜像 · 旋转 · 裁剪", {
                 let chip = |id: &'static str, ic: &'static str, label: String, on: bool| {
                     div()
@@ -1576,7 +1582,27 @@ fn look_pane(app: &AicutApp, c: &Clip, t: &Theme, cx: &mut Context<AicutApp>) ->
             ))
             .child(div().flex().justify_between().items_center().text_size(px(12.)).child("亮度").child(look_stepper("bri", l.brightness, "调亮度", t, cx, |l, v| l.brightness = v)))
             .child(div().flex().justify_between().items_center().text_size(px(12.)).child("对比度").child(look_stepper("con", l.contrast, "调对比度", t, cx, |l, v| l.contrast = v)))
-            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("饱和度").child(look_stepper("sat", l.saturation, "调饱和度", t, cx, |l, v| l.saturation = v)));
+            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("饱和度").child(look_stepper("sat", l.saturation, "调饱和度", t, cx, |l, v| l.saturation = v)))
+            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("色温（冷 − / 暖 +）").child(look_stepper("temp", l.temp, "调色温", t, cx, |l, v| l.temp = v)))
+            .child(field("锐化", look_chips("sharp", &[("无", 0.0), ("轻", 0.3), ("中", 0.6), ("强", 1.0)], l.sharpen, "锐化", t, cx, |l, v| l.sharpen = v)))
+            .child(field("暗角", look_chips("vig", &[("无", 0.0), ("轻", 0.3), ("中", 0.6), ("强", 1.0)], l.vignette, "暗角", t, cx, |l, v| l.vignette = v)))
+            .child(field("LUT", {
+                let name = l.lut.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(button("lut-pick", if name.is_some() { "换一个…" } else { "导入 LUT（.cube）…" }, Some("upload"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.pick_lut(cx))))
+                    .when_some(name, |d, n| {
+                        d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text2).child(n))
+                            .child(div().id("lut-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 13., t.text3)).on_click(cx.listener(|this, _, _, cx| this.set_look("去掉 LUT", cx, |l| l.lut = None))))
+                    })
+            }))
+            .child(section("动画"))
+            .child(field("入场", look_chips("anim-in", &[("无", Anim::None), ("渐显", Anim::Fade), ("向左", Anim::Left), ("向右", Anim::Right), ("向上", Anim::Up), ("向下", Anim::Down)], l.anim_in, "入场动画", t, cx, |l, v| l.anim_in = v)))
+            .child(field("出场", look_chips("anim-out", &[("无", Anim::None), ("渐隐", Anim::Fade), ("向左", Anim::Left), ("向右", Anim::Right), ("向上", Anim::Up), ("向下", Anim::Down)], l.anim_out, "出场动画", t, cx, |l, v| l.anim_out = v)))
+            .child(field("动画时长", look_chips("anim-len", &[("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0)], l.anim_len, "动画时长", t, cx, |l, v| l.anim_len = v)))
+            .child(hint("动画在播放和导出时看得到；「向左」是画面往左移", t));
     } else {
         let src = c.src_out - c.src_in;
         body = body
@@ -1698,6 +1724,8 @@ fn placed_pane(p: &Project, pip: bool, o: &crate::core::model::Placed, t: &Theme
                     .child(placed_chips("pp-mirror", &[("镜像", true)], o.look.flip, "镜像", t, cx, |o, _| o.look.mirror()))
                     .child(placed_chips("pp-turn", &[("旋转 90°", true)], o.look.turns % 4 != 0, "旋转", t, cx, |o, _| o.look.turn())),
             ))
+            .child(field("入场", placed_chips("pp-in", &[("无", Anim::None), ("渐显", Anim::Fade), ("向左", Anim::Left), ("向右", Anim::Right), ("向上", Anim::Up), ("向下", Anim::Down)], o.look.anim_in, "入场动画", t, cx, |o, v| o.look.anim_in = v)))
+            .child(field("出场", placed_chips("pp-out", &[("无", Anim::None), ("渐隐", Anim::Fade), ("向左", Anim::Left), ("向右", Anim::Right), ("向上", Anim::Up), ("向下", Anim::Down)], o.look.anim_out, "出场动画", t, cx, |o, v| o.look.anim_out = v)))
             .child(field(
                 "滤镜",
                 placed_chips("pp-filter", &[("原色", Filter::None), ("明亮", Filter::Bright), ("清新", Filter::Fresh), ("暖色", Filter::Warm), ("电影感", Filter::Film)], o.look.filter, "滤镜", t, cx, |o, v| o.look.filter = v),
@@ -1735,10 +1763,12 @@ fn framed(frame: Div, img_src: std::sync::Arc<gpui::RenderImage>, look: &ClipLoo
     };
     match look.fit {
         Fit::Fill => frame.child(place((fw / iw).max(fh / ih) * z)),
-        Fit::Fit => frame
+        Fit::Fit => match look.bg {
+            crate::core::model::BgFill::Black => frame.bg(gpui::rgb(0x000000)).child(place((fw / iw).min(fh / ih) * z)),
+            crate::core::model::BgFill::White => frame.bg(gpui::rgb(0xffffff)).child(place((fw / iw).min(fh / ih) * z)),
             // the export blurs a filled copy behind the picture; dimmed here
-            .child(img(img_src.clone()).size_full().object_fit(ObjectFit::Cover).opacity(0.45))
-            .child(place((fw / iw).min(fh / ih) * z)),
+            crate::core::model::BgFill::Blur => frame.child(img(img_src.clone()).size_full().object_fit(ObjectFit::Cover).opacity(0.45)).child(place((fw / iw).min(fh / ih) * z)),
+        },
     }
 }
 
