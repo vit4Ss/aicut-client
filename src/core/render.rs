@@ -462,7 +462,8 @@ fn pip_video(k: usize, i: usize, x: &Placed, still: bool, w: u32, fps: u32, len:
     if let Some((r, bl)) = look.tint() {
         chain.push_str(&format!("colorchannelmixer=rr={r:.3}:bb={bl:.3},"));
     }
-    format!("{chain}setsar=1,format=yuva420p,trim=duration={len:.3},setpts=PTS-STARTPTS+{:.3}/TB[pv{i}];", x.start.max(0.))
+    let alpha = if look.opacity < 0.999 { format!(",colorchannelmixer=aa={:.3}", look.opacity.clamp(0., 1.)) } else { String::new() };
+    format!("{chain}setsar=1,format=yuva420p{alpha},trim=duration={len:.3},setpts=PTS-STARTPTS+{:.3}/TB[pv{i}];", x.start.max(0.))
 }
 
 /// The sound of a placed clip (画中画 or 音频轨): speed, volume, fades, delayed to its start.

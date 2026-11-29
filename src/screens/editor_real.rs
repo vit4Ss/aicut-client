@@ -197,22 +197,86 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
         // Fill the output frame like the export will (centre crop).
         frame = frame.child(img(f.clone()).size_full().object_fit(ObjectFit::Cover));
     }
-    // 画中画 at the playhead, lower tracks first (playback frames already have them)
-    if app.ed.play_frame.is_none() {
-        let (fw, fh) = (w as f32 * k, h as f32 * k);
-        let mut shown: Vec<&crate::core::model::Placed> = tl.overlays.iter().filter(|o| app.ed.scrub_pips.iter().any(|(id, _)| id == &o.id)).collect();
-        shown.sort_by_key(|o| o.track);
-        let sel_id = app.ed.sel_placed.filter(|s| s.0).and_then(|(_, i)| tl.overlays.get(i)).map(|o| o.id.clone());
-        for o in shown {
+    // paused: drag the picture to move it, its corner to zoom; 画中画 the same way (click one to pick it)
+    let paused = app.ed.play_frame.is_none();
+    let (fw, fh) = (w as f32 * k, h as f32 * k);
+    let pip_sel = app.ed.sel_placed.filter(|s| s.0).map(|s| s.1);
+    let handle = |id: &'static str| div().id(id).absolute().size(px(14.)).rounded(px(3.)).bg(gpui::rgb(0xffffff)).border_1().border_color(t.accent).cursor(gpui::CursorStyle::ResizeUpLeftDownRight);
+    if paused {
+        if let (Some(f), Some((ci, _))) = (&app.ed.scrub_frame, tlops::clip_at(tl, app.ed.playhead)) {
+            let look = tl.clips[ci].look.clone();
+            let sz = f.size(0);
+            let (iw, ih) = (sz.width.0.max(1) as f32, sz.height.0.max(1) as f32);
+            let z = look.zoom.clamp(1., 3.) as f32;
+            let kk = match look.fit {
+                Fit::Fill => (fw / iw).max(fh / ih) * z,
+                Fit::Fit => (fw / iw).min(fh / ih) * z,
+            };
+            let over = (fw - iw * kk, fh - ih * kk);
+            let (pan, zoom) = ((look.pan_x, look.pan_y), look.zoom);
+            frame = frame.child(
+                div()
+                    .id("main-drag")
+                    .absolute()
+                    .inset_0()
+                    .cursor(gpui::CursorStyle::OpenHand)
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if this.timeline().is_some_and(|t| t.track("main").locked || t.clips.get(ci).is_some_and(|c| c.locked)) {
+                            return;
+                        }
+                        this.select_clip_here(ci, cx);
+                        this.start_player_drag(crate::editor_ops::PlayerDrag::MainPan { x0: f32::from(e.position.x), y0: f32::from(e.position.y), orig: pan, over }, cx);
+                    })),
+            );
+            if pip_sel.is_none() && app.ed.sel_clip == Some(ci) {
+                frame = frame.child(handle("main-zoom").right(px(2.)).bottom(px(2.)).on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let (x0, y0) = (f32::from(e.position.x), f32::from(e.position.y));
+                    // the frame's centre: the handle sits at its bottom-right corner
+                    let (c0, c1) = (x0 - fw / 2., y0 - fh / 2.);
+                    this.start_player_drag(crate::editor_ops::PlayerDrag::MainZoom { cx: c0, cy: c1, d0: ((x0 - c0).powi(2) + (y0 - c1).powi(2)).sqrt(), orig: zoom }, cx);
+                })));
+            }
+        }
+        let mut shown: Vec<(usize, &crate::core::model::Placed)> = tl.overlays.iter().enumerate().filter(|(_, o)| app.ed.scrub_pips.iter().any(|(id, _)| id == &o.id)).collect();
+        shown.sort_by_key(|(_, o)| o.track);
+        for (idx, o) in shown {
             let Some((_, pic)) = app.ed.scrub_pips.iter().find(|(id, _)| id == &o.id) else { continue };
             let sz = pic.size(0);
             let (iw, ih) = (sz.width.0.max(1) as f32, sz.height.0.max(1) as f32);
             let pw = fw * o.scale.clamp(0.05, 2.) as f32;
             let ph = pw * ih / iw;
             let (l, tp) = (fw * o.x as f32 - pw / 2., fh * o.y as f32 - ph / 2.);
-            frame = frame.child(img(pic.clone()).absolute().left(px(l)).top(px(tp)).w(px(pw)).h(px(ph)));
-            if sel_id.as_deref() == Some(o.id.as_str()) {
-                frame = frame.child(div().absolute().left(px(l)).top(px(tp)).w(px(pw)).h(px(ph)).border_2().border_color(t.accent));
+            let sel = pip_sel == Some(idx);
+            let orig = (o.x, o.y);
+            let scale = o.scale;
+            let locked = tl.track(&crate::core::model::pip_key(o.track)).locked;
+            frame = frame.child(img(pic.clone()).absolute().left(px(l)).top(px(tp)).w(px(pw)).h(px(ph)).opacity(o.look.opacity.clamp(0., 1.) as f32)).child(
+                div()
+                    .id(("pip-box", idx))
+                    .absolute()
+                    .left(px(l))
+                    .top(px(tp))
+                    .w(px(pw))
+                    .h(px(ph))
+                    .when(sel, |d| d.border_2().border_color(t.accent))
+                    .cursor(gpui::CursorStyle::OpenHand)
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.pick_placed(true, idx, cx);
+                        if !locked {
+                            this.start_player_drag(crate::editor_ops::PlayerDrag::PipMove { x0: f32::from(e.position.x), y0: f32::from(e.position.y), orig, frame: (fw, fh) }, cx);
+                        }
+                    })),
+            );
+            if sel && !locked {
+                frame = frame.child(handle("pip-scale").left(px(l + pw - 8.)).top(px(tp + ph - 8.)).on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let (x0, y0) = (f32::from(e.position.x), f32::from(e.position.y));
+                    let (c0, c1) = (x0 - pw / 2., y0 - ph / 2.);
+                    this.start_player_drag(crate::editor_ops::PlayerDrag::PipScale { cx: c0, cy: c1, d0: ((x0 - c0).powi(2) + (y0 - c1).powi(2)).sqrt(), orig: scale }, cx);
+                })));
             }
         }
     }
@@ -282,6 +346,13 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
         .flex()
         .flex_col()
         .bg(t.bg)
+        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+            if this.ed.pdrag.is_some() {
+                this.player_drag_to(f32::from(e.position.x), f32::from(e.position.y), cx);
+            }
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_player_drag(cx)))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_player_drag(cx)))
         .child(div().flex_1().mx(px(16.)).mt(px(12.)).rounded(px(8.)).bg(t.stage).flex().items_center().justify_center().overflow_hidden().child(frame))
         .child(
             div()
@@ -1617,6 +1688,8 @@ fn placed_pane(p: &Project, pip: bool, o: &crate::core::model::Placed, t: &Theme
                     .child(placed_chips("pp-d", &[("下移 ↓", 0.05)], 0., "移动画中画", t, cx, |o, v| o.y = (o.y + v).clamp(-0.5, 1.5))),
             ))
             .child(field("大小（占画面宽度）", placed_chips("pp-size", &[("25%", 0.25), ("33%", 0.33), ("50%", 0.5), ("75%", 0.75), ("100%", 1.0)], o.scale, "调整画中画大小", t, cx, |o, v| o.scale = v)))
+            .child(field("不透明度", placed_chips("pp-opacity", &[("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)], o.look.opacity, "不透明度", t, cx, |o, v| o.look.opacity = v)))
+            .child(hint("也可以在播放器里直接拖画中画移动、拖右下角改大小", t))
             .child(field(
                 "镜像 · 旋转",
                 div()

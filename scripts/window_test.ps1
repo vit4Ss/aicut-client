@@ -156,8 +156,8 @@ try {
   $c = Client $h
   Grab 'dock-default'
   # default layout at 1440×900: left column 32 % (461 px), centre 467–1088, strips 30 px under the 44 px title bar;
-  # the left strip is grabbed right of its tabs (素材 / 参考片 / 宣传任务 end near x 190)
-  MouseDrag @{ X = [int]($c.X + 300 * $c.S); Y = [int]($c.Y + 59 * $c.S) } @{ X = [int]($c.X + 800 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
+  # the left strip is grabbed by its grip at the far left (its tabs — 素材 … 宣传任务 — fill most of the strip)
+  MouseDrag @{ X = [int]($c.X + 16 * $c.S); Y = [int]($c.Y + 59 * $c.S) } @{ X = [int]($c.X + 800 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'dock-swapped'
   MouseDrag @{ X = [int]($c.X + 463 * $c.S); Y = [int]($c.Y + 300 * $c.S) } @{ X = [int]($c.X + 563 * $c.S); Y = [int]($c.Y + 300 * $c.S) }

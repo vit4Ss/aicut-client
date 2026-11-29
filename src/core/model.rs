@@ -744,6 +744,42 @@ pub struct ClipLook {
     /// 裁剪: the part of the (turned, mirrored) picture kept — x, y, width, height as shares of it; None keeps
     /// all of it.
     pub crop: Option<[f64; 4]>,
+    /// 不透明度 of a 画中画, 0–1.
+    pub opacity: f64,
+    /// 入场 / 出场 动画 and how long each takes (seconds).
+    pub anim_in: Anim,
+    pub anim_out: Anim,
+    pub anim_len: f64,
+    /// 调色: 色温 (-1 cool … 1 warm), 锐化 (0–1), 暗角 (0–1), and a LUT (.cube, copied into the project folder).
+    pub temp: f64,
+    pub sharpen: f64,
+    pub vignette: f64,
+    pub lut: Option<PathBuf>,
+    /// 背景填充 behind a picture shown whole (完整显示).
+    pub bg: BgFill,
+}
+
+/// 入场 / 出场 动画: fade, or slide moving left / right / up / down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Anim {
+    #[default]
+    None,
+    Fade,
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// What fills the frame around a picture shown whole.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BgFill {
+    #[default]
+    Blur,
+    Black,
+    White,
 }
 
 impl Default for ClipLook {
@@ -765,6 +801,15 @@ impl Default for ClipLook {
             flip: false,
             turns: 0,
             crop: None,
+            opacity: 1.,
+            anim_in: Anim::None,
+            anim_out: Anim::None,
+            anim_len: 0.5,
+            temp: 0.,
+            sharpen: 0.,
+            vignette: 0.,
+            lut: None,
+            bg: BgFill::Blur,
         }
     }
 }

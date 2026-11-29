@@ -158,6 +158,22 @@ pub struct EditState {
     pub crop: Option<CropEdit>,
     /// 画中画 pictures under the playhead while paused (id, picture), drawn over the main one.
     pub scrub_pips: Vec<(String, Arc<RenderImage>)>,
+    /// Dragging in the player: the selected 画中画 or the main picture.
+    pub pdrag: Option<PlayerDrag>,
+    pub pdrag_moved: bool,
+}
+
+/// A drag in the paused player (one undo step per drag).
+#[derive(Clone, Copy, Debug)]
+pub enum PlayerDrag {
+    /// Move the selected 画中画: pointer start, its centre then, the frame size in px.
+    PipMove { x0: f32, y0: f32, orig: (f64, f64), frame: (f32, f32) },
+    /// Resize it from a corner: the centre in window px and the distance to the pointer at the start.
+    PipScale { cx: f32, cy: f32, d0: f32, orig: f64 },
+    /// Pan the main picture: pointer start, its pan then, and how far the picture overhangs the frame (px).
+    MainPan { x0: f32, y0: f32, orig: (f64, f64), over: (f32, f32) },
+    /// Zoom it from a corner, around the frame's centre.
+    MainZoom { cx: f32, cy: f32, d0: f32, orig: f64 },
 }
 
 /// The 裁剪 dialog: which clip, the rectangle (shares of the shown picture), a fixed shape or free, the
@@ -228,6 +244,8 @@ impl Default for EditState {
             freezing: false,
             crop: None,
             scrub_pips: Vec::new(),
+            pdrag: None,
+            pdrag_moved: false,
             decoders: Default::default(),
         }
     }
@@ -358,6 +376,16 @@ impl AicutApp {
         self.ed.playhead = start + into;
         self.pick_line_for_clip(cx);
         self.request_preview(cx);
+        cx.notify();
+    }
+
+    /// Select clip `i` without moving the playhead (a click on its picture in the player).
+    pub fn select_clip_here(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.ed.sel_clip = Some(i);
+        self.ed.sel_more.clear();
+        self.ed.sel_placed = None;
+        self.ed.sel_text = None;
+        self.ed.sel_transition = None;
         cx.notify();
     }
 
@@ -586,6 +614,77 @@ impl AicutApp {
             }
         });
         self.request_preview(cx);
+    }
+
+    /// A drag starts in the paused player (one undo step for the whole drag).
+    pub fn start_player_drag(&mut self, d: PlayerDrag, cx: &mut Context<Self>) {
+        self.stop_play(cx);
+        let label = match d {
+            PlayerDrag::PipMove { .. } => "移动画中画",
+            PlayerDrag::PipScale { .. } => "调整画中画大小",
+            PlayerDrag::MainPan { .. } => "调整位置",
+            PlayerDrag::MainZoom { .. } => "放大画面",
+        };
+        if let Some(tl) = self.timeline().cloned() {
+            self.ed.history.record(&tl, label);
+        }
+        self.ed.pdrag = Some(d);
+        self.ed.pdrag_moved = false;
+        cx.notify();
+    }
+
+    pub fn player_drag_to(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let Some(d) = self.ed.pdrag else { return };
+        let dist = |cx_: f32, cy_: f32| ((x - cx_).powi(2) + (y - cy_).powi(2)).sqrt();
+        let pip = self.ed.sel_placed.filter(|s| s.0).map(|s| s.1);
+        let clip = self.timeline().and_then(|tl| tlops::clip_at(tl, self.ed.playhead)).map(|(i, _)| i);
+        self.ed.pdrag_moved = true;
+        self.edit_project(cx, |p| {
+            let tl = &mut p.timeline;
+            match d {
+                PlayerDrag::PipMove { x0, y0, orig, frame } => {
+                    if let Some(o) = pip.and_then(|k| tl.overlays.get_mut(k)) {
+                        o.x = (orig.0 + ((x - x0) / frame.0.max(1.)) as f64).clamp(-0.5, 1.5);
+                        o.y = (orig.1 + ((y - y0) / frame.1.max(1.)) as f64).clamp(-0.5, 1.5);
+                    }
+                }
+                PlayerDrag::PipScale { cx: c0, cy: c1, d0, orig } => {
+                    if let Some(o) = pip.and_then(|k| tl.overlays.get_mut(k)) {
+                        o.scale = (orig * (dist(c0, c1) / d0.max(1.)) as f64).clamp(0.05, 2.);
+                    }
+                }
+                PlayerDrag::MainPan { x0, y0, orig, over } => {
+                    if let Some(c) = clip.and_then(|i| tl.clips.get_mut(i)) {
+                        // the picture follows the pointer: its left edge moves (frame − picture) / 2 per unit of pan
+                        if over.0.abs() > 1. {
+                            c.look.pan_x = (orig.0 + ((x - x0) * 2. / over.0) as f64).clamp(-1., 1.);
+                        }
+                        if over.1.abs() > 1. {
+                            c.look.pan_y = (orig.1 + ((y - y0) * 2. / over.1) as f64).clamp(-1., 1.);
+                        }
+                        c.by_ai = false;
+                    }
+                }
+                PlayerDrag::MainZoom { cx: c0, cy: c1, d0, orig } => {
+                    if let Some(c) = clip.and_then(|i| tl.clips.get_mut(i)) {
+                        c.look.zoom = (orig * (dist(c0, c1) / d0.max(1.)) as f64).clamp(1., 3.);
+                        c.by_ai = false;
+                    }
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    pub fn end_player_drag(&mut self, cx: &mut Context<Self>) {
+        if self.ed.pdrag.take().is_none() {
+            return;
+        }
+        if !self.ed.pdrag_moved {
+            self.ed.history.pop_last();
+        }
+        self.request_preview(cx);
+        cx.notify();
     }
 
     /// 封面: a frame of the cut (its time), a picture, or none.
