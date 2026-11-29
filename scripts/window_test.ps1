@@ -165,7 +165,7 @@ try {
   MouseClick @{ X = [int]($c.X + 160 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'project-menu'
-  MouseClick @{ X = [int]($c.X + 300 * $c.S); Y = [int]($c.Y + 300 * $c.S) }   # closes the menu (on 原片回看, now on the left)
+  MouseClick @{ X = [int]($c.X + 600 * $c.S); Y = [int]($c.Y + 300 * $c.S) }   # closes the menu: right of it (x 70–390), on 原片回看 (now on the left, 0–647)
   Start-Sleep -Seconds 1
   # 原片时间线 at the bottom (tracks start at x 132; segment row ~y 760, picture row ~y 800): middle of the file = 12 s
   MouseClick @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 800 * $c.S) }
