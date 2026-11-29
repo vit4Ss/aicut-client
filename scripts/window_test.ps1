@@ -156,6 +156,22 @@ try {
   MouseClick @{ X = [int]($c.X + 160 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'project-menu'
+  # 素材 page: the 原片时间线 at the bottom (default layout at 1440×900: tracks start x 132, segment row ~y 760,
+  # picture row ~y 800). Click the middle of the file, cut there with S, drag the new cut 100 px right, play.
+  MouseClick @{ X = [int]($c.X + 700 * $c.S); Y = [int]($c.Y + 400 * $c.S) }   # closes the menu
+  Start-Sleep -Seconds 1
+  MouseClick @{ X = [int]($c.X + 548 * $c.S); Y = [int]($c.Y + 22 * $c.S) }   # step 1 素材
+  Start-Sleep -Seconds 3
+  MouseClick @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 800 * $c.S) }
+  Start-Sleep -Seconds 1
+  [System.Windows.Forms.SendKeys]::SendWait('s')
+  Start-Sleep -Seconds 2
+  Grab 'source-cut'
+  MouseDrag @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 760 * $c.S) } @{ X = [int]($c.X + 878 * $c.S); Y = [int]($c.Y + 760 * $c.S) }
+  Start-Sleep -Seconds 2
+  [System.Windows.Forms.SendKeys]::SendWait(' ')
+  Start-Sleep -Seconds 3
+  Grab 'source-playing'
 } finally {
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 }
@@ -165,6 +181,10 @@ $log | Select-String 'layout' | ForEach-Object { Write-Host "app: $_" }
 if (-not ($log | Select-String -SimpleMatch 'layout editor: ["player", "material", "props", "timeline"]')) { $failures += 'dragging the 素材 panel onto the player did not swap them' } else { Write-Host 'panel swap: ok' }
 if (-not ($log | Select-String -Pattern 'layout editor resized: left 0\.3[23]')) { $failures += 'dragging the bar did not widen the left column' } else { Write-Host 'bar drag: ok' }
 if (-not ($log | Select-String -SimpleMatch 'project menu')) { $failures += 'clicking the project name did not open the project menu' } else { Write-Host 'project menu: ok' }
+$cuts = @($log | Select-String -Pattern 'segments of .*: (\d+) -> (\d+) \((\w+)\)' | ForEach-Object { , @([int]$_.Matches[0].Groups[1].Value, [int]$_.Matches[0].Groups[2].Value) })
+if (-not ($cuts | Where-Object { $_[1] -eq $_[0] + 1 })) { $failures += 'S on the 原片时间线 did not cut the segment' } else { Write-Host 'source cut (S): ok' }
+if (-not ($cuts | Where-Object { $_[1] -eq $_[0] })) { $failures += 'dragging a cut on the 原片时间线 did not move it' } else { Write-Host 'source cut drag: ok' }
+if (-not ($log | Select-String -SimpleMatch 'source playback: first frame')) { $failures += 'Space on the 素材 page did not play the source' } else { Write-Host 'source playback: ok' }
 
 if ($failures.Count -gt 0) { throw ('window test: ' + ($failures -join '; ')) }
 Write-Host 'window test passed'

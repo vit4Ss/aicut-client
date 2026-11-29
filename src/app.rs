@@ -137,6 +137,8 @@ pub struct AicutApp {
     pub np: crate::project_ops::NewProject,
     /// A bar between workflow panels being dragged (dock.rs).
     pub dock_drag: Option<crate::dock::DockDrag>,
+    /// 素材页 原片回看 / 原片时间线 (source_ops.rs).
+    pub src: crate::source_ops::SourceView,
 }
 
 impl AicutApp {
@@ -164,6 +166,7 @@ impl AicutApp {
             moving_location: false,
             np: Default::default(),
             dock_drag: None,
+            src: Default::default(),
             ed: Default::default(),
             xp: Default::default(),
             rf: Default::default(),
@@ -196,6 +199,13 @@ impl AicutApp {
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
         self.stop_play(cx);
         self.stop_ref_play(cx);
+        self.src_stop(cx);
+        if page == Page::Workflow(Step::Assets) && self.page != page {
+            // 原片回看 starts on the selected segment's picture
+            if let Some(id) = self.sel_segment.clone() {
+                self.src_select(&id, cx);
+            }
+        }
         if page == Page::Workflow(Step::Reference) && self.page != page {
             self.request_ref_still(cx);
         }
@@ -436,7 +446,7 @@ impl Render for AicutApp {
             let h = gpui::Focusable::focus_handle(self.inputs().new_name.read(cx), cx);
             window.focus(&h);
         }
-        let keyboard_page = matches!(self.page, Page::Workflow(Step::Editor | Step::Reference));
+        let keyboard_page = matches!(self.page, Page::Workflow(Step::Assets | Step::Editor | Step::Reference));
         if keyboard_page && self.project.is_some() && self.overlay == Overlay::None && window.focused(cx).is_none() {
             window.focus(&self.editor_focus);
         }

@@ -212,6 +212,7 @@ impl AicutApp {
         self.refresh_projects();
         self.register_old_projects(cx);
         self.kick_lib_analysis(cx);
+        self.src_fill_thumbs(cx);
         self.kick_downloads(cx);
         self.kick_ai_analysis(cx);
         self.refresh_account(cx);
@@ -389,6 +390,8 @@ impl AicutApp {
         self.refresh_projects();
         self.go(Page::Workflow(Step::Assets), cx);
         self.kick_analysis(cx);
+        // segments cut while this project was closed may still need their pictures
+        self.src_fill_thumbs(cx);
     }
 
     /// A project card was clicked: open it, or say its folder is gone and offer to find it again.

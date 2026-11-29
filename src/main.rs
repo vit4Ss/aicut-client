@@ -14,6 +14,7 @@ mod project_ops;
 mod prompt_cut;
 mod reference_ops;
 mod screens;
+mod source_ops;
 mod theme;
 mod update_ops;
 mod ui;
@@ -65,6 +66,7 @@ fn main() {
         widgets::text_input::bind_keys(cx);
         screens::editor_real::bind_keys(cx);
         screens::reference_real::bind_keys(cx);
+        screens::assets_real::bind_keys(cx);
         // `--size 1366x728`: open at another size (CI checks small laptop screens).
         let (w, h) = std::env::args()
             .skip_while(|a| a != "--size")

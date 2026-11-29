@@ -202,8 +202,13 @@ impl AicutApp {
             if let Err(e) = self.store.save_project(p) {
                 log::warn!("save project: {e:#}");
             }
-            if self.sel_segment.is_none() {
-                self.sel_segment = p.assets.iter().flat_map(|a| a.segments.first()).next().map(|s| s.id.clone());
+            // the selected segment may be gone (cut differently): take the one at the playhead, else the first
+            let exists = self.sel_segment.as_ref().is_some_and(|id| p.assets.iter().any(|a| a.segments.iter().any(|s| &s.id == id)));
+            if !exists {
+                let at = self.src.asset.as_ref().and_then(|aid| p.assets.iter().find(|a| &a.id == aid)).and_then(|a| {
+                    crate::core::segments::index_at(&a.segments, self.src.playhead).map(|i| a.segments[i].id.clone())
+                });
+                self.sel_segment = at.or_else(|| p.assets.iter().flat_map(|a| a.segments.first()).next().map(|s| s.id.clone()));
             }
             cx.notify();
         }
@@ -717,7 +722,7 @@ impl AicutApp {
             return self.notify_user("文件找不到了，先重新定位", true, cx);
         }
         let a = &it.asset;
-        let mut p = self.store_free_project(a);
+        let mut p = self.preview_project(a);
         let (start, end) = (start.max(0.), if end > start { end } else { a.duration.max(start + 0.5) });
         p.timeline.clips = vec![crate::core::model::Clip { id: "c".into(), asset_id: a.id.clone(), src_in: start, src_out: end, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None }];
         match crate::core::preview::Playback::start(&tools, &p, 0., 640, 30, true) {
@@ -741,7 +746,7 @@ impl AicutApp {
     }
 
     /// A throwaway project holding one asset, shaped like it (for previews).
-    fn store_free_project(&self, a: &Asset) -> Project {
+    pub fn preview_project(&self, a: &Asset) -> Project {
         use crate::core::model::Aspect;
         let aspect = if a.width > a.height { Aspect::Landscape } else if a.width < a.height { Aspect::Portrait } else { Aspect::Square };
         Project {

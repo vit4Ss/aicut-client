@@ -30,11 +30,20 @@ type Segment struct {
 	Start  float64  `json:"start"`
 	End    float64  `json:"end"`
 	Frames []string `json:"frames"` // base64 JPEG
+	// Times is when each frame is (seconds into the file); required in timeline mode.
+	Times []float64 `json:"times,omitempty"`
 }
 
+// ModeTimeline: the segments are time windows covering the file, and the model decides where the file is
+// cut (docs/后端接口.md §2.1). Without it the client's segments are only described.
+const ModeTimeline = "timeline"
+
 type Request struct {
-	Asset       Asset     `json:"asset"`
-	Segments    []Segment `json:"segments"`
+	Asset    Asset     `json:"asset"`
+	Mode     string    `json:"mode,omitempty"`
+	Segments []Segment `json:"segments"`
+	// Cuts: picture changes the client found (seconds, frame-exact); timeline cuts near one move onto it.
+	Cuts        []float64 `json:"cuts,omitempty"`
 	AudioBase64 string    `json:"audio_base64"`
 }
 
@@ -51,6 +60,9 @@ type Insight struct {
 	Watermark   string   `json:"watermark"`
 	Quality     string   `json:"quality"`
 	Use         string   `json:"use"`
+	// Start and End: in timeline mode, where this segment is in the file.
+	Start *float64 `json:"start,omitempty"`
+	End   *float64 `json:"end,omitempty"`
 }
 
 type Result struct {
@@ -91,6 +103,19 @@ func Validate(r *Request) error {
 		if s.End < s.Start {
 			return fmt.Errorf("片段 %s 的起止时间不对", s.ID)
 		}
+		if r.Mode == ModeTimeline {
+			if len(s.Times) != len(s.Frames) {
+				return fmt.Errorf("片段 %s 的画面和时间对不上", s.ID)
+			}
+			for _, t := range s.Times {
+				if t < s.Start-0.01 || t > s.End+0.01 || math.IsNaN(t) {
+					return fmt.Errorf("片段 %s 的画面时间不在片段里", s.ID)
+				}
+			}
+		}
+	}
+	if r.Mode != "" && r.Mode != ModeTimeline {
+		return errors.New("不认识的分析方式")
 	}
 	return nil
 }
@@ -117,6 +142,9 @@ func Run(ctx context.Context, c *llm.Client, r *Request, o Options) (*Result, er
 		o.Backoff = time.Second
 	}
 	res := &Result{Model: c.Model}
+	if r.Mode == ModeTimeline {
+		return runTimeline(ctx, c, r, o, res)
+	}
 
 	// Speech runs next to the pictures.
 	var lines []llm.Line
@@ -259,7 +287,12 @@ func pick(frames []string, n int) []string {
 const system = "你是短视频剪辑助手，负责看素材片段的画面，给剪辑师写简洁、准确的中文说明。只描述画面里真实看到的东西，不要编造。只输出 JSON，不要输出别的文字。"
 
 const instructions = `下面是视频素材「%s」（%s，共 %.1f 秒）里的 %d 个片段，每个片段给了按时间顺序抽出的几帧画面。请逐个片段写：
-- label：8 到 16 个字的短标题，说清主体和动作，例如「热水沿滤杯绕圈注入」
+` + fieldRules + `
+输出格式：{"segments":[{"id":"…","label":"…","description":"…","tags":["…"],"shot":"…","camera":"…","people":"…","ocr":"…","watermark":"…","quality":"…","use":"…"}]}
+id 必须用下面给出的原样，每个片段都要有。`
+
+// fieldRules: what to write about every segment (both modes).
+const fieldRules = `- label：8 到 16 个字的短标题，说清主体和动作，例如「热水沿滤杯绕圈注入」
 - description：一到两句话，写主体、动作、场景、光线、景别和运镜
 - tags：3 到 8 个关键词（物体、动作、场景、风格）
 - shot：景别，只能是 远景、全景、中景、近景、特写 之一
@@ -268,10 +301,7 @@ const instructions = `下面是视频素材「%s」（%s，共 %.1f 秒）里的
 - ocr：画面里能看清的文字（字幕、包装上的字），看不清或没有就写空字符串
 - watermark：水印、台标或 Logo 及位置，例如「右下角 抖音水印」，没有就写空字符串
 - quality：画质，只能是 清晰、模糊、抖动、过暗 之一
-- use：用途建议，只能是 开场、产品特写、使用场景、空镜、收尾 之一
-
-输出格式：{"segments":[{"id":"…","label":"…","description":"…","tags":["…"],"shot":"…","camera":"…","people":"…","ocr":"…","watermark":"…","quality":"…","use":"…"}]}
-id 必须用下面给出的原样，每个片段都要有。`
+- use：用途建议，只能是 开场、产品特写、使用场景、空镜、收尾 之一`
 
 func describe(ctx context.Context, c *llm.Client, a Asset, segs []Segment) (map[string]Insight, error) {
 	size := "画面尺寸未知"

@@ -6,6 +6,7 @@ pub mod library;
 pub mod media;
 pub mod render;
 pub mod search;
+pub mod segments;
 pub mod model;
 pub mod preview;
 pub mod reference;

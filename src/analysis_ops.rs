@@ -54,6 +54,47 @@ pub fn with_extracts(p: &crate::core::model::Project) -> crate::core::model::Pro
 }
 
 /// Store an analysis result with the item.
+/// Segments from an AI timeline answer: where the AI cut, what it wrote; laid end to end over the file.
+/// An older server answers per window (no times): then the windows we sent become the segments.
+pub fn timeline_segments(asset_id: &str, duration: f64, r: &AnalyzeSegmentsResponse, windows: &[(String, f64, f64)]) -> Vec<crate::core::model::Segment> {
+    use crate::core::model::Segment;
+    let seg = |x: &crate::ai::types::SegmentInsight, a: f64, b: f64| Segment {
+        id: new_id("s"),
+        asset_id: asset_id.to_string(),
+        start: a,
+        end: b,
+        label: if x.label.trim().is_empty() { "片段".into() } else { x.label.trim().to_string() },
+        tags: x.tags.clone(),
+        thumb: None,
+        description: x.description.trim().to_string(),
+        shot: x.shot.clone(),
+        camera: x.camera.clone(),
+        people: x.people.clone(),
+        ocr: x.ocr.clone(),
+        watermark: x.watermark.clone(),
+        quality: x.quality.clone(),
+        use_hint: x.use_hint.clone(),
+        transcript: x.transcript.clone().unwrap_or_default(),
+    };
+    let mut v: Vec<Segment> = r.segments.iter().filter_map(|x| Some(seg(x, x.start?, x.end?))).filter(|s| s.end > s.start).collect();
+    if v.is_empty() {
+        v = windows.iter().filter_map(|(id, a, b)| r.segments.iter().find(|x| &x.id == id).map(|x| seg(x, *a, *b))).collect();
+    }
+    v.sort_by(|a, b| a.start.total_cmp(&b.start));
+    if let Some(f) = v.first_mut() {
+        f.start = 0.;
+    }
+    for i in 0..v.len().saturating_sub(1) {
+        let next = v[i + 1].start;
+        v[i].end = next;
+    }
+    if let Some(l) = v.last_mut() {
+        l.end = duration;
+    }
+    v.retain(|s| s.end > s.start);
+    v
+}
+
 pub fn apply_insights(it: &mut LibItem, r: &AnalyzeSegmentsResponse) {
     for s in it.asset.segments.iter_mut() {
         let Some(x) = r.segments.iter().find(|x| x.id == s.id) else { continue };
@@ -176,17 +217,26 @@ impl AicutApp {
         });
         self.lib_update(&item_id, cx, |it| it.ai = AiState::Running(0.02));
         let work = self.store.cache_dir.join("upload").join(&item_id);
+        let cache = self.store.asset_cache(&item_id);
+        // a video nobody cut by hand: the AI decides the cuts (timeline); otherwise it only describes the segments
+        let timeline = it.asset.kind == AssetKind::Video && it.asset.cut_by != crate::core::model::CutBy::Hand;
         let progress = Arc::new(Mutex::new(0f32));
-        let result: Arc<Mutex<Option<Result<AnalyzeSegmentsResponse, String>>>> = Arc::new(Mutex::new(None));
+        type Outcome = Result<(AnalyzeSegmentsResponse, Vec<(String, f64, f64)>), String>;
+        let result: Arc<Mutex<Option<Outcome>>> = Arc::new(Mutex::new(None));
         {
             let (progress, result) = (progress.clone(), result.clone());
             let asset = it.asset.clone();
             cx.background_executor()
                 .spawn(async move {
                     let r = (|| {
-                        let req = crate::core::media::analysis_request(&tools, &asset, &work, &|p| *progress.lock().unwrap() = 0.5 * p).map_err(|e| format!("{e:#}"))?;
+                        let set = |p: f32| *progress.lock().unwrap() = 0.5 * p;
+                        let (req, windows) = if timeline {
+                            crate::core::media::timeline_request(&tools, &asset, &cache, &work, &set).map_err(|e| format!("{e:#}"))?
+                        } else {
+                            (crate::core::media::analysis_request(&tools, &asset, &work, &set).map_err(|e| format!("{e:#}"))?, Vec::new())
+                        };
                         *progress.lock().unwrap() = 0.6;
-                        remote.analyze_segments(&req).map_err(|e| e.to_string())
+                        remote.analyze_segments(&req).map(|r| (r, windows)).map_err(|e| e.to_string())
                     })();
                     std::fs::remove_dir_all(&work).ok();
                     *result.lock().unwrap() = Some(r);
@@ -216,14 +266,35 @@ impl AicutApp {
             };
             this.update(cx, |app, cx| {
                 match outcome {
-                    Ok(r) => {
-                        let n = r.segments.len();
+                    Ok((r, windows)) => {
                         let used = r.credits_used;
-                        app.lib_update(&item_id, cx, |it| apply_insights(it, &r));
+                        let cut = timeline.then(|| app.lib.get(&item_id).map(|it| (it.asset.segments.clone(), timeline_segments(&item_id, it.asset.duration, &r, &windows)))).flatten();
+                        let n = match cut {
+                            Some((old, segs)) if !segs.is_empty() => {
+                                // the AI's cuts replace the segments; the project's 必用镜头 and 参考片 fills follow
+                                let n = segs.len();
+                                let map = crate::core::segments::remap(&old, &segs);
+                                app.lib_update(&item_id, cx, |it| {
+                                    it.asset.segments = segs;
+                                    it.asset.cut_by = crate::core::model::CutBy::Ai;
+                                    it.summary = r.summary.trim().to_string();
+                                    it.transcript = r.transcript.iter().map(|l| Line { start: l.start, end: l.end, text: l.text.clone() }).collect();
+                                    it.ai = AiState::Done;
+                                    it.ai_credits = r.credits_used.max(0) as u32;
+                                });
+                                app.remap_project_refs(&map, cx);
+                                app.src_fill_thumbs(cx);
+                                n
+                            }
+                            _ => {
+                                app.lib_update(&item_id, cx, |it| apply_insights(it, &r));
+                                r.segments.len()
+                            }
+                        };
                         app.edit_task(&tid, |t| {
                             t.finish(TaskState::Done);
                             t.credits_used = used;
-                            t.detail = format!("分析了 {n} 个片段");
+                            t.detail = if timeline { format!("AI 切成了 {n} 段") } else { format!("分析了 {n} 个片段") };
                         });
                     }
                     Err(e) => {
@@ -475,6 +546,34 @@ mod tests {
     use crate::core::model::Segment;
 
     #[test]
+    fn timeline_answers_become_segments() {
+        let x = |id: &str, label: &str, a: Option<f64>, b: Option<f64>| SegmentInsight {
+            id: id.into(),
+            label: label.into(),
+            description: String::new(),
+            tags: vec![],
+            transcript: None,
+            shot: "近景".into(),
+            camera: String::new(),
+            people: String::new(),
+            ocr: String::new(),
+            watermark: String::new(),
+            quality: String::new(),
+            use_hint: String::new(),
+            start: a,
+            end: b,
+        };
+        let r = AnalyzeSegmentsResponse { segments: vec![x("t002", "注水", Some(3.2), Some(9.)), x("t001", "远山", Some(0.1), Some(3.2)), x("t003", "收纳", Some(9.), Some(14.))], ..Default::default() };
+        let s = timeline_segments("a1", 15., &r, &[]);
+        assert_eq!(s.iter().map(|s| (s.start, s.end, s.label.as_str())).collect::<Vec<_>>(), [(0., 3.2, "远山"), (3.2, 9., "注水"), (9., 15., "收纳")]);
+        assert!(s.iter().all(|s| s.asset_id == "a1" && s.shot == "近景"));
+        // an older server: one answer per window, no times
+        let old = AnalyzeSegmentsResponse { segments: vec![x("w1", "开场", None, None), x("w2", "倒水", None, None)], ..Default::default() };
+        let s = timeline_segments("a1", 20., &old, &[("w1".into(), 0., 12.), ("w2".into(), 12., 20.)]);
+        assert_eq!(s.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>(), [(0., 12.), (12., 20.)]);
+    }
+
+    #[test]
     fn extracts_become_pinned_segments() {
         let d = tempfile::tempdir().unwrap();
         let s = crate::core::store::Store::at(d.path().join("P"), d.path().join("c"), d.path().join("s.json"));
@@ -522,6 +621,8 @@ mod tests {
                 watermark: String::new(),
                 quality: "清晰".into(),
                 use_hint: "产品特写".into(),
+                start: None,
+                end: None,
             }],
             summary: "户外营地手冲咖啡全过程".into(),
             transcript: vec![TranscriptLine { start: 3.2, end: 5.0, text: "水温九十二度".into() }],

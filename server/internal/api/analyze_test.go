@@ -15,6 +15,7 @@ import (
 )
 
 var segIDRe = regexp.MustCompile(`片段 id=([^，]+)，`)
+var winRe = regexp.MustCompile(`窗口 id=([^，]+)，([0-9.]+)–([0-9.]+) 秒`)
 var cutSegRe = regexp.MustCompile(`(s\d+) \| `)
 
 // fakeModel answers like an OpenAI-compatible service, a little sloppily (fences, numbers, free words).
@@ -67,6 +68,22 @@ func fakeModel(t *testing.T, calls *atomic.Int32) *httptest.Server {
 			}
 			if !strings.HasPrefix(last, "[") { // the summary: plain text
 				reply("户外手冲咖啡的全过程，适合剪成产品使用场景短片。")
+				return
+			}
+			if strings.Contains(last, "时间窗口") { // timeline mode: w1 one piece, w2 continues it then cuts at 13.4, w3 new
+				var ws []string
+				for _, m := range winRe.FindAllStringSubmatch(last, -1) {
+					piece := func(start, label string) string {
+						return fmt.Sprintf(`{"start": %s, "label": %q, "description": "画面。", "tags": ["咖啡"], "shot": "近景", "camera": "固定", "people": "无", "ocr": "", "watermark": "", "quality": "清晰", "use": "使用场景"}`, start, label)
+					}
+					switch m[1] {
+					case "w2":
+						ws = append(ws, fmt.Sprintf(`{"id": "w2", "continues": true, "parts": [%s, %s]}`, piece(m[2], "注水"), piece("13.4", "收纳")))
+					default:
+						ws = append(ws, fmt.Sprintf(`{"id": %q, "continues": false, "parts": [%s]}`, m[1], piece(m[2], "镜头 "+m[1])))
+					}
+				}
+				reply(`{"windows": [` + strings.Join(ws, ",") + `]}`)
 				return
 			}
 			if strings.Contains(last, "boom") {
@@ -188,6 +205,46 @@ func TestAnalyzeSegments(t *testing.T) {
 	bad["segments"].([]map[string]any)[1]["id"] = "s00"
 	if st := e.do("POST", "/v1/analyze/segments", bad, &er); st != http.StatusBadRequest {
 		t.Fatalf("duplicate ids: %d", st)
+	}
+
+	// Timeline mode: the model decides the cuts. Windows 0–8, 8–16, 16–20; the picture change at 13.1 s
+	// pulls the model's 13.4 cut onto it; w2 continues w1's shot.
+	win := func(id string, start, end float64, times ...float64) map[string]any {
+		var frames []string
+		for range times {
+			frames = append(frames, "aGVsbG8=")
+		}
+		return map[string]any{"id": id, "start": start, "end": end, "frames": frames, "times": times}
+	}
+	tl := map[string]any{"asset": map[string]any{"name": "整条.mp4", "duration": 20, "width": 1920, "height": 1080}, "mode": "timeline",
+		"segments": []any{win("w1", 0, 8, 1, 4, 7), win("w2", 8, 16, 9, 12, 15), win("w3", 16, 20, 17, 19)}, "cuts": []float64{13.1}}
+	var tr struct {
+		Segments []struct {
+			ID, Label  string
+			Start, End *float64
+		}
+	}
+	if st := e.do("POST", "/v1/analyze/segments", tl, &tr); st != http.StatusOK {
+		t.Fatalf("timeline: %d", st)
+	}
+	type cut struct {
+		s, e float64
+		l    string
+	}
+	var got []cut
+	for _, s := range tr.Segments {
+		if s.Start == nil || s.End == nil {
+			t.Fatalf("timeline segments carry start and end: %+v", tr.Segments)
+		}
+		got = append(got, cut{*s.Start, *s.End, s.Label})
+	}
+	want := []cut{{0, 13.1, "镜头 w1"}, {13.1, 16, "收纳"}, {16, 20, "镜头 w3"}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("timeline cuts %v, want %v", got, want)
+	}
+	tl["segments"] = []any{map[string]any{"id": "w1", "start": 0, "end": 8, "frames": []string{"aGVsbG8="}, "times": []float64{1, 2}}}
+	if st := e.do("POST", "/v1/analyze/segments", tl, &er); st != http.StatusBadRequest {
+		t.Fatalf("frames and times must match: %d", st)
 	}
 }
 

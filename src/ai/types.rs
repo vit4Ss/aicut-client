@@ -26,7 +26,14 @@ pub struct Account {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AnalyzeSegmentsRequest {
     pub asset: AssetInfo,
+    /// "timeline": `segments` are time windows covering the file and the AI decides where to cut
+    /// (docs/后端接口.md §2.1); absent: the segments are only described.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     pub segments: Vec<SegmentFrames>,
+    /// Timeline mode: picture changes found on import (cuts near one land on it, frame-exact).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<f64>,
     /// Low-bitrate mono audio of the whole file (base64 m4a), for speech transcription. Omitted when silent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_base64: Option<String>,
@@ -47,6 +54,9 @@ pub struct SegmentFrames {
     pub end: f64,
     /// JPEG frames, base64, long side 512 px: start, middle and end, plus one every 2 s in long segments.
     pub frames: Vec<String>,
+    /// Timeline mode: when each frame is (seconds into the file).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub times: Vec<f64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -105,6 +115,11 @@ pub struct SegmentInsight {
     /// 用途建议: 开场 / 产品特写 / 使用场景 / 空镜 / 收尾
     #[serde(default, rename = "use")]
     pub use_hint: String,
+    /// Timeline mode: where the AI put this segment in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
 }
 
 // ---------------------------------------------------------------- 初剪规划

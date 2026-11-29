@@ -255,6 +255,43 @@ pub struct Asset {
     /// The library owns the analysis; the project keeps a copy that is refreshed when the project opens.
     #[serde(default)]
     pub lib: Option<String>,
+    /// Shot changes found on import (seconds): frame-exact for short videos, at keyframes for long ones.
+    /// Nothing is cut at import; these are where 「按画面变化自动切」 cuts, what AI analysis aligns its cuts
+    /// to, and where boundaries snap on the 原片时间线.
+    #[serde(default)]
+    pub cuts: Vec<f64>,
+    /// How the segments came about (older imports were cut by picture changes).
+    #[serde(default = "CutBy::legacy")]
+    pub cut_by: CutBy,
+}
+
+/// How an asset's segments were made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CutBy {
+    /// Not cut: one segment, the whole file (what an import gives).
+    #[default]
+    Whole,
+    /// 按画面变化自动切 (local).
+    Scene,
+    /// AI analysis chose the segments.
+    Ai,
+    /// Cut by hand on the 原片时间线.
+    Hand,
+}
+
+impl CutBy {
+    fn legacy() -> Self {
+        CutBy::Scene
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CutBy::Whole => "整条，未切分",
+            CutBy::Scene => "按画面变化切分",
+            CutBy::Ai => "AI 切分",
+            CutBy::Hand => "手动切分",
+        }
+    }
 }
 
 impl Asset {

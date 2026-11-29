@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 use anyhow::{anyhow, bail, Context as _, Result};
 use serde_json::Value;
 
-use super::model::{new_id, Asset, AssetKind, AssetStatus, Segment};
+use super::model::{new_id, Asset, AssetKind, AssetStatus, CutBy, Segment};
 
 /// Seconds an imported still image lasts by default.
 pub const IMAGE_SECONDS: f64 = 3.0;
@@ -22,6 +22,9 @@ const KEYFRAME_ANALYSIS_FROM: f64 = 300.;
 /// About the most segments one video gets: longer videos get longer segments (a two-hour video would
 /// otherwise make ~900).
 const MAX_SEGMENTS: f64 = 240.;
+/// scdet threshold (0–100) between consecutive keyframes. Keyframes are seconds apart, so a real shot change
+/// scores 25–35 and frames of one shot stay well under 10; only candidates, so better one too many than missed.
+const KEYFRAME_SCENE_THRESHOLD: f64 = 15.;
 
 #[derive(Clone, Debug)]
 pub struct Tools {
@@ -231,6 +234,49 @@ pub fn detect_scenes_with(tools: &Tools, input: &Path, duration: f64, progress: 
     Ok(parse_showinfo_times(&log))
 }
 
+/// The one segment of a file nobody cut yet.
+pub fn whole_segment(a: &Asset) -> Segment {
+    Segment {
+        id: new_id("s"),
+        asset_id: a.id.clone(),
+        start: 0.,
+        end: a.duration,
+        label: "整条素材".into(),
+        thumb: a.poster.clone(),
+        ..Default::default()
+    }
+}
+
+/// keyframes/index.json: the keyframe pictures' times, in file order.
+fn write_keyframe_index(dir: &Path, frames: &[(f64, PathBuf)]) -> Result<()> {
+    let list: Vec<(f64, String)> = frames.iter().map(|(t, p)| (*t, p.file_name().unwrap_or_default().to_string_lossy().into_owned())).collect();
+    std::fs::write(dir.join("index.json"), serde_json::to_vec(&list)?)?;
+    Ok(())
+}
+
+/// The keyframe pictures kept for a long video (empty for short ones).
+pub fn keyframe_index(cache: &Path) -> Vec<(f64, PathBuf)> {
+    let dir = cache.join("keyframes");
+    let Ok(b) = std::fs::read(dir.join("index.json")) else { return Vec::new() };
+    let list: Vec<(f64, String)> = serde_json::from_slice(&b).unwrap_or_default();
+    list.into_iter().map(|(t, f)| (t, dir.join(f))).filter(|(_, p)| p.is_file()).collect()
+}
+
+/// A picture for a segment `a..b`: a kept keyframe picture inside it, else one taken from the file.
+pub fn segment_thumb(tools: &Tools, asset: &Asset, cache: &Path, keyframes: &[(f64, PathBuf)], a: f64, b: f64) -> Option<PathBuf> {
+    if asset.kind == AssetKind::Image {
+        return asset.poster.clone();
+    }
+    if let Some(k) = keyframe_for(keyframes, a, b).filter(|_| keyframes.iter().any(|(t, _)| *t >= a - 0.05 && *t < b)) {
+        return Some(k);
+    }
+    let out = cache.join("segments").join(format!("{:010}_{:010}.jpg", (a * 1000.) as u64, (b * 1000.) as u64));
+    if out.is_file() {
+        return Some(out);
+    }
+    extract_frame(tools, &asset.path, (a + b) / 2., 320, &out).ok().map(|_| out)
+}
+
 /// Long videos: one pass over the keyframes only. Returns the shot changes (scdet) and a small picture of
 /// every keyframe with its time, saved in `dir` as kf_00001.jpg…
 pub fn keyframe_pass(tools: &Tools, input: &Path, dir: &Path, duration: f64, progress: &dyn Fn(f32)) -> Result<(Vec<f64>, Vec<(f64, PathBuf)>)> {
@@ -243,7 +289,7 @@ pub fn keyframe_pass(tools: &Tools, input: &Path, dir: &Path, duration: f64, pro
     let mut c = command(&tools.ffmpeg);
     c.args(["-hide_banner", "-nostats", "-progress", "pipe:1", "-skip_frame", "nokey", "-i"])
         .arg(input)
-        .args(["-an", "-sn", "-dn", "-vf", &format!("scale=320:-2,scdet=threshold={},showinfo", SCENE_THRESHOLD * 100.), "-fps_mode", "passthrough", "-q:v", "5"])
+        .args(["-an", "-sn", "-dn", "-vf", &format!("scale=320:-2,scdet=threshold={KEYFRAME_SCENE_THRESHOLD},showinfo"), "-fps_mode", "passthrough", "-q:v", "5"])
         .arg(dir.join("kf_%05d.jpg"));
     let log = run_with_progress(c, duration, progress)?;
     Ok(parse_keyframe_log(&log, dir))
@@ -290,8 +336,32 @@ fn parse_showinfo_times(stderr: &str) -> Vec<f64> {
         .collect()
 }
 
+/// One piece per shot: cut at every picture change, pieces shorter than a second join the previous one.
+/// Long shots stay whole (「按画面变化自动切」).
+pub fn ranges_at_cuts(duration: f64, cuts: &[f64]) -> Vec<(f64, f64)> {
+    if duration <= 0. {
+        return Vec::new();
+    }
+    let mut bounds: Vec<f64> = std::iter::once(0.)
+        .chain(cuts.iter().copied().filter(|&c| c > 0.05 && c < duration - 0.05))
+        .chain(std::iter::once(duration))
+        .collect();
+    bounds.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    bounds.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for w in bounds.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        match merged.last_mut() {
+            Some(last) if b - a < MIN_SEGMENT || last.1 - last.0 < MIN_SEGMENT => last.1 = b,
+            _ => merged.push((a, b)),
+        }
+    }
+    merged
+}
+
 /// Turn cut points into segments of 1–8 s (longer for very long videos, so there are at most about
 /// `MAX_SEGMENTS`): short pieces merge into the previous one, long ones are split evenly.
+#[allow(dead_code)]
 pub fn segments_from_cuts(duration: f64, cuts: &[f64]) -> Vec<(f64, f64)> {
     // long pieces are cut into ~5/8 of the longest length; keep the count near MAX_SEGMENTS
     let max_len = MAX_SEGMENT.max(duration / (MAX_SEGMENTS * 0.625));
@@ -428,32 +498,15 @@ pub fn analyze(tools: &Tools, mut asset: Asset, cache: &Path, progress: &dyn Fn(
                     })
                     .collect();
             }
-            let ranges = segments_from_cuts(d, &cuts);
-            let total = ranges.len().max(1);
-            asset.segments = ranges
-                .into_iter()
-                .enumerate()
-                .map(|(i, (a, b))| {
-                    let thumb = match keyframe_for(&keyframes, a, b) {
-                        Some(k) => Some(k),
-                        None => {
-                            let t = cache.join(format!("seg_{i:03}.jpg"));
-                            extract_frame(tools, &path, (a + b) / 2., 320, &t).is_ok().then_some(t)
-                        }
-                    };
-                    progress(0.9 + 0.1 * (i + 1) as f32 / total as f32);
-                    Segment { id: new_id("s"), asset_id: asset.id.clone(), start: a, end: b, label: format!("片段 {}", i + 1), thumb, ..Default::default() }
-                })
-                .collect();
+            // Nothing is cut here: the whole file is one segment until AI analysis (or the user) cuts it.
+            asset.cuts = cuts;
+            asset.cut_by = CutBy::Whole;
+            asset.segments = vec![whole_segment(&asset)];
             if long {
-                // keep only the keyframe pictures something shows
-                let used: std::collections::HashSet<PathBuf> = asset.segments.iter().filter_map(|s| s.thumb.clone()).chain(asset.filmstrip.iter().cloned()).collect();
-                for (_, k) in &keyframes {
-                    if !used.contains(k) {
-                        std::fs::remove_file(k).ok();
-                    }
-                }
+                // the keyframe pictures stay: thumbnails for the segments cut later, and the timeline's filmstrip
+                write_keyframe_index(&cache.join("keyframes"), &keyframes).ok();
             }
+            progress(1.0);
         }
     }
     asset.status = AssetStatus::Ready;
@@ -503,20 +556,136 @@ pub fn analysis_request(tools: &Tools, asset: &Asset, work: &Path, progress: &dy
         if frames.is_empty() {
             bail!("取不到「{}」的画面", s.label);
         }
-        segments.push(SegmentFrames { id: s.id.clone(), start: s.start, end: s.end, frames });
+        segments.push(SegmentFrames { id: s.id.clone(), start: s.start, end: s.end, frames, times: Vec::new() });
         progress(0.8 * (i + 1) as f32 / total as f32);
     }
-    let mut audio_base64 = None;
-    if asset.has_audio && asset.kind != AssetKind::Image {
-        let out = work.join("audio.m4a");
-        let mut c = command(&tools.ffmpeg);
-        c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(&asset.path).args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "24k"]).arg(&out);
-        if run(c).is_ok() && out.is_file() {
-            audio_base64 = Some(b64(&out)?);
+    let audio_base64 = speech_audio(tools, asset, work)?;
+    progress(1.);
+    Ok(AnalyzeSegmentsRequest {
+        asset: AssetInfo { name: asset.name.clone(), duration: asset.duration, width: asset.width, height: asset.height },
+        mode: None,
+        segments,
+        cuts: Vec::new(),
+        audio_base64,
+    })
+}
+
+/// The sound as 16 kHz mono AAC, base64 (for speech recognition); None when there is none.
+fn speech_audio(tools: &Tools, asset: &Asset, work: &Path) -> Result<Option<String>> {
+    use base64::Engine as _;
+    if !asset.has_audio || asset.kind == AssetKind::Image {
+        return Ok(None);
+    }
+    let out = work.join("audio.m4a");
+    let mut c = command(&tools.ffmpeg);
+    c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(&asset.path).args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "24k"]).arg(&out);
+    if run(c).is_ok() && out.is_file() {
+        return Ok(Some(base64::engine::general_purpose::STANDARD.encode(std::fs::read(&out)?)));
+    }
+    Ok(None)
+}
+
+/// Most frames in one time window of an AI timeline analysis.
+const WINDOW_FRAMES: usize = 6;
+
+/// Time windows for AI timeline analysis, covering the whole file: shots (cut at the picture changes found on
+/// import) grouped up to about `duration / 120` seconds (at least 10), long shots split; each with the times
+/// of the frames to show — at least one in every shot it holds.
+pub fn timeline_windows(duration: f64, cuts: &[f64]) -> Vec<(f64, f64, Vec<f64>)> {
+    if duration <= 0. {
+        return Vec::new();
+    }
+    let max_len = (duration / 120.).max(10.);
+    let mut pieces: Vec<(f64, f64)> = Vec::new();
+    for (a, b) in ranges_at_cuts(duration, cuts) {
+        let n = ((b - a) / max_len).ceil().max(1.) as usize;
+        let step = (b - a) / n as f64;
+        for i in 0..n {
+            pieces.push((a + step * i as f64, if i + 1 == n { b } else { a + step * (i + 1) as f64 }));
         }
     }
+    let mut groups: Vec<Vec<(f64, f64)>> = Vec::new();
+    for p in pieces {
+        match groups.last_mut() {
+            Some(g) if p.1 - g[0].0 <= max_len + 1e-9 => g.push(p),
+            _ => groups.push(vec![p]),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|g| {
+            let (a, b) = (g[0].0, g[g.len() - 1].1);
+            let mut times: Vec<f64> = if g.len() >= WINDOW_FRAMES {
+                // many short shots: the middles of WINDOW_FRAMES of them, spread out
+                (0..WINDOW_FRAMES).map(|i| g[i * (g.len() - 1) / (WINDOW_FRAMES - 1)]).map(|(x, y)| (x + y) / 2.).collect()
+            } else {
+                // a frame per shot, more for the longer ones
+                let len = b - a;
+                g.iter()
+                    .flat_map(|(x, y)| {
+                        let k = (((y - x) / len) * WINDOW_FRAMES as f64).round().max(1.) as usize;
+                        (0..k).map(move |i| x + (y - x) * (i as f64 + 0.5) / k as f64)
+                    })
+                    .collect()
+            };
+            times.truncate(WINDOW_FRAMES);
+            (a, b, times)
+        })
+        .collect()
+}
+
+/// What AI timeline analysis uploads: the whole file as time windows with frames at known times (kept keyframe
+/// pictures for long videos, otherwise taken from the file; long side 512 px), the picture changes and the
+/// sound. Returns the windows too (id, start, end).
+pub fn timeline_request(tools: &Tools, asset: &Asset, cache: &Path, work: &Path, progress: &dyn Fn(f32)) -> Result<(crate::ai::types::AnalyzeSegmentsRequest, Vec<(String, f64, f64)>)> {
+    use base64::Engine as _;
+    use crate::ai::types::{AnalyzeSegmentsRequest, AssetInfo, SegmentFrames};
+    let b64 = |p: &Path| -> Result<String> { Ok(base64::engine::general_purpose::STANDARD.encode(std::fs::read(p)?)) };
+    std::fs::create_dir_all(work)?;
+    let width = if asset.height > asset.width && asset.height > 0 { (512 * asset.width / asset.height).max(64) / 2 * 2 } else { 512 };
+    let kf = keyframe_index(cache);
+    let wins = timeline_windows(asset.duration, &asset.cuts);
+    let total = wins.len().max(1);
+    let mut segments = Vec::new();
+    let mut ranges = Vec::new();
+    for (i, (a, b, times)) in wins.into_iter().enumerate() {
+        let mut frames = Vec::new();
+        let mut at = Vec::new();
+        for t in times {
+            // a kept keyframe picture inside the window, nearest the wanted time
+            let k = kf.iter().filter(|(kt, _)| *kt >= a && *kt < b && !at.contains(kt)).min_by(|x, y| (x.0 - t).abs().total_cmp(&(y.0 - t).abs()));
+            if let Some((kt, f)) = k {
+                frames.push(b64(f)?);
+                at.push(*kt);
+                continue;
+            }
+            let f = work.join(format!("w{i:03}_{}.jpg", at.len()));
+            if extract_frame(tools, &asset.path, t, width, &f).is_ok() {
+                frames.push(b64(&f)?);
+                at.push(t);
+            }
+        }
+        if frames.is_empty() {
+            bail!("取不到 {:.1}–{:.1} 秒的画面", a, b);
+        }
+        // the server wants the times in order
+        let mut paired: Vec<(f64, String)> = at.into_iter().zip(frames).collect();
+        paired.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let id = format!("w{}", i + 1);
+        ranges.push((id.clone(), a, b));
+        segments.push(SegmentFrames { id, start: a, end: b, times: paired.iter().map(|p| p.0).collect(), frames: paired.into_iter().map(|p| p.1).collect() });
+        progress(0.8 * (i + 1) as f32 / total as f32);
+    }
+    let audio_base64 = speech_audio(tools, asset, work)?;
     progress(1.);
-    Ok(AnalyzeSegmentsRequest { asset: AssetInfo { name: asset.name.clone(), duration: asset.duration, width: asset.width, height: asset.height }, segments, audio_base64 })
+    let req = AnalyzeSegmentsRequest {
+        asset: AssetInfo { name: asset.name.clone(), duration: asset.duration, width: asset.width, height: asset.height },
+        mode: Some("timeline".into()),
+        segments,
+        cuts: asset.cuts.clone(),
+        audio_base64,
+    };
+    Ok((req, ranges))
 }
 
 /// A fresh asset record for a file the user just imported.
@@ -540,6 +709,8 @@ pub fn new_asset(path: &Path) -> Result<Asset> {
         segments: Vec::new(),
         ai: false,
         lib: None,
+        cuts: Vec::new(),
+        cut_by: Default::default(),
     })
 }
 
@@ -608,6 +779,37 @@ mod tests {
     }
 
     #[test]
+    fn timeline_windows_cover_the_file() {
+        // a 60 s file with shots at 0–4, 4–30, 30–31.5, 31.5–60
+        let w = timeline_windows(60., &[4., 30., 31.5]);
+        assert_eq!(w[0].0, 0.);
+        assert_eq!(w.last().unwrap().1, 60.);
+        for p in w.windows(2) {
+            assert!((p[0].1 - p[1].0).abs() < 1e-9, "contiguous");
+        }
+        for (a, b, times) in &w {
+            assert!(b - a <= 10. + 1e-9, "windows of at most 10 s here: {a}–{b}");
+            assert!(!times.is_empty() && times.len() <= WINDOW_FRAMES);
+            assert!(times.iter().all(|t| t >= a && t < b));
+            assert!(times.windows(2).all(|p| p[0] < p[1]));
+        }
+        // every shot has a frame
+        for (x, y) in ranges_at_cuts(60., &[4., 30., 31.5]) {
+            assert!(w.iter().flat_map(|(_, _, t)| t.iter()).any(|t| *t >= x && *t < y), "shot {x}–{y} unseen");
+        }
+        // two hours: about 120 windows
+        let long = timeline_windows(7200., &[]);
+        assert!(long.len() >= 115 && long.len() <= 125, "{}", long.len());
+    }
+
+    #[test]
+    fn auto_cut_follows_picture_changes_only() {
+        assert_eq!(ranges_at_cuts(600., &[200., 400.]), vec![(0., 200.), (200., 400.), (400., 600.)]);
+        assert_eq!(ranges_at_cuts(10., &[0.5, 5., 5.4]), vec![(0., 5.4), (5.4, 10.)], "pieces under a second join the previous one");
+        assert_eq!(ranges_at_cuts(10., &[]), vec![(0., 10.)]);
+    }
+
+    #[test]
     fn long_videos_get_fewer_longer_segments() {
         let s = segments_from_cuts(7200., &[600., 3600.]);
         assert!(s.len() <= MAX_SEGMENTS as usize + 10 && s.len() >= 200, "{}", s.len());
@@ -654,16 +856,18 @@ mod tests {
         let a = analyze(&tools, crate::core::media::new_asset(&src).unwrap(), &d.path().join("cache"), &|p| steps.lock().unwrap().push(p)).unwrap();
         let took = started.elapsed();
         assert!((a.duration - 320.).abs() < 1.);
-        assert!(a.segments.iter().any(|s| (s.start - 160.).abs() < 0.6), "the cut at 160 s: {:?}", a.segments.iter().map(|s| s.start).collect::<Vec<_>>());
-        assert!(a.segments.iter().all(|s| s.thumb.as_ref().is_some_and(|t| t.is_file())), "every segment has a picture");
+        assert!(a.cuts.iter().any(|c| (c - 160.).abs() < 0.6), "the picture change at 160 s: {:?}", a.cuts);
+        assert_eq!(a.segments.len(), 1, "not cut on import");
+        // the keyframe pictures stay for later cuts: a segment cut later gets one without decoding
+        let kf = keyframe_index(&d.path().join("cache"));
+        assert!(kf.len() >= 30, "{}", kf.len());
+        let thumb = segment_thumb(&tools, &a, &d.path().join("cache"), &kf, 100., 140.).unwrap();
+        assert!(thumb.starts_with(d.path().join("cache").join("keyframes")), "{thumb:?}");
         assert_eq!(a.filmstrip.len(), FILMSTRIP_FRAMES);
         assert!(a.waveform.is_some());
         let steps = steps.into_inner().unwrap();
         assert!(steps.iter().filter(|p| **p > 0.55 && **p < 0.9).count() >= 1, "progress moves while it reads the video: {steps:?}");
         assert!(steps.windows(2).all(|w| w[1] >= w[0] - 1e-6), "progress only goes forward");
-        // unused keyframe pictures are cleaned up
-        let kept = std::fs::read_dir(d.path().join("cache").join("keyframes")).unwrap().count();
-        assert!(kept <= a.segments.len() + FILMSTRIP_FRAMES, "{kept}");
         eprintln!("long video analysed in {took:?}, {} segments", a.segments.len());
     }
 
@@ -717,10 +921,16 @@ mod tests {
         assert!(done.poster.as_ref().unwrap().is_file());
         assert!(done.waveform.as_ref().is_some_and(|w| w.is_file()), "waveform for a file with sound");
         assert!(!done.filmstrip.is_empty() && done.filmstrip.iter().all(|f| f.is_file()));
-        let cuts: Vec<f64> = done.segments.iter().map(|s| s.start).collect();
-        assert_eq!(done.segments.len(), 3, "segments: {:?}", done.segments.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>());
-        assert!((cuts[1] - 2.0).abs() < 0.1 && (cuts[2] - 4.0).abs() < 0.1, "{cuts:?}");
-        assert!(done.segments.iter().all(|s| s.thumb.as_ref().is_some_and(|t| t.is_file())));
+        // nothing is cut on import: one whole segment; the picture changes are kept as candidate cuts
+        assert_eq!(done.segments.len(), 1);
+        assert_eq!((done.segments[0].start, done.segments[0].label.as_str()), (0., "整条素材"));
+        assert!((done.segments[0].end - done.duration).abs() < 1e-9);
+        assert_eq!(done.cut_by, CutBy::Whole);
+        let cuts = done.cuts.clone();
+        assert_eq!(cuts.len(), 2, "{cuts:?}");
+        assert!((cuts[0] - 2.0).abs() < 0.1 && (cuts[1] - 4.0).abs() < 0.1, "{cuts:?}");
+        assert!(done.segments[0].thumb.as_ref().is_some_and(|t| t.is_file()));
+        assert_eq!(ranges_at_cuts(done.duration, &cuts).len(), 3, "「按画面变化自动切」 gives the three shots");
         let p = steps.borrow();
         assert!(p.windows(2).all(|w| w[1] >= w[0]) && *p.last().unwrap() == 1.0);
     }

@@ -187,6 +187,24 @@ class Handler(BaseHTTPRequestHandler):
             asset = req.get("asset", {})
             base = int(hashlib.md5(asset.get("name", "").encode()).hexdigest()[:4], 16)
             segs, lines = [], []
+            if req.get("mode") == "timeline":
+                # the AI decides the cuts: one piece per window, plus a cut at a picture change inside a window
+                cuts = sorted(req.get("cuts", []))
+                pieces = []
+                for w in req.get("segments", []):
+                    inner = [c for c in cuts if w["start"] + 0.5 < c < w["end"] - 0.5]
+                    bounds = [w["start"]] + inner[:1] + [w["end"]]
+                    pieces += list(zip(bounds, bounds[1:]))
+                for i, (a, b) in enumerate(pieces):
+                    d, shot, tags, use = bank[(base + i) % len(bank)]
+                    segs.append({"id": f"t{i + 1:03d}", "start": a, "end": b, "label": d.split("，")[0], "description": d, "tags": tags,
+                                 "shot": shot, "camera": "固定", "people": "无", "quality": "清晰", "use": use})
+                frames = sum(len(s.get("frames", [])) for s in req.get("segments", []))
+                times_ok = all(len(s.get("times", [])) == len(s.get("frames", [])) for s in req.get("segments", []))
+                print(f"mock: analyze timeline {asset.get('name')} windows={len(req.get('segments', []))} cuts={len(cuts)} frames={frames} times_ok={times_ok} -> {len(segs)} segments", flush=True)
+                used = max(1, -(-int(asset.get("duration", 0)) // 60))
+                return send_json(self, 200, {"segments": segs, "summary": "户外营地手冲咖啡：" + "、".join(x["label"] for x in segs[:4]),
+                                             "transcript": [], "model": "mock-1", "credits_used": used})
             for i, s in enumerate(req.get("segments", [])):
                 d, shot, tags, use = bank[(base + i) % len(bank)]
                 said = "三分钟，山里也有热咖啡" if (i == 0 and req.get("audio_base64")) else None

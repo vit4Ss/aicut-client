@@ -1,7 +1,7 @@
 //! 01 素材与宣传任务 for a real project: imported files, their analysis progress, segments from shot detection,
 //! search, the brief form (saved with the project) and the source timeline of the selected file.
 
-use gpui::{div, img, prelude::*, px, relative, Context, Div, Entity, FontWeight, ObjectFit, Window};
+use gpui::{div, img, prelude::*, px, relative, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
 use crate::app::{AicutApp, Page, Step};
 use crate::core::model::{fmt_duration, Aspect, Asset, AssetKind, AssetStatus, Project, Segment};
@@ -10,6 +10,25 @@ use crate::theme::Theme;
 use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 use crate::widgets::text_input::TextInput;
+
+gpui::actions!(source, [SrcPlay, SrcSplit, SrcBack, SrcFwd, SrcBackBig, SrcFwdBig]);
+
+/// Keys on the 素材 page (context "Source"): Space plays, S cuts at the playhead, ← → step a frame (Shift: 1 s).
+pub fn bind_keys(cx: &mut gpui::App) {
+    use gpui::KeyBinding;
+    cx.bind_keys([
+        KeyBinding::new("space", SrcPlay, Some("Source")),
+        KeyBinding::new("s", SrcSplit, Some("Source")),
+        KeyBinding::new("left", SrcBack, Some("Source")),
+        KeyBinding::new("right", SrcFwd, Some("Source")),
+        KeyBinding::new("shift-left", SrcBackBig, Some("Source")),
+        KeyBinding::new("shift-right", SrcFwdBig, Some("Source")),
+        // typing in the search box or the brief must not play or cut
+        KeyBinding::new("s", gpui::NoAction, Some("TextInput")),
+        KeyBinding::new("shift-left", gpui::NoAction, Some("TextInput")),
+        KeyBinding::new("shift-right", gpui::NoAction, Some("TextInput")),
+    ]);
+}
 
 
 /// A themed box around a TextInput; the border turns blue while it has focus.
@@ -279,7 +298,10 @@ fn extracts_body(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                     .gap(px(4.))
                     .cursor_pointer().hover_fx(6., t.hover_tint)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.sel_segment = sid.clone();
+                        match sid.clone() {
+                            Some(id) => this.src_select(&id, cx),
+                            None => this.sel_segment = None,
+                        }
                         cx.notify();
                     }))
                     .child(cover)
@@ -336,10 +358,7 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
                 .flex_col()
                 .gap(px(4.))
                 .cursor_pointer().hover_fx(6., t.hover_tint)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.sel_segment = Some(sid.clone());
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.src_select(&sid, cx)))
                 .child(cover)
                 .child(div().text_size(px(12.)).truncate().text_color(if sel { t.text } else { t.text2 }).child(s.label.clone()))
                 .child(hint(format!("{} · {}–{}", short_name(&a.name), fmt_sec(s.start), fmt_sec(s.end)), t).truncate()),
@@ -385,24 +404,46 @@ pub fn selected<'a>(app: &AicutApp, p: &'a Project) -> Option<(&'a Asset, &'a Se
     p.assets.iter().find_map(|a| a.segments.iter().find(|s| &s.id == id).map(|s| (a, s)))
 }
 
-/// 原片回看 and the note for its strip. `area` is the panel's place on the page.
+fn fmt_tc(t: f64) -> String {
+    let t = t.max(0.);
+    let h = (t / 3600.) as u32;
+    let m = ((t % 3600.) / 60.) as u32;
+    let sec = t % 60.;
+    if h > 0 {
+        format!("{h}:{m:02}:{sec:05.2}")
+    } else {
+        format!("{m:02}:{sec:05.2}")
+    }
+}
+
+/// 原片回看 and the note for its strip: the picture at the playhead from the file itself (not a thumbnail),
+/// played with sound. `area` is the panel's place on the page.
 fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
     let sel = selected(app, p);
     let note = sel.map(|(a, _)| format!("{} · {}", a.name, fmt_duration(a.duration))).unwrap_or_default();
     let mut stage = div().flex_1().mx(px(14.)).mt(px(12.)).rounded(px(8.)).bg(t.stage).flex().items_center().justify_center().overflow_hidden();
-    let mut info = div().flex().flex_col().gap(px(6.)).px(px(16.)).pt(px(10.));
+    let mut info = div().flex().flex_col().gap(px(4.)).px(px(16.)).pt(px(8.));
     let mut controls = div().h(px(46.)).flex_none().px(px(16.)).flex().items_center().justify_between();
     match sel {
         Some((a, s)) => {
             let (w, h) = if a.width > 0 && a.height > 0 { (a.width as f32, a.height as f32) } else { (16., 9.) };
-            // the picture fills the stage: panel minus strip, margins, the two info lines and the controls
-            let (bw, bh) = ((area.w - 44.).max(120.), (area.h - crate::dock::STRIP - 12. - 54. - 46. - 12.).max(80.));
+            // the picture fills the stage: panel minus strip, margins, the info lines and the controls
+            let (bw, bh) = ((area.w - 44.).max(120.), (area.h - crate::dock::STRIP - 12. - 50. - 46. - 12.).max(80.));
             let k = (bw / w).min(bh / h);
-            let mut frame = div().relative().w(px(w * k)).h(px(h * k)).rounded(px(6.)).overflow_hidden();
-            if let Some(th) = s.thumb.clone().or_else(|| a.poster.clone()) {
-                frame = frame.child(img(th).size_full().object_fit(ObjectFit::Contain));
-            }
-            frame = frame.child(badge(format!("片段 {} – {}", fmt_sec(s.start), fmt_sec(s.end))).absolute().left(px(8.)).top(px(8.)));
+            let mut frame = div().relative().w(px(w * k)).h(px(h * k)).overflow_hidden().bg(gpui::rgb(0x000000));
+            let picture: gpui::AnyElement = if let Some(f) = app.src.play_frame.clone().filter(|_| app.src.playing.is_some()) {
+                img(f).size_full().object_fit(ObjectFit::Contain).into_any_element()
+            } else if let Some(f) = app.src.still.clone().filter(|_| app.src.asset.as_deref() == Some(a.id.as_str())) {
+                img(f).size_full().object_fit(ObjectFit::Contain).into_any_element()
+            } else if let Some(f) = app.src.still_file.clone().filter(|_| app.src.asset.as_deref() == Some(a.id.as_str())) {
+                img(f).size_full().object_fit(ObjectFit::Contain).into_any_element()
+            } else if let Some(th) = s.thumb.clone().or_else(|| a.poster.clone()) {
+                img(th).size_full().object_fit(ObjectFit::Contain).into_any_element()
+            } else {
+                div().into_any_element()
+            };
+            frame = frame.child(picture);
+            frame = frame.child(badge(format!("{} · {} – {}", s.label, fmt_sec(s.start), fmt_sec(s.end))).absolute().left(px(8.)).top(px(8.)));
             stage = stage.child(frame);
             let spec = format!(
                 "{}×{} · {} · {}",
@@ -411,35 +452,67 @@ fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: 
                 if a.kind == AssetKind::Video && a.fps > 0. { format!("{:.0} fps", a.fps) } else if a.kind == AssetKind::Image { "图片".into() } else { "音频".into() },
                 if a.has_audio { "有声音" } else { "无声音" }
             );
-            info = info
-                .child(div().text_size(px(12.)).text_color(t.text2).child(format!("{} · 时长 {:.1} 秒", s.label, s.duration())))
-                .child(hint(spec, t));
+            let mut line = format!("{} · 时长 {:.1} 秒", s.label, s.duration());
+            if !s.description.is_empty() {
+                line = format!("{line} · {}", s.description);
+            }
+            info = info.child(div().text_size(px(12.)).text_color(t.text2).truncate().child(line)).child(hint(spec, t));
             let path = a.path.clone();
             let sid = s.id.clone();
             let pinned = p.pinned.contains(&s.id);
+            let playing = app.src.playing.is_some();
+            let video = a.kind == AssetKind::Video;
+            let ctl = |id: &'static str, ic: &'static str, tip: &'static str| {
+                div().id(id).size(px(28.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().tooltip(crate::ui::tip(tip)).hover_fx(6., t.hover_tint).child(icon(ic, 15., t.text2))
+            };
             controls = controls
-                .child(div().text_size(px(12.)).text_color(t.accent).child(fmt_sec(s.start)))
+                .child(div().w(px(150.)).text_size(px(12.)).child(div().flex().gap(px(4.)).child(div().text_color(t.accent).child(fmt_tc(app.src.playhead))).child(div().text_color(t.text3).child(format!("/ {}", fmt_tc(a.duration))))))
                 .child(
                     div()
                         .flex()
-                        .gap(px(8.))
-                        .child(button("open-src", "用系统播放器打开原片", Some("external"), BtnKind::Secondary, BtnSize::Sm, t).on_click(move |_, _, cx| cx.open_with_system(&path)))
+                        .items_center()
+                        .gap(px(6.))
+                        .child(ctl("src-prev-seg", "skip_back", "上一段开头").on_click(cx.listener(|this, _, _, cx| this.src_jump(-1, cx))))
+                        .child(ctl("src-prev", "arrow_left", "后退一帧（←，Shift 一秒）").on_click(cx.listener(|this, _, _, cx| this.src_step(-1., false, cx))))
+                        .child(
+                            div()
+                                .id("src-play")
+                                .size(px(34.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(if video { t.accent } else { t.raised2 })
+                                .when(video, |d| d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.src_toggle_play(cx))))
+                                .tooltip(crate::ui::tip(if video { "播放 / 暂停（空格）" } else { "图片和音频不能在这里播放" }))
+                                .hover_fx(17., gpui::rgba(0xffffff26))
+                                .child(icon(if playing { "pause" } else { "play" }, 15., gpui::rgb(0xffffff))),
+                        )
+                        .child(ctl("src-next", "arrow_right", "前进一帧（→，Shift 一秒）").on_click(cx.listener(|this, _, _, cx| this.src_step(1., false, cx))))
+                        .child(ctl("src-next-seg", "skip_fwd", "下一段开头").on_click(cx.listener(|this, _, _, cx| this.src_jump(1, cx)))),
+                )
+                .child(
+                    div()
+                        .w(px(150.))
+                        .flex()
+                        .justify_end()
+                        .gap(px(6.))
                         .child(
                             button(
                                 "pin",
-                                if pinned { "已设为必用镜头" } else { "设为必用镜头" },
+                                if pinned { "必用镜头" } else { "设为必用" },
                                 Some(if pinned { "check" } else { "pin" }),
                                 if pinned { BtnKind::Outline } else { BtnKind::Secondary },
                                 BtnSize::Sm,
                                 t,
                             )
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_pin(&sid, cx))),
-                        ),
-                )
-                .child(div().w(px(40.)));
+                        )
+                        .child(ctl("open-src", "external", "用系统播放器打开原文件").on_click(move |_, _, cx| cx.open_with_system(&path))),
+                );
         }
         None => {
-            stage = stage.child(hint("选一个片段在这里查看", t));
+            stage = stage.child(hint("选一个素材或片段在这里查看", t));
         }
     }
     (div().size_full().flex().flex_col().bg(t.bg).child(stage).child(info).child(controls), note)
@@ -576,86 +649,298 @@ fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
         )
 }
 
-fn ruler_step(len: f64) -> u32 {
-    match len {
-        l if l <= 20. => 1,
-        l if l <= 60. => 5,
-        l if l <= 180. => 10,
-        l if l <= 600. => 30,
-        _ => 60,
-    }
-}
-
-/// 原片时间线 (the whole source of the selected segment) and the note for its strip.
+/// 原片时间线: the whole file of the selected segment. Click or drag anywhere to move the playhead, drag the
+/// bars between segments to move a cut (they snap to picture changes and the playhead), Ctrl + wheel zooms.
 fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
-    let shell = |area: Div| div().size_full().pt(px(6.)).px(px(16.)).flex().child(area);
+    use crate::core::model::CutBy;
+    use crate::source_ops::SrcDrag;
     let Some((a, sel)) = selected(app, p) else {
-        return (shell(div().flex_1().flex().items_center().justify_center().child(hint("选一个片段后，这里显示它所在的整条原片", t))), String::new());
+        return (div().size_full().flex().items_center().justify_center().child(hint("选一个素材后，这里显示整条原片，可以在上面切分", t)), String::new());
     };
-    // the source fills the panel's width
-    let tl_w = (panel.w - 32. - TRACK_HEAD).max(200.);
     let len = a.duration.max(0.1);
-    let k = tl_w as f64 / len;
-    let x = |s: f64| TRACK_HEAD + (s * k) as f32;
-    let (ys, yf, ya) = (34., 74., 146.);
-    let mut area = div().relative().flex_1().min_w_0().h_full();
-    let step = ruler_step(len);
-    let mut s = 0u32;
-    while (s as f64) < len {
-        area = area
-            .child(div().absolute().top(px(4.)).left(px(x(s as f64) + 4.)).text_size(px(12.)).text_color(t.text3).child(format!("{:02}:{:02}", s / 60, s % 60)))
-            .child(div().absolute().top(px(20.)).left(px(x(s as f64))).w(px(1.)).h(px(5.)).bg(t.raised2));
-        s += step;
+    let view_w = (panel.w - 32. - TRACK_HEAD).max(120.);
+    let fit = view_w as f64 / len;
+    let k = if app.src.zoom > 0. { app.src.zoom as f64 } else { fit };
+    app.src.tl_x.set(panel.x + 16. + TRACK_HEAD);
+    app.src.tl_w.set(panel.w);
+    app.src.tl_k.set(k);
+    let width = (len * k) as f32;
+    let x = |s: f64| (s * k) as f32;
+    // only what is on screen is drawn (long files at high zoom are hundreds of thousands of pixels wide)
+    let off = -f32::from(app.src.scroll.offset().x);
+    let (vis0, vis1) = (((off - 200.) as f64 / k).max(0.), ((off + view_w + 200.) as f64 / k).min(len));
+    let (yr, ys, yf, ya) = (0., 30., 70., 142.);
+    let (hs, hf, ha) = (32., 64., 34.);
+    let end_y = ya + ha + 6.;
+
+    // segments as drawn: a boundary being dragged shows where it would go
+    let mut bounds: Vec<(f64, f64)> = a.segments.iter().map(|s| (s.start, s.end)).collect();
+    if let Some(SrcDrag::Boundary { i, t: bt }) = app.src.drag {
+        if i + 1 < bounds.len() {
+            bounds[i].1 = bt;
+            bounds[i + 1].0 = bt;
+        }
     }
-    let head = |ic: &str, name: &str, top: f32, h: f32| {
-        div().absolute().left_0().top(px(top)).w(px(TRACK_HEAD - 8.)).h(px(h)).px(px(10.)).flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(t.text3).child(icon(ic, 14., t.text3)).child(name.to_string())
-    };
-    area = area.child(head("scissors", "片段", ys, 30.)).child(head("film", "画面", yf, 64.)).child(head("mic", "声音", ya, 36.));
-    for seg in &a.segments {
-        let w = ((seg.end - seg.start) * k) as f32 - 2.;
+
+    let mut content = div().relative().w(px(width)).h(px(end_y));
+    // ruler
+    let step = ruler_step_k(k);
+    let mut sec = ((vis0 / step).floor() * step).max(0.);
+    while sec <= vis1 {
+        content = content
+            .child(div().absolute().top(px(yr + 3.)).left(px(x(sec) + 4.)).text_size(px(11.)).text_color(t.text3).child(fmt_ruler(sec, step)))
+            .child(div().absolute().top(px(yr + 18.)).left(px(x(sec))).w(px(1.)).h(px(7.)).bg(t.raised2));
+        sec += step;
+    }
+    // picture changes found on import: where cuts snap
+    for c in a.cuts.iter().filter(|c| **c >= vis0 && **c <= vis1) {
+        content = content.child(div().absolute().top(px(yr + 20.)).left(px(x(*c) - 2.)).w(px(4.)).h(px(6.)).rounded(px(1.)).bg(t.amber));
+    }
+    // segments
+    for (i, seg) in a.segments.iter().enumerate() {
+        let (s0, s1) = bounds[i];
+        if s1 < vis0 || s0 > vis1 {
+            continue;
+        }
+        let w = (x(s1) - x(s0) - 2.).max(2.);
         let on = seg.id == sel.id;
-        let sid = seg.id.clone();
-        area = area.child(
+        content = content.child(
             div()
-                .id(gpui::SharedString::from(format!("tl-{}", seg.id)))
                 .absolute()
-                .left(px(x(seg.start) + 1.))
+                .left(px(x(s0) + 1.))
                 .top(px(ys))
-                .w(px(w.max(2.)))
-                .h(px(30.))
+                .w(px(w))
+                .h(px(hs))
                 .px(px(6.))
                 .flex()
                 .items_center()
                 .rounded(px(5.))
                 .overflow_hidden()
-                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(12.))
                 .bg(if on { t.accent } else { t.raised })
                 .text_color(if on { gpui::rgb(0xffffff) } else { t.text2 })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.sel_segment = Some(sid.clone());
-                    cx.notify();
-                }))
-                .child(div().truncate().child(if w > 44. { seg.label.clone() } else { String::new() })),
+                .when(seg.thumb.is_none() && a.segments.len() > 1, |d| d.opacity(0.8))
+                .child(div().truncate().child(if w > 40. { seg.label.clone() } else { String::new() })),
         );
     }
-    let mut strip = div().absolute().left(px(TRACK_HEAD)).top(px(yf)).w(px(tl_w)).h(px(64.)).flex().rounded(px(6.)).overflow_hidden().bg(t.raised);
-    for f in &a.filmstrip {
-        strip = strip.child(img(f.clone()).flex_1().h(px(64.)).object_fit(ObjectFit::Cover).opacity(0.9));
+    // the bars between segments: drag to move the cut
+    for i in 0..a.segments.len().saturating_sub(1) {
+        let bx = x(bounds[i].1);
+        if (bounds[i].1) < vis0 || bounds[i].1 > vis1 {
+            continue;
+        }
+        let dragging = matches!(app.src.drag, Some(SrcDrag::Boundary { i: j, .. }) if j == i);
+        content = content.child(
+            div()
+                .id(("src-cut", i))
+                .absolute()
+                .left(px(bx - 5.))
+                .top(px(ys - 2.))
+                .w(px(10.))
+                .h(px(hs + 4.))
+                .flex()
+                .justify_center()
+                .cursor(gpui::CursorStyle::ResizeLeftRight)
+                .tooltip(crate::ui::tip("拖动改切点（会吸到画面变化处）"))
+                .hover_anim(move |d, p| {
+                    let p = if dragging { 1. } else { p };
+                    d.child(div().w(px(2. + 2. * p)).h_full().rounded(px(2.)).bg(crate::ui::mix(t.text3, t.accent, p)))
+                })
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    let t0 = this.src_asset().and_then(|a| a.segments.get(i).map(|s| s.end)).unwrap_or(0.);
+                    this.src.drag = Some(SrcDrag::Boundary { i, t: t0 });
+                    cx.stop_propagation();
+                    cx.notify();
+                })),
+        );
     }
-    area = area.child(strip).child(
-        div().absolute().left(px(x(sel.start))).top(px(yf)).w(px(((sel.end - sel.start) * k) as f32)).h(px(64.)).rounded(px(4.)).border_2().border_color(t.accent),
+    // picture: kept keyframe pictures (long files) or the filmstrip, one tile per ~16:9 slot on screen
+    let tile = (hf * if a.height > 0 { a.width as f32 / a.height as f32 } else { 16. / 9. }).clamp(36., 160.);
+    let kf = app.src.keyframes(&app.store.asset_cache(a.lib.as_deref().unwrap_or(&a.id)));
+    let mut strip = div().absolute().left_0().top(px(yf)).w(px(width)).h(px(hf)).rounded(px(6.)).overflow_hidden().bg(t.raised);
+    let first = ((vis0 as f32 * k as f32) / tile).floor() as i64;
+    let last = ((vis1 as f32 * k as f32) / tile).ceil() as i64;
+    for j in first.max(0)..=last {
+        let tx = j as f32 * tile;
+        if tx >= width {
+            break;
+        }
+        let at = ((tx + tile / 2.) as f64 / k).min(len);
+        let pic = if !kf.is_empty() {
+            kf.iter().min_by(|p, q| (p.0 - at).abs().total_cmp(&(q.0 - at).abs())).map(|(_, f)| f.clone())
+        } else if !a.filmstrip.is_empty() {
+            let n = a.filmstrip.len();
+            a.filmstrip.get(((at / len) * n as f64).floor().clamp(0., (n - 1) as f64) as usize).cloned()
+        } else {
+            a.poster.clone()
+        };
+        if let Some(f) = pic {
+            strip = strip.child(img(f).absolute().left(px(tx)).top_0().w(px(tile.min(width - tx))).h(px(hf)).object_fit(ObjectFit::Cover));
+        }
+    }
+    content = content.child(strip).child(
+        div().absolute().left(px(x(bounds.get(a.segments.iter().position(|s| s.id == sel.id).unwrap_or(0)).map(|b| b.0).unwrap_or(sel.start)))).top(px(yf)).w(px(((sel.end - sel.start) * k) as f32)).h(px(hf)).rounded(px(4.)).border_2().border_color(t.accent),
     );
-    let mut sound = div().absolute().left(px(TRACK_HEAD)).top(px(ya)).w(px(tl_w)).h(px(36.)).px(px(7.)).flex().items_center().rounded(px(5.)).bg(t.raised);
+    // sound
+    let mut sound = div().absolute().left_0().top(px(ya)).w(px(width)).h(px(ha)).flex().items_center().rounded(px(5.)).overflow_hidden().bg(t.raised);
     sound = match &a.waveform {
-        Some(w) => sound.child(img(w.clone()).w(px(tl_w - 14.)).h(px(28.)).object_fit(ObjectFit::Fill)),
-        None => sound.child(hint(if a.kind == AssetKind::Image { "图片没有声音" } else { "这段原片没有声音" }, t)),
+        Some(w) => sound.child(img(w.clone()).w(px(width)).h(px(ha - 6.)).object_fit(ObjectFit::Fill)),
+        None => sound.child(div().px(px(8.)).child(hint(if a.kind == AssetKind::Image { "图片没有声音" } else { "这段原片没有声音" }, t))),
     };
-    area = area.child(sound);
-    for d in playhead(x(sel.start), ya + 36., t) {
-        area = area.child(d);
+    content = content.child(sound);
+    for d in playhead(x(app.src.playhead), end_y, t) {
+        content = content.child(d);
     }
-    (shell(area), format!("{} · 按镜头切换切成 {} 个片段", a.name, a.segments.len()))
+
+    let heads = {
+        let head = |ic: &str, name: &str, top: f32, h: f32| {
+            div().absolute().left_0().top(px(top)).w(px(TRACK_HEAD - 8.)).h(px(h)).px(px(8.)).flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(t.text3).child(icon(ic, 14., t.text3)).child(name.to_string())
+        };
+        div().relative().w(px(TRACK_HEAD)).flex_none().h(px(end_y)).child(head("scissors", "片段", ys, hs)).child(head("film", "画面", yf, hf)).child(head("mic", "声音", ya, ha))
+    };
+    let scroller = div()
+        .id("src-tl")
+        .flex_1()
+        .min_w_0()
+        .h(px(end_y + 8.))
+        .overflow_x_scroll()
+        .track_scroll(&app.src.scroll)
+        .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
+            if !(e.modifiers.secondary() || e.modifiers.control) {
+                return;
+            }
+            cx.stop_propagation();
+            let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
+            if dy != 0. {
+                this.src_zoom(if dy > 0. { 1.2 } else { 1. / 1.2 }, Some(f32::from(e.position.x)), cx);
+            }
+        }))
+        // press anywhere on the tracks: the playhead goes there; keep dragging to scrub
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
+            let t = this.src.x_to_time(f32::from(e.position.x));
+            this.src.drag = Some(SrcDrag::Playhead);
+            this.src_seek(t, cx);
+        }))
+        .child(content);
+
+    // toolbar
+    let tool = |id: &'static str, ic: &'static str, label: String, tip: &'static str, enabled: bool| {
+        div()
+            .id(id)
+            .h(px(28.))
+            .px(px(8.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(5.))
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .text_color(if enabled { t.text2 } else { t.text3 })
+            .when(!enabled, |d| d.opacity(0.5))
+            .when(enabled, |d| d.cursor_pointer())
+            .tooltip(crate::ui::tip(tip))
+            .hover_fx(6., t.hover_tint)
+            .child(icon(ic, 14., if enabled { t.text2 } else { t.text3 }))
+            .child(label)
+    };
+    let cut_ok = a.kind == AssetKind::Video && segops_can_split(a, app.src.playhead);
+    let sel_i = a.segments.iter().position(|s| s.id == sel.id).unwrap_or(0);
+    let can_merge = sel_i + 1 < a.segments.len();
+    let remote = app.ai().is_remote();
+    let lib_id = a.lib.clone();
+    let mut bar = div().h(px(38.)).flex_none().px(px(12.)).flex().items_center().gap(px(4.)).border_b_1().border_color(t.line).overflow_hidden();
+    bar = bar
+        .child(tool("src-split", "scissors", "在播放头处切开".into(), "在播放头处切开（S）", cut_ok).when(cut_ok, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_split(cx)))))
+        .child(tool("src-merge", "minus", "和下一段合并".into(), "选中的片段和后面一段合成一段", can_merge).when(can_merge, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_merge_next(cx)))))
+        .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(t.line))
+        .child(
+            tool("src-auto", "wand", format!("按画面变化自动切（{} 处）", a.cuts.len()), "在导入时找到的每个画面变化处切开", a.kind == AssetKind::Video)
+                .when(a.kind == AssetKind::Video, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_auto_split(cx)))),
+        )
+        .child(tool("src-whole", "refresh", "恢复整条".into(), "去掉所有切分，回到一整条", a.segments.len() > 1).when(a.segments.len() > 1, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_reset_whole(cx)))))
+        .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(t.line));
+    let ai_tip = if remote { "AI 看完整条素材，决定在哪里切、每段是什么（会扣积分，先报价）" } else { "要先连接 AICut 后端（设置 · AI 与云端）" };
+    let ai_btn = tool("src-ai", "sparkles", "AI 分析并切分".into(), ai_tip, remote && lib_id.is_some());
+    bar = bar.child(match lib_id.filter(|_| remote) {
+        Some(id) => ai_btn.text_color(t.accent).on_click(cx.listener(move |this, _, _, cx| this.ask_analyze(vec![id.clone()], cx))),
+        None => ai_btn,
+    });
+    bar = bar
+        .child(div().flex_1())
+        .child(tool("src-zoom-out", "zoom_out", String::new(), "缩小（Ctrl + 滚轮）", true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(1. / 1.5, None, cx))))
+        .child(tool("src-zoom-in", "zoom_in", String::new(), "放大（Ctrl + 滚轮）", true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(1.5, None, cx))))
+        .child(tool("src-fit", "fullscreen", "整条".into(), "整条原片放进时间线", app.src.zoom > 0.).on_click(cx.listener(|this, _, _, cx| {
+            this.src.zoom = 0.;
+            let y = this.src.scroll.offset().y;
+            this.src.scroll.set_offset(gpui::point(px(0.), y));
+            cx.notify();
+        })));
+
+    let body = div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+            let Some(d) = this.src.drag else { return };
+            let x = f32::from(e.position.x);
+            match d {
+                SrcDrag::Playhead => {
+                    let t = this.src.x_to_time(x);
+                    this.src_seek(t, cx);
+                }
+                SrcDrag::Boundary { i, .. } => {
+                    let Some(a) = this.src_asset() else { return };
+                    let raw = this.src.x_to_time(x);
+                    // snap to picture changes and the playhead within 8 px
+                    let mut points = a.cuts.clone();
+                    points.push(this.src.playhead);
+                    let tol = 8. / this.src.tl_k.get().max(1e-6);
+                    let mut t = crate::core::segments::snap(raw, &points, tol);
+                    if let Some((lo, hi)) = crate::core::segments::boundary_range(&a.segments, i) {
+                        t = t.clamp(lo, hi.max(lo));
+                    }
+                    this.src.drag = Some(SrcDrag::Boundary { i, t });
+                    cx.notify();
+                }
+            }
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| end_src_drag(this, cx)))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| end_src_drag(this, cx)))
+        .child(bar)
+        .child(div().flex_1().min_h_0().pt(px(6.)).px(px(16.)).flex().child(heads).child(scroller));
+    let state = if a.kind == AssetKind::Video && a.cut_by == CutBy::Whole { "整条，还没切分".to_string() } else { format!("{} · {} 段", a.cut_by.label(), a.segments.len()) };
+    (body, format!("{} · {state}", a.name))
+}
+
+fn end_src_drag(this: &mut AicutApp, cx: &mut Context<AicutApp>) {
+    match this.src.drag.take() {
+        Some(crate::source_ops::SrcDrag::Boundary { i, t }) => this.src_move_boundary(i, t, cx),
+        Some(_) => cx.notify(),
+        None => {}
+    }
+}
+
+fn segops_can_split(a: &Asset, t: f64) -> bool {
+    crate::core::segments::index_at(&a.segments, t).is_some_and(|i| {
+        let s = &a.segments[i];
+        t - s.start >= crate::core::segments::MIN_LEN && s.end - t >= crate::core::segments::MIN_LEN
+    })
+}
+
+/// Ruler step (seconds) that keeps labels about 80 px apart at `k` px per second.
+fn ruler_step_k(k: f64) -> f64 {
+    [0.5, 1., 2., 5., 10., 15., 30., 60., 120., 300., 600., 900., 1800., 3600.].into_iter().find(|s| s * k >= 80.).unwrap_or(3600.)
+}
+
+fn fmt_ruler(t: f64, step: f64) -> String {
+    let h = (t / 3600.) as u32;
+    let m = ((t % 3600.) / 60.) as u32;
+    let s = t % 60.;
+    match (h, step < 1.) {
+        (0, true) => format!("{m:02}:{s:04.1}"),
+        (0, false) => format!("{m:02}:{:02}", s as u32),
+        (_, _) => format!("{h}:{m:02}:{:02}", s as u32),
+    }
 }
 
 pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
@@ -671,4 +956,14 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         Panel::new("timeline", "原片时间线", "scissors", tl).note(tl_note),
     ];
     crate::dock::render(app, page, panels, window, t, cx)
+        .key_context("Source")
+        .track_focus(&app.editor_focus)
+        .on_action(cx.listener(|this, _: &SrcPlay, _, cx| this.src_toggle_play(cx)))
+        .on_action(cx.listener(|this, _: &SrcSplit, _, cx| this.src_split(cx)))
+        .on_action(cx.listener(|this, _: &SrcBack, _, cx| this.src_step(-1., false, cx)))
+        .on_action(cx.listener(|this, _: &SrcFwd, _, cx| this.src_step(1., false, cx)))
+        .on_action(cx.listener(|this, _: &SrcBackBig, _, cx| this.src_step(-1., true, cx)))
+        .on_action(cx.listener(|this, _: &SrcFwdBig, _, cx| this.src_step(1., true, cx)))
+        // clicks give the page the keyboard (an input clicked inside takes it back right after)
+        .capture_any_mouse_down(cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
 }
