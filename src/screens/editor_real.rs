@@ -1107,6 +1107,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .child(tb("tb-turn", "rotate", "旋转 90°", t).on_click(cx.listener(|this, _, _, cx| this.turn_clips(cx))))
                 .child(tb("tb-crop", "crop", "裁剪画面", t).on_click(cx.listener(|this, _, window, cx| this.open_crop(window, cx))))
                 .child(tb("tb-detach", "detach", "分离音频：声音放到音频轨，镜头本身静音", t).on_click(cx.listener(|this, _, _, cx| this.detach_audio(cx))))
+                .child(tb("tb-cover", "image", if tl.cover.is_some() { "封面（已设置）" } else { "封面：用一帧画面或一张图片" }, t).when(tl.cover.is_some(), |d| d.bg(t.accent_soft).rounded(px(6.))).on_click(cx.listener(|this, _, _, cx| this.open(crate::app::Overlay::Cover, cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
                 .child(button("tb-text", "文字", Some("type"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.add_text(TextStyle::Title, cx))))
                 .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
@@ -2121,5 +2122,69 @@ pub fn crop_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
         .justify_center()
         .bg(t.dim)
         .child(div().id("crop-backdrop").absolute().inset_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+        .child(modal)
+}
+
+
+// ---------------------------------------------------------------- 封面
+
+/// 封面: the frame under the playhead, a picture, or none. Saved with the export as 「名字_封面.jpg」 and embedded.
+pub fn cover_dialog(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let Some(tl) = app.timeline() else { return div() };
+    let cur = tl.cover.clone();
+    let ph = app.ed.playhead;
+    let preview: gpui::AnyElement = match &cur {
+        Some(crate::core::model::Cover::Image(path)) => img(path.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element(),
+        Some(crate::core::model::Cover::Frame(at)) if (at - ph).abs() < 0.05 && app.ed.scrub_frame.is_some() => {
+            // framed like the cut: the output's shape, the clip's fill / zoom / position
+            let (ow, oh) = app.project.as_ref().map(|p| crate::core::render::frame_size(p, crate::core::render::Resolution::P1080)).unwrap_or((1080, 1920));
+            let (fh, fw) = (220., 220. * ow as f32 / oh.max(1) as f32);
+            let look = tlops::clip_at(tl, *at).map(|(i, _)| tl.clips[i].look.clone()).unwrap_or_default();
+            let frame = div().relative().w(px(fw)).h(px(fh)).overflow_hidden().bg(gpui::rgb(0x000000));
+            div().size_full().flex().items_center().justify_center().child(framed(frame, app.ed.scrub_frame.clone().unwrap(), &look, (fw, fh))).into_any_element()
+        }
+        Some(crate::core::model::Cover::Frame(at)) => div().size_full().flex().items_center().justify_center().child(hint(format!("成片第 {at:.1} 秒的画面（导出时取，带文字）"), t)).into_any_element(),
+        None => div().size_full().flex().items_center().justify_center().child(hint("还没有封面：平台会用视频的第一帧", t)).into_any_element(),
+    };
+    let modal = div()
+        .id("cover-dialog")
+        .occlude()
+        .w(px(460.))
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .p(px(20.))
+        .bg(t.pop_bg)
+        .border_1()
+        .border_color(t.pop_line)
+        .rounded(px(14.))
+        .shadow_lg()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("封面"))
+                .child(div().id("cover-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.open(crate::app::Overlay::None, cx)))),
+        )
+        .child(div().h(px(220.)).rounded(px(8.)).bg(t.stage).overflow_hidden().child(preview))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(button("cover-frame", &format!("用播放头处的画面（{ph:.1} 秒）"), Some("film"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(move |this, _, _, cx| this.set_cover(Some(crate::core::model::Cover::Frame(ph)), cx))))
+                .child(button("cover-image", "选本地图片…", Some("image"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.pick_cover_image(cx))))
+                .when(cur.is_some(), |d| d.child(button("cover-none", "不设封面", None, BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.set_cover(None, cx))))),
+        )
+        .child(hint("先把播放头移到想要的画面再点；导出时封面存成「名字_封面.jpg」放在成片旁边，也写进视频文件", t));
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(t.dim)
+        .child(div().id("cover-backdrop").absolute().inset_0().on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.open(crate::app::Overlay::None, cx))))
         .child(modal)
 }

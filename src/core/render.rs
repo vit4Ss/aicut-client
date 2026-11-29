@@ -66,6 +66,8 @@ pub struct ExportResult {
     pub duration: f64,
     pub size_bytes: u64,
     pub srt: Option<PathBuf>,
+    /// 封面 saved next to the video (and embedded in it).
+    pub cover: Option<PathBuf>,
 }
 
 /// H.264 encoders to try, best first, among those this ffmpeg build has.
@@ -877,9 +879,19 @@ pub fn export(tools: &Tools, p: &Project, opts: &ExportOptions, work: &Path, pro
             } else {
                 None
             };
+            let cover = match &p.timeline.cover {
+                Some(c) => match write_cover(tools, c, &opts.out, frame_size(p, opts.resolution)) {
+                    Ok(f) => Some(f),
+                    Err(e) => {
+                        log::warn!("cover: {e:#}");
+                        None
+                    }
+                },
+                None => None,
+            };
             progress(1., enc);
             let size = std::fs::metadata(&opts.out).map(|m| m.len()).unwrap_or(0);
-            return Ok(ExportResult { path: opts.out.clone(), encoder: enc.clone(), duration: total, size_bytes: size, srt: srt_path });
+            return Ok(ExportResult { path: opts.out.clone(), encoder: enc.clone(), duration: total, size_bytes: size, srt: srt_path, cover });
         }
         std::fs::remove_file(&tmp).ok();
         // the last few meaningful lines: FFmpeg's real complaint usually comes just before the summary line
@@ -888,6 +900,46 @@ pub fn export(tools: &Tools, p: &Project, opts: &ExportOptions, work: &Path, pro
         log::warn!("encoder {enc} failed: {last_err}");
     }
     bail!("导出失败：{last_err}")
+}
+
+/// 封面: a frame of the exported video (as it was exported, with its text) or a picture filled to the video's
+/// size, saved as 「名字_封面.jpg」 next to it and embedded in the MP4 as its cover picture.
+fn write_cover(tools: &Tools, c: &crate::core::model::Cover, video: &Path, (w, h): (u32, u32)) -> Result<PathBuf> {
+    let stem = video.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "成片".into());
+    let jpg = video.with_file_name(format!("{stem}_封面.jpg"));
+    let mut cmd = command(&tools.ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    match c {
+        crate::core::model::Cover::Frame(t) => {
+            cmd.args(["-ss", &format!("{:.3}", t.max(0.))]).arg("-i").arg(video).args(["-frames:v", "1", "-q:v", "2"]);
+        }
+        crate::core::model::Cover::Image(img) => {
+            cmd.arg("-i").arg(img).args(["-frames:v", "1", "-q:v", "2", "-vf", &format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}")]);
+        }
+    }
+    let o = cmd.arg(&jpg).stdout(Stdio::null()).stderr(Stdio::piped()).output()?;
+    if !o.status.success() || !jpg.is_file() {
+        bail!("封面图做不出来：{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+    }
+    // embed it: same streams, plus the picture as the file's cover
+    let tmp = video.with_extension("cover.mp4");
+    let o = command(&tools.ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(video)
+        .arg("-i")
+        .arg(&jpg)
+        .args(["-map", "0", "-map", "1", "-c", "copy", "-disposition:v:1", "attached_pic", "-movflags", "+faststart"])
+        .arg(&tmp)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()?;
+    if o.status.success() && tmp.is_file() {
+        std::fs::rename(&tmp, video)?;
+    } else {
+        std::fs::remove_file(&tmp).ok();
+        log::warn!("cover not embedded: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+    }
+    Ok(jpg)
 }
 
 /// A file name that does not overwrite an earlier export: name.mp4, name (2).mp4, …
@@ -1189,6 +1241,14 @@ mod tests {
             let n = raw.len() / 2;
             (raw.chunks_exact(2).map(|c| (i16::from_le_bytes([c[0], c[1]]) as f64).powi(2)).sum::<f64>() / n.max(1) as f64).sqrt()
         };
+        // 封面 from a frame: saved next to the video, which still plays
+        let mut q = p.clone();
+        q.timeline.cover = Some(crate::core::model::Cover::Frame(2.0));
+        let oc = ExportOptions { out: dir.path().join("cover.mp4"), ..opts.clone() };
+        let rc = export(&tools, &q, &oc, &dir.path().join("wc"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        let cover = rc.cover.expect("cover written");
+        assert!(cover.file_name().unwrap().to_string_lossy().ends_with("_封面.jpg") && cover.is_file());
+        assert!((probe(&tools, &rc.path).unwrap().duration - 5.0).abs() < 0.3, "the video is intact");
         let (on, off) = (pcm(false), pcm(true));
         // RMS of two mixed sounds: on² ≈ off² + beep²; the beep alone is ~2000 here
         let beep = (on * on - off * off).max(0.).sqrt();

@@ -8,4 +8,5 @@ pub mod panels;
 pub mod prompt_cut;
 pub mod reference_real;
 pub mod settings;
+pub mod side_tabs;
 pub mod workspace;

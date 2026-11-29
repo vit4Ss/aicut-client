@@ -588,6 +588,30 @@ impl AicutApp {
         self.request_preview(cx);
     }
 
+    /// 封面: a frame of the cut (its time), a picture, or none.
+    pub fn set_cover(&mut self, c: Option<crate::core::model::Cover>, cx: &mut Context<Self>) {
+        self.edit_timeline(if c.is_some() { "设置封面" } else { "去掉封面" }, cx, |tl| tl.cover = c);
+        cx.notify();
+    }
+
+    pub fn pick_cover_image(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择封面图片".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    this.update(cx, |app, cx| {
+                        if kind_for_path(&path) != Some(AssetKind::Image) {
+                            return app.notify_user("请选一张图片（jpg、png、webp）", true, cx);
+                        }
+                        app.set_cover(Some(crate::core::model::Cover::Image(path)), cx);
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
     /// 联动 on / off.
     pub fn toggle_linked(&mut self, cx: &mut Context<Self>) {
         let on = self.timeline().is_some_and(|tl| tl.unlinked);

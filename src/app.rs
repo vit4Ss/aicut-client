@@ -44,6 +44,11 @@ pub enum Focus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideTab {
     Assets,
+    /// 音频, 文本, 转场, 滤镜: as in 剪映, they work on the cut.
+    Audio,
+    Text,
+    Transition,
+    Filter,
     Reference,
     Brief,
 }
@@ -90,6 +95,8 @@ pub enum Overlay {
     AssetMenu,
     /// 裁剪 for the selected clip (editor_ops::CropEdit).
     Crop,
+    /// 封面 of the export.
+    Cover,
 }
 
 pub struct AicutApp {
@@ -298,7 +305,8 @@ impl AicutApp {
             SideTab::Reference => self.work(Focus::Reference, cx),
             _ => {
                 self.side_tab = tab;
-                if self.focus == Focus::Reference {
+                let for_cut = matches!(tab, SideTab::Audio | SideTab::Text | SideTab::Transition | SideTab::Filter);
+                if self.focus == Focus::Reference || (for_cut && self.focus != Focus::Edit) {
                     self.work(if tab == SideTab::Assets { Focus::Source } else { Focus::Edit }, cx);
                     self.side_tab = tab;
                 }
@@ -542,6 +550,7 @@ impl Render for AicutApp {
             Overlay::Export => Some(crate::screens::export_real::render(self, window, &t, cx).into_any_element()),
             Overlay::AssetMenu => Some(crate::screens::assets_real::asset_menu(self, window, &t, cx).into_any_element()),
             Overlay::Crop => Some(crate::screens::editor_real::crop_dialog(self, window, &t, cx).into_any_element()),
+            Overlay::Cover => Some(crate::screens::editor_real::cover_dialog(self, &t, cx).into_any_element()),
         };
         let notice = self.notice.clone().map(|n| {
             div()

@@ -1,0 +1,214 @@
+//! The workspace's left-panel tabs after 素材, as in 剪映: 音频 (music and sound effects of the project), 文本
+//! (text styles), 转场 and 滤镜. They act on the cut (成片).
+
+use gpui::{div, prelude::*, px, Context, Div, FontWeight};
+
+use crate::app::AicutApp;
+use crate::core::model::{fmt_duration, AssetKind, AssetStatus, Filter, Project, TextStyle, Transition, TransitionKind};
+use crate::core::timeline as tlops;
+use crate::theme::Theme;
+use crate::ui::HoverFx as _;
+use crate::ui::{button, hint, icon, BtnKind, BtnSize};
+
+fn pane(id: &'static str) -> gpui::Stateful<Div> {
+    div().id(id).size_full().overflow_y_scroll().flex().flex_col().gap(px(10.)).px(px(14.)).py(px(12.))
+}
+
+fn card(id: gpui::ElementId, t: &Theme) -> gpui::Stateful<Div> {
+    div().id(id).p(px(10.)).flex().items_center().gap(px(10.)).rounded(px(8.)).bg(t.raised).cursor_pointer().hover_fx(8., t.hover_tint)
+}
+
+/// 音频: the project's music and sound effects — import, add at the playhead, drag onto an 音频 track, or make
+/// one the 配乐 (lowered while someone speaks).
+pub fn audio_pane(_app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let sounds: Vec<_> = p.assets.iter().filter(|a| a.kind == AssetKind::Audio).collect();
+    let mut body = pane("side-audio").child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(div().text_size(px(12.)).text_color(t.text2).child(format!("本项目的音乐和音效 {}", sounds.len())))
+            .child(button("aud-import", "导入音乐 / 音效", Some("upload"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))),
+    );
+    if sounds.is_empty() {
+        return body.child(div().pt(px(30.)).flex().flex_col().items_center().gap(px(10.)).child(icon("music", 28., t.text3)).child(hint("导入 mp3、wav、m4a 等音乐和音效，拖到时间线最下面的音频轨，或设为配乐（有人说话时自动压低）。请确认有使用授权。", t).text_center()));
+    }
+    let music = p.timeline.music.as_ref().and_then(|m| m.path.clone());
+    for a in sounds {
+        let ready = !matches!(a.status, AssetStatus::Queued | AssetStatus::Analyzing(_));
+        let (aid, aid2, path, dur) = (a.id.clone(), a.id.clone(), a.path.clone(), a.duration);
+        let is_music = music.as_ref() == Some(&a.path);
+        body = body.child(
+            card(gpui::SharedString::from(format!("aud-{}", a.id)).into(), t)
+                .on_drag(
+                    crate::editor_ops::SegDrag { asset_id: a.id.clone(), start: 0., end: a.duration.max(0.5), label: a.name.clone().into(), thumb: None },
+                    {
+                        let (bg, fg) = (t.pop_bg, t.text);
+                        move |d: &crate::editor_ops::SegDrag, _, _, cx: &mut gpui::App| cx.new(|_| crate::editor_ops::SegGhost { label: d.label.clone(), thumb: None, bg, fg })
+                    },
+                )
+                .child(div().size(px(34.)).flex_none().rounded(px(6.)).bg(t.accent_soft).flex().items_center().justify_center().child(icon("music", 16., t.accent)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_size(px(13.)).truncate().child(a.name.clone()))
+                        .child(hint(if ready { fmt_duration(dur) } else { "正在读取…".into() }, t)),
+                )
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!("aud-add-{}", a.id)))
+                        .size(px(26.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(t.accent)
+                        .tooltip(crate::ui::tip("加到播放头处的音频轨"))
+                        .hover_fx(13., gpui::rgba(0xffffff26))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let at = this.ed.playhead;
+                            this.work(crate::app::Focus::Edit, cx);
+                            this.side_tab = crate::app::SideTab::Audio;
+                            this.add_placed(false, aid.clone(), 0., dur.max(0.5), at, None, cx);
+                        }))
+                        .child(icon("plus", 14., gpui::rgb(0xffffff))),
+                )
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!("aud-music-{}", aid2)))
+                        .flex_none()
+                        .px(px(8.))
+                        .h(px(26.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .text_size(px(12.))
+                        .tooltip(crate::ui::tip("设为配乐：铺满整条成片，有人说话时自动压低"))
+                        .hover_fx(6., t.hover_tint)
+                        .text_color(if is_music { t.accent } else { t.text2 })
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_music(path.clone(), cx)))
+                        .child(if is_music { "配乐中" } else { "设为配乐" }),
+                ),
+        );
+    }
+    body.child(hint("拖到时间线最下面的音频轨（拖动时会多出一条新轨道）；剪辑页右边可以改音量、淡入淡出", t))
+}
+
+/// 文本: the text styles; a click puts one at the playhead.
+pub fn text_pane(t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let mut body = pane("side-text").child(div().text_size(px(12.)).text_color(t.text2).child("点一下加到播放头处，在右边改字"));
+    let styles = [
+        (TextStyle::Title, "大字标题", "片头、卖点大字"),
+        (TextStyle::Price, "价格贴", "到手价、优惠"),
+        (TextStyle::Point, "卖点条", "一句卖点，带底色"),
+        (TextStyle::Plain, "普通文字", "说明、提示"),
+    ];
+    for (k, (style, name, note)) in styles.into_iter().enumerate() {
+        let (fg, plate) = style.colours();
+        let mut sample = div().px(px(8.)).py(px(3.)).rounded(px(4.)).text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(gpui::rgb(fg)).child(name);
+        if let Some(pc) = plate {
+            sample = sample.bg(gpui::rgb(pc));
+        }
+        body = body.child(
+            card(("txt-style", k).into(), t)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.work(crate::app::Focus::Edit, cx);
+                    this.side_tab = crate::app::SideTab::Text;
+                    this.add_text(style, cx);
+                }))
+                .child(div().w(px(130.)).h(px(44.)).flex_none().rounded(px(6.)).bg(gpui::rgb(0x2a2a2e)).flex().items_center().justify_center().child(sample))
+                .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(13.)).child(name)).child(hint(note, t))),
+        );
+    }
+    body
+}
+
+/// The cut a 转场 goes to: the one picked on the timeline, else the one nearest the playhead.
+fn target_cut(app: &AicutApp, p: &Project) -> Option<usize> {
+    let tl = &p.timeline;
+    if tl.clips.len() < 2 {
+        return None;
+    }
+    if let Some(i) = app.ed.sel_transition.filter(|i| *i > 0 && *i < tl.clips.len()) {
+        return Some(i);
+    }
+    let st = tlops::starts(tl);
+    (1..tl.clips.len()).min_by(|a, b| (st[*a] - app.ed.playhead).abs().total_cmp(&(st[*b] - app.ed.playhead).abs()))
+}
+
+/// 转场: applied to the picked cut (or the one nearest the playhead), or to every cut.
+pub fn transitions_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let cut = target_cut(app, p);
+    let mut body = pane("side-trans").child(div().text_size(px(12.)).text_color(t.text2).child(match cut {
+        Some(i) => format!("用到第 {i} 和第 {} 个镜头之间（时间线上点切点上的小方块可以换一个）", i + 1),
+        None => "剪辑里至少要有两个镜头".into(),
+    }));
+    let cur = cut.and_then(|i| p.timeline.clips[i].transition).map(|t| t.kind);
+    let kinds = [(None, "硬切", "直接切过去"), (Some(TransitionKind::Dissolve), "叠化", "两个画面交叠"), (Some(TransitionKind::FlashWhite), "闪白", "白光一闪"), (Some(TransitionKind::FadeBlack), "黑场", "暗下去再亮"), (Some(TransitionKind::Slide), "推移", "下一个画面推进来")];
+    for (k, (kind, name, note)) in kinds.into_iter().enumerate() {
+        let on = cur == kind && cut.is_some();
+        body = body.child(
+            card(("trans", k).into(), t)
+                .when(on, |d| d.border_1().border_color(t.accent))
+                .when(cut.is_none(), |d| d.opacity(0.5))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let Some(p) = this.project.as_ref() else { return };
+                    let Some(i) = target_cut(this, p) else { return };
+                    this.work(crate::app::Focus::Edit, cx);
+                    this.side_tab = crate::app::SideTab::Transition;
+                    this.set_transition(i, kind.map(|kind| Transition { kind, dur: 0.6 }), false, cx);
+                    this.pick_transition(i, cx);
+                }))
+                .child(div().size(px(34.)).flex_none().rounded(px(6.)).bg(if on { t.accent } else { t.panel }).flex().items_center().justify_center().child(icon("transition", 16., if on { gpui::rgb(0xffffff).into() } else { t.text2 })))
+                .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(13.)).child(name)).child(hint(note, t))),
+        );
+    }
+    body.when(cut.is_some(), |d| {
+        d.child(button("trans-all", "当前转场用到全部切点", Some("check"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+            let Some(p) = this.project.as_ref() else { return };
+            let Some(i) = target_cut(this, p) else { return };
+            let tr = p.timeline.clips[i].transition;
+            this.set_transition(i, tr, true, cx);
+        })))
+    })
+}
+
+/// 滤镜: on the selected clips, or on every clip.
+pub fn filters_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let sel = app.selected();
+    let cur = sel.first().and_then(|&i| p.timeline.clips.get(i)).map(|c| c.look.filter);
+    let mut body = pane("side-filter").child(div().text_size(px(12.)).text_color(t.text2).child(if sel.is_empty() { "先在时间线上选镜头".to_string() } else { format!("用到选中的 {} 个镜头；亮度、对比度、饱和度在右边「画面」里调", sel.len()) }));
+    let filters = [(Filter::None, "原色", "不加滤镜"), (Filter::Bright, "明亮", "提亮，干净"), (Filter::Fresh, "清新", "颜色更鲜"), (Filter::Warm, "暖色", "偏暖，适合美食和家居"), (Filter::Film, "电影感", "对比强，颜色淡")];
+    for (k, (f, name, note)) in filters.into_iter().enumerate() {
+        let on = cur == Some(f);
+        body = body.child(
+            card(("filter", k).into(), t)
+                .when(on, |d| d.border_1().border_color(t.accent))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.work(crate::app::Focus::Edit, cx);
+                    this.side_tab = crate::app::SideTab::Filter;
+                    this.set_look("滤镜", cx, move |l| l.filter = f);
+                }))
+                .child(div().size(px(34.)).flex_none().rounded(px(6.)).bg(if on { t.accent } else { t.panel }).flex().items_center().justify_center().child(icon("filter", 16., if on { gpui::rgb(0xffffff).into() } else { t.text2 })))
+                .child(div().flex().flex_col().gap(px(2.)).child(div().text_size(px(13.)).child(name)).child(hint(note, t))),
+        );
+    }
+    body.when(!p.timeline.clips.is_empty(), |d| {
+        d.child(button("filter-all", "当前滤镜用到全部镜头", Some("check"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| {
+            let f = cur.unwrap_or(Filter::None);
+            this.edit_timeline("滤镜用到全部镜头", cx, |tl| {
+                for c in tl.clips.iter_mut() {
+                    c.look.filter = f;
+                }
+            });
+            this.request_preview(cx);
+        })))
+    })
+}

@@ -68,10 +68,18 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
             None => crate::screens::reference_real::import_pane(app, &p, window, t, cx).into_any_element(),
         },
         SideTab::Brief => crate::screens::assets_real::brief_pane(app, &p, window, t, cx).into_any_element(),
+        SideTab::Audio => crate::screens::side_tabs::audio_pane(app, &p, t, cx).into_any_element(),
+        SideTab::Text => crate::screens::side_tabs::text_pane(t, cx).into_any_element(),
+        SideTab::Transition => crate::screens::side_tabs::transitions_pane(app, &p, t, cx).into_any_element(),
+        SideTab::Filter => crate::screens::side_tabs::filters_pane(app, &p, t, cx).into_any_element(),
     };
     let side_tabs = tab_row(
         vec![
             ("side-assets", "素材".into(), app.side_tab == SideTab::Assets, |a, cx| a.set_side_tab(SideTab::Assets, cx)),
+            ("side-audio", "音频".into(), app.side_tab == SideTab::Audio, |a, cx| a.set_side_tab(SideTab::Audio, cx)),
+            ("side-text", "文本".into(), app.side_tab == SideTab::Text, |a, cx| a.set_side_tab(SideTab::Text, cx)),
+            ("side-trans", "转场".into(), app.side_tab == SideTab::Transition, |a, cx| a.set_side_tab(SideTab::Transition, cx)),
+            ("side-filter", "滤镜".into(), app.side_tab == SideTab::Filter, |a, cx| a.set_side_tab(SideTab::Filter, cx)),
             ("side-ref", "参考片".into(), app.side_tab == SideTab::Reference, |a, cx| a.set_side_tab(SideTab::Reference, cx)),
             ("side-brief", "宣传任务".into(), app.side_tab == SideTab::Brief, |a, cx| a.set_side_tab(SideTab::Brief, cx)),
         ],
@@ -80,6 +88,10 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     );
     let side_title = match app.side_tab {
         SideTab::Assets => "素材",
+        SideTab::Audio => "音频",
+        SideTab::Text => "文本",
+        SideTab::Transition => "转场",
+        SideTab::Filter => "滤镜",
         SideTab::Reference => "参考片",
         SideTab::Brief => "宣传任务",
     };

@@ -451,7 +451,8 @@ fn progress_body(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                             .child(button("open-new", "打开本次成片", Some("play"), BtnKind::Primary, BtnSize::Md, t).on_click(move |_, _, cx| cx.open_with_system(&open)))
                             .child(button("open-folder", "打开所在文件夹", Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(move |_, _, cx| cx.reveal_path(&reveal))),
                     )
-                    .when_some(r.srt.clone(), |d, s| d.child(hint(format!("字幕文件：{}", s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), t))),
+                    .when_some(r.srt.clone(), |d, s| d.child(hint(format!("字幕文件：{}", s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), t)))
+                    .when_some(r.cover.clone(), |d, c| d.child(hint(format!("封面：{}", c.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), t))),
             )
         }
         ExportPhase::Failed(e) => (
