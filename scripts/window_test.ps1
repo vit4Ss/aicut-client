@@ -37,6 +37,7 @@ function Grab($name) {
   $g.Dispose(); $bmp.Dispose()
 }
 
+# (names avoid PowerShell aliases: `move` is Move-Item)
 # client area on screen, and the scale (logical px → physical)
 function Client($h) {
   $r = New-Object W+RECT
@@ -53,15 +54,15 @@ function Button($h, [int]$fromRight) {
   @{ X = [int]($c.X + $c.W - (46 * $fromRight - 23) * $c.S); Y = [int]($c.Y + 22 * $c.S) }
 }
 
-function Move($pt) { [W]::SetCursorPos($pt.X, $pt.Y) | Out-Null; Start-Sleep -Milliseconds 120; [W]::SetCursorPos($pt.X + 1, $pt.Y) | Out-Null }
-function Click($pt) {
-  Move $pt
+function MouseTo($pt) { [W]::SetCursorPos($pt.X, $pt.Y) | Out-Null; Start-Sleep -Milliseconds 120; [W]::SetCursorPos($pt.X + 1, $pt.Y) | Out-Null }
+function MouseClick($pt) {
+  MouseTo $pt
   Start-Sleep -Milliseconds 250
   [W]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80
   [W]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
 }
-function DoubleClick($pt) {
-  Move $pt
+function MouseDoubleClick($pt) {
+  MouseTo $pt
   Start-Sleep -Milliseconds 250
   foreach ($i in 1, 2) {
     [W]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40
@@ -82,30 +83,30 @@ try {
   Write-Host "client area: $($c.X),$($c.Y) $($c.W)x$($c.H) scale $($c.S)"
 
   # hover: the 新建宣传片 card (sidebar 232 + 40 padding, card top 140) and the close button
-  Move @{ X = [int]($c.X + 420 * $c.S); Y = [int]($c.Y + 214 * $c.S) }
+  MouseTo @{ X = [int]($c.X + 420 * $c.S); Y = [int]($c.Y + 214 * $c.S) }
   Start-Sleep -Milliseconds 700
   Grab 'hover-card-light'
-  Move (Button $h 1)
+  MouseTo (Button $h 1)
   Start-Sleep -Milliseconds 700
   Grab 'hover-close-light'
 
   # maximize, then restore, with the button
-  Click (Button $h 2)
+  MouseClick (Button $h 2)
   Start-Sleep -Seconds 2
   if (-not [W]::IsZoomed($h)) { $failures += 'maximize button did not maximize' } else { Write-Host 'maximize: ok' }
   Grab 'window-maximized'
-  Click (Button $h 2)
+  MouseClick (Button $h 2)
   Start-Sleep -Seconds 2
   if ([W]::IsZoomed($h)) { $failures += 'maximize button did not restore'; [W]::ShowWindow($h, 9) | Out-Null } else { Write-Host 'restore: ok' }
 
   # double-click on the empty middle of the title bar: stays as it is
   $c = Client $h
-  DoubleClick @{ X = [int]($c.X + $c.W / 2); Y = [int]($c.Y + 20 * $c.S) }
+  MouseDoubleClick @{ X = [int]($c.X + $c.W / 2); Y = [int]($c.Y + 20 * $c.S) }
   Start-Sleep -Seconds 2
   if ([W]::IsZoomed($h)) { $failures += 'double-clicking the title bar maximized the window'; [W]::ShowWindow($h, 9) | Out-Null } else { Write-Host 'title bar double-click: stays (ok)' }
 
   # minimize, bring back
-  Click (Button $h 3)
+  MouseClick (Button $h 3)
   Start-Sleep -Seconds 2
   if (-not [W]::IsIconic($h)) { $failures += 'minimize button did not minimize' } else { Write-Host 'minimize: ok' }
   [W]::ShowWindow($h, 9) | Out-Null   # SW_RESTORE
@@ -113,7 +114,7 @@ try {
   Start-Sleep -Seconds 2
 
   # close
-  Click (Button $h 1)
+  MouseClick (Button $h 1)
   $p.WaitForExit(15000) | Out-Null
   if (-not $p.HasExited) { $failures += 'close button did not close AICut' } else { Write-Host 'close: ok' }
 } finally {
