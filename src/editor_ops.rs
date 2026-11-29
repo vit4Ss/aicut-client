@@ -36,10 +36,13 @@ pub enum Drag {
     /// Its left end dragged (`orig` = start, src_in then) or its right end (`orig.1` = src_out then).
     PlacedIn { pip: bool, idx: usize, x0: f32, orig: (f64, f64) },
     PlacedOut { pip: bool, idx: usize, x0: f32, orig: (f64, f64) },
+    /// The zoom slider's knob.
+    Zoom,
 }
 
-/// Height of one 画中画 / 音频 track row on the timeline (moving up / down a row changes the track).
-pub const PLACED_ROW: f32 = 46.;
+/// Rows of the timeline (with the gap under each): moving a 画中画 / sound up or down by one changes its track.
+pub const PIP_ROW: f32 = 44.;
+pub const AUDIO_ROW: f32 = 36.;
 
 /// A segment dragged from the 素材 panel onto the timeline.
 #[derive(Clone)]
@@ -110,6 +113,10 @@ pub const TEXT_PRESETS: [(&str, crate::core::model::TextStyle, Option<u32>, Opti
     ]
 };
 
+/// Timeline zoom range, pixels per second.
+pub const ZOOM_MIN: f32 = 8.;
+pub const ZOOM_MAX: f32 = 600.;
+
 /// Snap distance on the timeline, in pixels.
 const SNAP_PX: f32 = 8.;
 
@@ -135,6 +142,12 @@ pub struct EditState {
     pub sel_transition: Option<usize>,
     /// The text item the properties pane shows.
     pub sel_text: Option<usize>,
+    /// The 配乐 is selected (its properties: 踩点, 更换, 移除).
+    pub sel_music: bool,
+    /// 自动吸附: edges and the playhead snap to cuts, beats and other items.
+    pub snap_on: bool,
+    /// Where the zoom slider is in the window (x, width), set while drawing it.
+    pub zoom_track: std::cell::Cell<(f32, f32)>,
     /// The 字幕 (caption) the properties pane shows.
     pub sel_caption: Option<usize>,
     /// The 画中画 (true) or sound (false) the properties pane shows.
@@ -238,6 +251,9 @@ impl Default for EditState {
             prop_tab: 0,
             sel_transition: None,
             sel_text: None,
+            sel_music: false,
+            snap_on: true,
+            zoom_track: Default::default(),
             sel_caption: None,
             sel_placed: None,
             safe_area: false,
@@ -362,6 +378,7 @@ impl AicutApp {
         self.ed.sel_text = None;
         self.ed.sel_placed = None;
         self.ed.sel_caption = None;
+        self.ed.sel_music = false;
         match how {
             Pick::One => self.ed.sel_more.clear(),
             Pick::Toggle => {
@@ -895,6 +912,7 @@ impl AicutApp {
     pub fn pick_placed(&mut self, pip: bool, idx: usize, cx: &mut Context<Self>) {
         self.ed.sel_placed = Some((pip, idx));
         self.ed.sel_caption = None;
+        self.ed.sel_music = false;
         self.ed.sel_text = None;
         self.ed.sel_transition = None;
         self.ed.sel_more.clear();
@@ -1336,6 +1354,7 @@ impl AicutApp {
         let Some(c) = self.timeline().and_then(|t| t.captions.get(i)).cloned() else { return };
         self.ed.sel_caption = Some(i);
         self.ed.sel_text = None;
+        self.ed.sel_music = false;
         self.ed.sel_placed = None;
         self.ed.sel_transition = None;
         let input = self.inputs().caption.clone();
@@ -1400,6 +1419,7 @@ impl AicutApp {
         self.ed.sel_transition = None;
         self.ed.sel_placed = None;
         self.ed.sel_caption = None;
+        self.ed.sel_music = false;
         let input = self.inputs().text_item.clone();
         input.update(cx, |inp, cx| inp.set_text(item.text.clone(), cx));
         if self.ed.playhead < item.start || self.ed.playhead > item.end() {
@@ -1531,7 +1551,11 @@ impl AicutApp {
     }
 
     fn snap_tol(&self) -> f64 {
-        (SNAP_PX / self.ed.zoom) as f64
+        if self.ed.snap_on {
+            (SNAP_PX / self.ed.zoom) as f64
+        } else {
+            0.
+        }
     }
 
     /// Mouse drag on the timeline. `x` is the window x of the pointer, `time` the timeline time under it.
@@ -1539,6 +1563,12 @@ impl AicutApp {
         let Some(drag) = self.ed.drag else { return };
         self.ed.drag_t = time;
         match drag {
+            Drag::Zoom => {
+                let (tx, tw) = self.ed.zoom_track.get();
+                if tw > 0. {
+                    self.zoom_to_fraction((x - tx) / tw, cx);
+                }
+            }
             Drag::Playhead => {
                 // the playhead snaps to cuts and narration starts
                 let pts = self.timeline().map(tlops::snap_points).unwrap_or_default();
@@ -1676,7 +1706,7 @@ impl AicutApp {
                 let Some(item) = list.get(idx).cloned() else { return };
                 let len = item.duration();
                 // rows: 画中画 tracks count up above the main track, 音频 tracks count down below it
-                let rows = ((y - y0) / PLACED_ROW).round() as i32;
+                let rows = ((y - y0) / if pip { PIP_ROW } else { AUDIO_ROW }).round() as i32;
                 let max = if pip { tl.pip_tracks() } else { tl.audio_tracks() } as i32;
                 let tr = (orig.1 as i32 + if pip { -rows } else { rows }).clamp(1, max + 1) as u8;
                 // time: snaps (both ends) to cuts, the playhead and the other items on these tracks
@@ -1841,7 +1871,43 @@ impl AicutApp {
     }
 
     pub fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
-        self.ed.zoom = (self.ed.zoom * factor).clamp(12., 600.);
+        self.ed.zoom = (self.ed.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        cx.notify();
+    }
+
+    /// The zoom as a share of the slider (logarithmic).
+    pub fn zoom_fraction(&self) -> f32 {
+        ((self.ed.zoom / ZOOM_MIN).ln() / (ZOOM_MAX / ZOOM_MIN).ln()).clamp(0., 1.)
+    }
+
+    pub fn zoom_to_fraction(&mut self, f: f32, cx: &mut Context<Self>) {
+        self.ed.zoom = ZOOM_MIN * (ZOOM_MAX / ZOOM_MIN).powf(f.clamp(0., 1.));
+        cx.notify();
+    }
+
+    /// 适应: the whole cut fits the visible width.
+    pub fn zoom_fit(&mut self, width: f32, cx: &mut Context<Self>) {
+        let total = self.timeline().map(|t| t.duration()).unwrap_or(0.) as f32;
+        if total > 0. {
+            self.ed.zoom = ((width - 40.) / total).clamp(ZOOM_MIN, ZOOM_MAX);
+            let y = self.ed.scroll.offset().y;
+            self.ed.scroll.set_offset(point(px(0.), y));
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_snap(&mut self, cx: &mut Context<Self>) {
+        self.ed.snap_on = !self.ed.snap_on;
+        cx.notify();
+    }
+
+    /// The 配乐 picked on the timeline.
+    pub fn select_music(&mut self, cx: &mut Context<Self>) {
+        self.ed.sel_music = true;
+        self.ed.sel_text = None;
+        self.ed.sel_placed = None;
+        self.ed.sel_caption = None;
+        self.ed.sel_transition = None;
         cx.notify();
     }
 

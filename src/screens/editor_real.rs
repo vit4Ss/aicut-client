@@ -4,12 +4,12 @@
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
 use crate::app::AicutApp;
-use crate::core::model::{Anim, Asset, Clip, ClipLook, Filter, Fit, Motion, Project, SubtitleLook, SubtitleStyle, TextItem, TextStyle, Transition, TransitionKind};
+use crate::core::model::{Anim, Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project, SubtitleLook, SubtitleStyle, TextItem, TextStyle, Transition, TransitionKind};
 use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::{Drag, Pick};
 use crate::screens::assets_real::input_box;
-use crate::screens::panels::{tool_icon, TRACK_HEAD};
+use crate::screens::panels::tool_icon;
 use crate::theme::Theme;
 use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
@@ -57,7 +57,7 @@ fn tb(id: &'static str, ic: &'static str, tip: &'static str, t: &Theme) -> gpui:
 
 /// Window x where the scrollable track area starts (page padding + header column).
 /// Left edge of the timeline's track area inside its panel (padding + track heads).
-const AREA_X: f32 = 16. + TRACK_HEAD;
+const AREA_X: f32 = 16. + ED_HEAD;
 const FRAME: f64 = 1. / 30.;
 
 fn asset<'a>(p: &'a Project, id: &str) -> Option<&'a Asset> {
@@ -454,6 +454,11 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
     if app.ed.prop_tab == 3 && app.ed.sel_text.is_none() && app.ed.sel_transition.is_none() {
         return base.child(subtitle_pane(app, tl.subtitle, t, cx));
     }
+    if app.ed.sel_music {
+        if let Some(m) = tl.music.as_ref() {
+            return div().size_full().flex().flex_col().child(music_pane(m, t, cx));
+        }
+    }
     if let Some(k) = app.ed.sel_caption {
         if let Some(c) = tl.captions.get(k) {
             return div().size_full().flex().flex_col().child(caption_pane(app, c, window, t, cx));
@@ -674,15 +679,73 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
 
 // ---------------------------------------------------------------- timeline
 
+/// Width of the track heads of the 剪辑 timeline.
+const ED_HEAD: f32 = 100.;
+/// Space between rows.
+const ROW_GAP: f32 = 4.;
+/// The ruler's height.
+const RULER: f32 = 30.;
+
+/// A row of the 剪辑 timeline. Like 剪映, only rows with something on them are shown (texts and subtitles, the
+/// 画中画 tracks, the main track, narration, music, the audio tracks); while a segment is dragged there is an
+/// empty row above and below to start a new track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lane {
+    NewPip,
+    Text(usize),
+    Sub,
+    Pip(u8),
+    Main,
+    Voice,
+    Music,
+    Audio(u8),
+    NewAudio,
+}
+
+fn lane_h(l: Lane) -> f32 {
+    match l {
+        Lane::Main => 62.,
+        Lane::Pip(_) | Lane::NewPip => crate::editor_ops::PIP_ROW - ROW_GAP,
+        Lane::Audio(_) | Lane::NewAudio | Lane::Music => crate::editor_ops::AUDIO_ROW - ROW_GAP,
+        Lane::Voice => 28.,
+        Lane::Text(_) | Lane::Sub => 26.,
+    }
+}
+
+/// Ruler steps (seconds) with ≥ 90 px between labels, and its small ticks.
+fn ruler_steps(z: f32) -> (f64, f64) {
+    let majors = [5. / 30., 10. / 30., 0.5, 1., 2., 5., 10., 15., 30., 60., 120., 300., 600.];
+    let major = majors.iter().copied().find(|s| s * z as f64 >= 90.).unwrap_or(1200.);
+    let minor = if major < 1. { 1. / 30. * (major * 30. / 5.).max(1.) } else { major / 5. };
+    (major, minor)
+}
+
+/// A ruler label: 「MM:SS」 on whole seconds, 「10f」 between them (frames at 30 fps).
+fn ruler_label(t: f64) -> String {
+    let whole = (t - t.round()).abs() < 1e-6;
+    if whole {
+        let s = t.round() as u32;
+        format!("{:02}:{:02}", s / 60, s % 60)
+    } else {
+        format!("{}f", ((t - t.floor()) * 30.).round() as u32)
+    }
+}
+
 pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
     let tl = &p.timeline;
     let z = app.ed.zoom;
     let total = tl.duration();
     // where the panel is: pointer x → time needs it
     app.ed.tl_x.set(area.x);
-    let width = (total as f32 * z + 80.).max(area.w - 32. - TRACK_HEAD);
+    let view_w = area.w - 32. - ED_HEAD;
+    let width = (total as f32 * z + 120.).max(view_w);
     let x = |s: f64| s as f32 * z;
-    // texts that overlap in time go on separate rows of the 文字 lane (up to 3)
+    let dragging = cx.has_active_drag();
+    let starts = tlops::starts(tl);
+    let main_locked = tl.track("main").locked;
+    let sel_ring = t.text;
+
+    // texts that overlap in time go on separate rows (up to 3)
     let text_row = {
         let mut order: Vec<usize> = (0..tl.texts.len()).collect();
         order.sort_by(|&a, &b| tl.texts[a].start.total_cmp(&tl.texts[b].start));
@@ -700,80 +763,120 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
         }
         row
     };
-    let rows = text_row.iter().copied().max().map(|m| m + 1).unwrap_or(1) as f32;
-    let extra = (rows - 1.) * 26.;
-    // 画中画 tracks between the narration text and the main track (track 1 next to it), 音频 tracks under the
-    // music; while a segment is dragged there is one more empty row on each side for a new track
-    let dragging = cx.has_active_drag();
-    let row = crate::editor_ops::PLACED_ROW;
-    let n_pip = tl.pip_tracks() + dragging as u8;
-    let n_aud = tl.audio_tracks() + dragging as u8;
-    let (ht, hs, hv, ho, hm) = (24., 28., 68., 38., 32.);
-    let (yt, ys) = (30., 60. + extra);
-    let ypip = ys + hs + 6.;
-    let yv = ypip + n_pip as f32 * row;
-    let yo = yv + hv + 8.;
-    let ym = yo + ho + 8.;
-    let yaud = ym + hm + 8.;
-    let end = yaud + n_aud as f32 * row;
-    let pip_y = move |tr: u8| ypip + (n_pip.saturating_sub(tr)) as f32 * row;
-    let aud_y = move |tr: u8| yaud + (tr.max(1) - 1) as f32 * row;
-    let main_locked = tl.track("main").locked;
-    let starts = tlops::starts(tl);
+    let text_rows = if tl.texts.is_empty() { 0 } else { text_row.iter().copied().max().unwrap_or(0) + 1 };
 
-    let mut content = div().relative().w(px(width)).h_full();
-    // ruler: click / drag to move the playhead
-    let step = if z >= 60. { 1 } else if z >= 25. { 2 } else { 5 };
-    let mut s = 0u32;
-    while (s as f64) <= total + 0.001 {
-        content = content
-            .child(div().absolute().top(px(4.)).left(px(x(s as f64) + 4.)).text_size(px(12.)).text_color(t.text3).child(format!("{:02}:{:02}", s / 60, s % 60)))
-            .child(div().absolute().top(px(18.)).left(px(x(s as f64))).w(px(1.)).h(px(6.)).bg(t.raised2));
-        s += step;
+    // ---- rows, top to bottom; the main track a little above the middle when there is room
+    let mut lanes: Vec<Lane> = (0..text_rows).map(Lane::Text).collect();
+    if !tl.voice.is_empty() || !tl.captions.is_empty() {
+        lanes.push(Lane::Sub);
     }
+    lanes.extend((1..=tl.pip_tracks()).rev().map(Lane::Pip));
+    lanes.push(Lane::Main);
+    if !tl.voice.is_empty() {
+        lanes.push(Lane::Voice);
+    }
+    if tl.music.is_some() {
+        lanes.push(Lane::Music);
+    }
+    lanes.extend((1..=tl.audio_tracks()).map(Lane::Audio));
+    let stack: f32 = lanes.iter().map(|l| lane_h(*l) + ROW_GAP).sum();
+    let main_off: f32 = lanes.iter().take_while(|l| **l != Lane::Main).map(|l| lane_h(*l) + ROW_GAP).sum();
+    let avail = (area.h - crate::dock::STRIP - 42. - RULER).max(60.);
+    let mut top = RULER + if stack + 16. < avail { (avail * 0.42 - lane_h(Lane::Main) / 2. - main_off).max(10.) } else { 10. };
+    // a new 画中画 row above while dragging: in the free space when there is some
+    if dragging && top - RULER < crate::editor_ops::PIP_ROW + 6. {
+        top = RULER + crate::editor_ops::PIP_ROW + 6.;
+    }
+    let mut rows: Vec<(Lane, f32)> = Vec::new();
+    let mut y = top;
+    for l in &lanes {
+        rows.push((*l, y));
+        y += lane_h(*l) + ROW_GAP;
+    }
+    if dragging {
+        rows.insert(0, (Lane::NewPip, top - crate::editor_ops::PIP_ROW));
+        rows.push((Lane::NewAudio, y));
+        y += lane_h(Lane::NewAudio) + ROW_GAP;
+    }
+    let end = (y + 24.).max(avail + RULER);
+    let lane_y = |l: Lane| rows.iter().find(|(r, _)| *r == l).map(|(_, y)| *y);
+    let yv = lane_y(Lane::Main).unwrap_or(top);
+    let hv = lane_h(Lane::Main);
+
+    let mut content = div().relative().w(px(width)).h(px(end));
+    // empty space: a click moves the playhead there and lets go of what was picked
     content = content.child(
         div()
-            .id("ruler-hit")
+            .id("tl-bg")
             .absolute()
             .left_0()
-            .top_0()
+            .top(px(RULER))
             .w(px(width))
-            .h(px(26.))
-            .cursor_pointer().hover_fx(6., t.hover_tint)
+            .h(px(end - RULER))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                let t = x_to_time(this, f32::from(e.position.x));
+                let at = x_to_time(this, f32::from(e.position.x));
+                this.ed.sel_placed = None;
+                this.ed.sel_text = None;
+                this.ed.sel_caption = None;
+                this.ed.sel_music = false;
+                this.ed.sel_transition = None;
                 this.start_drag(Drag::Playhead, cx);
-                this.set_playhead(t, cx);
+                this.set_playhead(at, cx);
             })),
     );
-    // 文字轨: drag to move, drag the right end to change the length
+    // lane bands
+    for (l, ly) in &rows {
+        if matches!(l, Lane::NewPip | Lane::NewAudio) {
+            continue;
+        }
+        content = content.child(div().absolute().left_0().top(px(*ly - 1.)).w(px(width)).h(px(lane_h(*l) + 2.)).bg(gpui::rgba(if *l == Lane::Main { 0xffffff0a } else { 0xffffff05 })));
+    }
+    // ruler: frames when zoomed in; click or drag to move the playhead
+    let (major, minor) = ruler_steps(z);
+    let mut ruler = div().id("ruler-hit").absolute().left_0().top_0().w(px(width)).h(px(RULER)).cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
+        let t = x_to_time(this, f32::from(e.position.x));
+        this.start_drag(Drag::Playhead, cx);
+        this.set_playhead(t, cx);
+    }));
+    let n_minor = ((total.max(1.) + major) / minor).ceil() as usize;
+    for i in 0..=n_minor.min(4000) {
+        let tt = i as f64 * minor;
+        let is_major = ((tt / major) - (tt / major).round()).abs() < 1e-6;
+        ruler = ruler.child(div().absolute().left(px(x(tt))).top(px(if is_major { RULER - 10. } else { RULER - 5. })).w(px(1.)).h(px(if is_major { 10. } else { 5. })).bg(if is_major { t.text3 } else { t.raised2 }));
+        if is_major {
+            ruler = ruler.child(div().absolute().left(px(x(tt) + 4.)).top(px(5.)).text_size(px(11.)).text_color(t.text3).child(ruler_label(tt)));
+        }
+    }
+    content = content.child(ruler);
+
+    // ---- texts
     for (k, item) in tl.texts.iter().enumerate() {
+        let Some(ly) = lane_y(Lane::Text(text_row[k])) else { continue };
+        let h = lane_h(Lane::Text(0));
         let w = ((item.duration as f32) * z - 2.).max(10.);
         let sel = app.ed.sel_text == Some(k);
-        let (fg, plate) = item.style.colours();
-        let tint = plate.unwrap_or(fg);
         content = content
             .child(
                 div()
                     .id(("text", k))
                     .absolute()
                     .left(px(x(item.start) + 1.))
-                    .top(px(yt + text_row[k] as f32 * 26.))
+                    .top(px(ly))
                     .w(px(w))
-                    .h(px(ht))
+                    .h(px(h))
                     .px(px(6.))
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .rounded(px(5.))
+                    .rounded(px(4.))
                     .overflow_hidden()
-                    .cursor_pointer().hover_fx(6., t.hover_tint)
-                    .bg(t.raised)
-                    .border_l_4()
-                    .border_color(gpui::rgb(tint))
-                    .when(sel, |d| d.border_2().border_color(t.accent))
+                    .cursor_pointer()
+                    .bg(gpui::rgba(0xd9822b4d))
+                    .border_1()
+                    .border_color(if sel { sel_ring } else { gpui::rgba(0xd9822bcc) })
+                    .when(sel, |d| d.border_2())
                     .text_size(px(11.))
-                    .text_color(t.text2)
+                    .text_color(t.text)
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         this.pick_text(k, cx);
@@ -784,7 +887,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                         this.start_drag(Drag::Text { idx: k, x0: f32::from(e.position.x), orig: start, moving: false }, cx);
                     }))
                     .when(item.by_ai, |d| d.child(icon("sparkles", 10., t.amber)))
-                    .child(icon("type", 10., t.text3))
+                    .child(icon("type", 10., t.text2))
                     .child(div().flex_1().min_w_0().truncate().child(item.text.clone())),
             )
             .when(sel, |d| {
@@ -793,11 +896,11 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                         .id(("text-end", k))
                         .absolute()
                         .left(px(x(item.end()) - 5.))
-                        .top(px(yt + text_row[k] as f32 * 26.))
-                        .w(px(8.))
-                        .h(px(ht))
+                        .top(px(ly))
+                        .w(px(6.))
+                        .h(px(h))
                         .rounded(px(3.))
-                        .bg(t.accent)
+                        .bg(sel_ring)
                         .cursor(gpui::CursorStyle::ResizeLeftRight)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
@@ -807,83 +910,91 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 )
             });
     }
-    // subtitles (narration text)
-    for (li, v) in tl.voice.iter().enumerate() {
-        let w = (v.duration.max(0.4) as f32 * z - 2.).max(8.);
-        let sel = app.ed.sel_line == Some(li);
-        let over = tlops::clip_at(tl, v.start).map(|(ci, _)| v.start + v.duration > starts[ci + 1] + 0.05).unwrap_or(false);
-        content = content.child(
-            div()
-                .id(("line", li))
-                .absolute()
-                .left(px(x(v.start) + 1.))
-                .top(px(ys))
-                .w(px(w))
-                .h(px(hs))
-                .px(px(7.))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .rounded(px(5.))
-                .overflow_hidden()
-                .cursor_pointer().hover_fx(6., t.hover_tint)
-                .bg(if over { t.amber_soft } else { t.raised })
-                .when(over, |d| d.border_1().border_color(t.amber))
-                .when(sel, |d| d.border_2().border_color(t.accent))
-                .text_size(px(12.))
-                .text_color(t.text2)
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    let start = this.project.as_ref().and_then(|p| p.timeline.voice.get(li)).map(|v| v.start).unwrap_or(0.);
-                    this.set_playhead(start + 0.05, cx);
-                    this.ed.sel_line = Some(li);
-                    this.sync_line_input(cx);
-                    this.start_drag(Drag::Line { line: li, x0: f32::from(e.position.x), orig: start, moving: false }, cx);
-                }))
-                .when(v.by_ai, |d| d.child(icon("sparkles", 11., t.amber)))
-                .child(icon("text", 11., t.text3))
-                .child(div().flex_1().min_w_0().truncate().child(if v.text.is_empty() { "（空）".to_string() } else { v.text.clone() })),
-        );
+    // ---- subtitles: narration lines (blue) and 字幕 of the footage (teal)
+    if let Some(ly) = lane_y(Lane::Sub) {
+        let h = lane_h(Lane::Sub);
+        for (li, v) in tl.voice.iter().enumerate() {
+            let w = (v.duration.max(0.4) as f32 * z - 2.).max(8.);
+            let sel = app.ed.sel_line == Some(li);
+            let over = tlops::clip_at(tl, v.start).map(|(ci, _)| v.start + v.duration > starts[ci + 1] + 0.05).unwrap_or(false);
+            content = content.child(
+                div()
+                    .id(("line", li))
+                    .absolute()
+                    .left(px(x(v.start) + 1.))
+                    .top(px(ly))
+                    .w(px(w))
+                    .h(px(h))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .bg(if over { t.amber_soft } else { gpui::rgba(0x3b82f640) })
+                    .border_1()
+                    .border_color(if sel { sel_ring } else if over { t.amber } else { gpui::rgba(0x3b82f6cc) })
+                    .text_size(px(11.))
+                    .text_color(t.text)
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let start = this.project.as_ref().and_then(|p| p.timeline.voice.get(li)).map(|v| v.start).unwrap_or(0.);
+                        this.set_playhead(start + 0.05, cx);
+                        this.ed.sel_line = Some(li);
+                        this.sync_line_input(cx);
+                        if this.timeline().is_some_and(|t| t.track("voice").locked) {
+                            return;
+                        }
+                        this.start_drag(Drag::Line { line: li, x0: f32::from(e.position.x), orig: start, moving: false }, cx);
+                    }))
+                    .when(v.by_ai, |d| d.child(icon("sparkles", 10., t.amber)))
+                    .child(icon("text", 10., t.text2))
+                    .child(div().flex_1().min_w_0().truncate().child(if v.text.is_empty() { "（空）".to_string() } else { v.text.clone() })),
+            );
+        }
+        for (k, c) in tl.captions.iter().enumerate() {
+            let w = ((c.end - c.start).max(0.3) as f32 * z - 2.).max(8.);
+            let sel = app.ed.sel_caption == Some(k);
+            content = content.child(
+                div()
+                    .id(("caption", k))
+                    .absolute()
+                    .left(px(x(c.start) + 1.))
+                    .top(px(ly))
+                    .w(px(w))
+                    .h(px(h))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .bg(gpui::rgba(0x14b8a640))
+                    .border_1()
+                    .border_color(if sel { sel_ring } else { gpui::rgba(0x14b8a6cc) })
+                    .text_size(px(11.))
+                    .text_color(t.text)
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.pick_caption(k, cx);
+                    }))
+                    .child(icon("captions", 10., gpui::rgb(0x14b8a6)))
+                    .child(div().flex_1().min_w_0().truncate().child(c.text.clone())),
+            );
+        }
     }
-    // 字幕 of the footage's speech, in the subtitle row (click to fix the words)
-    for (k, c) in tl.captions.iter().enumerate() {
-        let w = ((c.end - c.start).max(0.3) as f32 * z - 2.).max(8.);
-        let sel = app.ed.sel_caption == Some(k);
-        content = content.child(
-            div()
-                .id(("caption", k))
-                .absolute()
-                .left(px(x(c.start) + 1.))
-                .top(px(ys))
-                .w(px(w))
-                .h(px(hs))
-                .px(px(6.))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .rounded(px(5.))
-                .overflow_hidden()
-                .cursor_pointer()
-                .bg(gpui::rgba(0x14b8a633))
-                .border_1()
-                .border_color(if sel { t.accent } else { gpui::rgba(0x14b8a6aa) })
-                .text_size(px(11.))
-                .text_color(t.text2)
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.pick_caption(k, cx);
-                }))
-                .child(icon("captions", 11., gpui::rgb(0x14b8a6)))
-                .child(div().flex_1().min_w_0().truncate().child(c.text.clone())),
-        );
-    }
-    // video clips
+    // ---- main track: pictures, the sound's waveform under them, cut handles on the selected clip
     for (i, c) in tl.clips.iter().enumerate() {
         let a = asset(p, &c.asset_id);
         let cw = (c.duration() as f32 * z - 2.).max(4.);
-        let sel = app.ed.sel_clip == Some(i);
+        let sel = app.ed.sel_clip == Some(i) && app.ed.sel_placed.is_none() && app.ed.sel_text.is_none() && app.ed.sel_caption.is_none() && !app.ed.sel_music;
         let in_sel = sel || app.ed.sel_more.contains(&i);
         let moving = matches!(app.ed.drag, Some(Drag::Move { clip, moving: true, .. }) if clip == i);
-        let n = ((cw / 48.).ceil() as usize).max(1);
+        let sound = a.is_some_and(|a| a.has_audio && a.kind == AssetKind::Video) && c.look.volume > 0.001 && !tl.track("main").muted;
+        let pic_h = if sound { hv - 16. } else { hv };
+        let n = ((cw / (pic_h * 16. / 9.)).ceil() as usize).max(1);
         let mut clip = div()
             .id(("clip", i))
             .absolute()
@@ -892,46 +1003,63 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             .w(px(cw))
             .h(px(hv))
             .flex()
-            .rounded(px(6.))
+            .flex_col()
+            .rounded(px(5.))
             .overflow_hidden()
-            .bg(t.raised)
-            .cursor_pointer().hover_fx(6., t.hover_tint)
+            .bg(gpui::rgb(0x1c3b3b))
+            .cursor_pointer()
             .when(moving, |d| d.opacity(0.35))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
                 let how = if e.modifiers.shift { Pick::Range } else if e.modifiers.secondary() { Pick::Toggle } else { Pick::One };
                 this.pick_clip(i, how, cx);
                 if how == Pick::One && !this.timeline().is_some_and(|t| t.track("main").locked) {
                     this.start_drag(Drag::Move { clip: i, x0: f32::from(e.position.x), moving: false }, cx);
                 }
             }));
+        let mut pics = div().w_full().h(px(pic_h)).flex().overflow_hidden();
         if let Some(a) = a {
             for f in strip_frames(a, c.src_in, c.src_out, n) {
-                clip = clip.child(img(f).flex_1().h(px(hv)).object_fit(ObjectFit::Cover));
+                pics = pics.child(img(f).flex_1().h(px(pic_h)).object_fit(ObjectFit::Cover));
             }
         }
-        let mut tag = badge(if cw > 120. { a.map(|a| a.name.clone()).unwrap_or_default() } else { format!("{}", i + 1) }).absolute().left(px(5.)).top(px(5.)).gap(px(3.));
+        clip = clip.child(pics);
+        if sound {
+            let mut wave = div().relative().w_full().h(px(16.)).bg(gpui::rgb(0x163232)).overflow_hidden();
+            if let Some(wf) = a.and_then(|a| a.waveform.clone()) {
+                let a = a.unwrap();
+                let len = (c.src_out - c.src_in).max(0.01);
+                let full = cw * (a.duration.max(len) / len) as f32;
+                wave = wave.child(img(wf).absolute().top(px(1.)).left(px(-(c.src_in / a.duration.max(len)) as f32 * full)).w(px(full)).h(px(14.)).opacity(0.85));
+            }
+            clip = clip.child(wave);
+        }
+        let mut tag = badge(if cw > 110. { a.map(|a| a.name.clone()).unwrap_or_default() } else { format!("{}", i + 1) }).absolute().left(px(4.)).top(px(3.)).gap(px(3.));
         if c.locked {
             tag = tag.child(icon("lock", 10., gpui::rgb(0xffffff)));
         }
-        clip = clip.child(tag).child(badge(format!("{:.1}s", c.duration())).absolute().right(px(5.)).bottom(px(5.)));
+        clip = clip.child(tag);
+        if cw > 60. {
+            clip = clip.child(badge(format!("{:.1}s", c.duration())).absolute().right(px(4.)).top(px(3.)));
+        }
         if c.ai {
-            clip = clip.child(badge("AI").absolute().right(px(5.)).top(px(5.)));
+            clip = clip.child(badge("AI").absolute().right(px(4.)).bottom(px(if sound { 18. } else { 3. })));
         }
         if c.by_ai {
             // placed by AI, not reviewed yet: a stripe on top and a sparkle
             clip = clip
                 .child(div().absolute().left_0().right_0().top_0().h(px(3.)).bg(t.amber))
-                .child(div().absolute().left(px(5.)).bottom(px(5.)).size(px(18.)).rounded(px(4.)).bg(gpui::rgba(0x00000099)).flex().items_center().justify_center().child(icon("sparkles", 11., t.amber)));
+                .child(div().absolute().left(px(4.)).bottom(px(if sound { 18. } else { 4. })).size(px(16.)).rounded(px(4.)).bg(gpui::rgba(0x00000099)).flex().items_center().justify_center().child(icon("sparkles", 10., t.amber)));
         }
         if sel {
-            clip = clip.child(div().absolute().inset_0().rounded(px(6.)).border_2().border_color(t.accent));
+            clip = clip.child(div().absolute().inset_0().rounded(px(5.)).border_2().border_color(sel_ring));
         } else if in_sel {
-            clip = clip.child(div().absolute().inset_0().rounded(px(6.)).bg(gpui::rgba(0x4f7cff33)).border_2().border_color(t.accent));
+            clip = clip.child(div().absolute().inset_0().rounded(px(5.)).bg(gpui::rgba(0xffffff1f)).border_2().border_color(gpui::rgba(0xffffffaa)));
         }
         content = content.child(clip);
-        // trim handles on the selected, unlocked clip
+        // trim grips on the selected, unlocked clip (白色, like 剪映)
         if sel && !c.locked && !main_locked {
-            for (left, is_in) in [(x(starts[i]) - 3., true), (x(starts[i + 1]) - 5., false)] {
+            for (left, is_in) in [(x(starts[i]) - 1., true), (x(starts[i + 1]) - 7., false)] {
                 content = content.child(
                     div()
                         .id(if is_in { "trim-in" } else { "trim-out" })
@@ -941,8 +1069,12 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                         .w(px(8.))
                         .h(px(hv))
                         .rounded(px(3.))
-                        .bg(t.accent)
+                        .bg(sel_ring)
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .cursor(gpui::CursorStyle::ResizeLeftRight)
+                        .child(div().w(px(2.)).h(px(14.)).rounded(px(1.)).bg(gpui::rgba(0x00000066)))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             let x = f32::from(e.position.x);
@@ -962,95 +1094,110 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             div()
                 .id(("cut", i))
                 .absolute()
-                .left(px(x(starts[i]) - 10.))
-                .top(px(yv + hv / 2. - 10.))
-                .size(px(20.))
-                .rounded(px(5.))
+                .left(px(x(starts[i]) - 9.))
+                .top(px(yv + hv / 2. - 9.))
+                .size(px(18.))
+                .rounded(px(4.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover_fx(6., t.hover_tint)
+                .tooltip(crate::ui::tip("转场"))
                 .border_1()
-                .border_color(if on { t.accent } else { t.line })
-                .bg(if tr.is_some() { t.accent } else { t.panel })
-                .hover(|d| d.border_color(t.accent))
+                .border_color(if on { sel_ring } else { gpui::rgba(0xffffff55) })
+                .bg(if tr.is_some() { t.accent } else { gpui::rgba(0x000000aa) })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_transition(i, cx)))
-                .child(icon("transition", 11., if tr.is_some() { gpui::rgb(0xffffff).into() } else { t.text3 })),
+                .child(icon("transition", 10., gpui::rgb(0xffffff))),
         );
     }
-    // narration audio (estimated length blocks)
-    for v in &tl.voice {
-        content = content.child(
-            div()
-                .absolute()
-                .left(px(x(v.start) + 1.))
-                .top(px(yo))
-                .w(px((v.duration.max(0.2) as f32 * z - 2.).max(4.)))
-                .h(px(ho))
-                .rounded(px(5.))
-                .bg(t.raised)
-                .flex()
-                .items_center()
-                .px(px(6.))
-                .child(div().h(px(3.)).w_full().rounded(px(2.)).bg(t.text3)),
-        );
-    }
-    // music
-    let link = |id: &'static str, text: &'static str| div().id(id).flex_none().cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child(text);
-    let lane = div().absolute().left(px(1.)).top(px(ym)).w(px((x(total) - 2.).max(240.))).h(px(hm)).px(px(8.)).flex().items_center().gap(px(10.)).rounded(px(5.)).text_size(px(12.));
-    let lane = match tl.music.as_ref() {
-        Some(m) => {
-            let missing = m.path.as_ref().is_none_or(|f| !f.is_file());
-            // the actions right after the name: a long cut pushes the lane's end out of view
-            lane.bg(t.accent_soft)
-                .child(icon("music", 13., t.accent))
-                .child(div().flex_none().max_w(px(200.)).truncate().text_color(t.text).child(m.name.clone()))
-                .child(link("music-beats", if m.beats.is_empty() { "踩点" } else { "重新踩点" }).on_click(cx.listener(|this, _, _, cx| this.detect_beats(cx))))
-                .when(!m.beats.is_empty(), |d| d.child(link("music-align", "按节拍对齐镜头").on_click(cx.listener(|this, _, _, cx| this.align_to_beats(cx)))))
-                .child(link("music-change", "更换").on_click(cx.listener(|this, _, _, cx| this.pick_music(cx))))
-                .child(link("music-remove", "移除").on_click(cx.listener(|this, _, _, cx| this.remove_music(cx))))
-                .child(div().flex_none().text_color(if missing { t.amber } else { t.text3 }).child(if missing { "文件找不到了" } else { "说话时自动压低 · 请确认有使用授权" }))
+    // ---- narration audio
+    if let Some(ly) = lane_y(Lane::Voice) {
+        for v in &tl.voice {
+            let has = v.audio.as_ref().is_some_and(|f| f.is_file());
+            content = content.child(
+                div()
+                    .absolute()
+                    .left(px(x(v.start) + 1.))
+                    .top(px(ly))
+                    .w(px((v.duration.max(0.2) as f32 * z - 2.).max(4.)))
+                    .h(px(lane_h(Lane::Voice)))
+                    .rounded(px(4.))
+                    .bg(if has { gpui::rgba(0x3b82f633) } else { gpui::rgba(0xffffff0d) })
+                    .border_1()
+                    .border_color(if has { gpui::rgba(0x3b82f699) } else { t.line })
+                    .when(!has, |d| d.border_dashed())
+                    .flex()
+                    .items_center()
+                    .px(px(6.))
+                    .text_size(px(10.))
+                    .text_color(t.text3)
+                    .child(if has { div().h(px(3.)).w_full().rounded(px(2.)).bg(gpui::rgba(0x3b82f6cc)).into_any_element() } else { div().truncate().child("未配音").into_any_element() }),
+            );
         }
-        None => lane
-            .bg(t.raised)
-            .child(div().flex_none().text_color(t.text3).child("还没有配乐"))
-            .child(link("music-pick", "选择本地音乐").on_click(cx.listener(|this, _, _, cx| this.pick_music(cx))))
-            .child(div().min_w_0().truncate().text_color(t.text3).child("说话时会自动压低，导出时混进去")),
-    };
-    content = content.child(lane);
-    // 踩点: the music's beats as marks along its lane
-    if let Some(m) = tl.music.as_ref() {
+    }
+    // ---- 配乐: one clip under the whole cut; click it for 踩点 / 更换 / 移除
+    if let (Some(ly), Some(m)) = (lane_y(Lane::Music), tl.music.as_ref()) {
+        let h = lane_h(Lane::Music);
+        let missing = m.path.as_ref().is_none_or(|f| !f.is_file());
+        let mut el = div()
+            .id("music-clip")
+            .absolute()
+            .left(px(1.))
+            .top(px(ly))
+            .w(px((x(total) - 2.).max(40.)))
+            .h(px(h))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .cursor_pointer()
+            .bg(gpui::rgba(0x22c55e33))
+            .border_1()
+            .border_color(if app.ed.sel_music { sel_ring } else { gpui::rgba(0x22a85acc) })
+            .when(app.ed.sel_music, |d| d.border_2())
+            .text_size(px(11.))
+            .text_color(t.text)
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.select_music(cx);
+            }))
+            .child(icon("music", 11., gpui::rgb(0x22c55e)))
+            .child(div().flex_none().max_w(px(220.)).truncate().child(m.name.clone()))
+            .when(missing, |d| d.child(div().flex_none().text_color(t.amber).child("文件找不到了")));
         for (k, b) in m.beats.iter().enumerate().filter(|(_, b)| **b <= total) {
-            content = content.child(div().id(("beat", k)).absolute().left(px(x(*b) - 2.)).top(px(ym + hm - 7.)).size(px(5.)).rounded_full().bg(t.amber));
+            el = el.child(div().id(("beat", k)).absolute().left(px(x(*b) - 2.)).bottom(px(2.)).size(px(4.)).rounded_full().bg(t.amber));
         }
+        content = content.child(el);
     }
-    // 画中画 and 音频 tracks: drag to move (up / down changes the track), drag the ends of the selected one
+    // ---- 画中画 and 音频 tracks: drag to move (up / down changes the track), drag the ends of the selected one
     for pip in [true, false] {
         let list = if pip { &tl.overlays } else { &tl.sounds };
         for (k, o) in list.iter().enumerate() {
             let key = if pip { crate::core::model::pip_key(o.track) } else { crate::core::model::audio_key(o.track) };
             let st = tl.track(&key);
-            let top = if pip { pip_y(o.track) } else { aud_y(o.track) } + 3.;
-            let ih = row - 6.;
+            let Some(ly) = lane_y(if pip { Lane::Pip(o.track) } else { Lane::Audio(o.track) }) else { continue };
+            let ih = lane_h(if pip { Lane::Pip(1) } else { Lane::Audio(1) });
             let a = asset(p, &o.asset_id);
             let ow = (o.duration() as f32 * z - 2.).max(4.);
             let sel = app.ed.sel_placed == Some((pip, k));
-            let (tint, line) = if pip { (gpui::rgba(0x7c5cff2e), gpui::rgb(0x8b6cff)) } else { (gpui::rgba(0x22c55e2e), gpui::rgb(0x22a85a)) };
+            let (tint, line) = if pip { (gpui::rgba(0x7c5cff33), gpui::rgba(0x8b6cffcc)) } else { (gpui::rgba(0x22c55e33), gpui::rgba(0x22a85acc)) };
             let mut el = div()
                 .id(gpui::SharedString::from(format!("placed-{}-{k}", if pip { "pip" } else { "snd" })))
                 .absolute()
                 .left(px(x(o.start) + 1.))
-                .top(px(top))
+                .top(px(ly))
                 .w(px(ow))
                 .h(px(ih))
                 .flex()
-                .rounded(px(5.))
+                .rounded(px(4.))
                 .overflow_hidden()
                 .bg(tint)
                 .border_1()
-                .border_color(line)
+                .border_color(if sel { sel_ring } else { line })
+                .when(sel, |d| d.border_2())
                 .cursor_pointer()
                 .when(st.hidden || st.muted, |d| d.opacity(0.45))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -1068,73 +1215,64 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 }));
             if let Some(a) = a {
                 if pip {
-                    let n = ((ow / 40.).ceil() as usize).max(1);
+                    let n = ((ow / (ih * 16. / 9.)).ceil() as usize).max(1);
                     for f in strip_frames(a, o.src_in, o.src_out, n) {
-                        el = el.child(img(f).flex_1().h(px(ih)).object_fit(ObjectFit::Cover).opacity(0.85));
+                        el = el.child(img(f).flex_1().h(px(ih)).object_fit(ObjectFit::Cover).opacity(0.9));
                     }
                 } else if let Some(wf) = a.waveform.clone() {
-                    // the part of the file's waveform this sound plays
                     let len = (o.src_out - o.src_in).max(0.01);
                     let full = ow * (a.duration.max(len) / len) as f32;
-                    el = el.child(img(wf).absolute().top(px(4.)).left(px(-(o.src_in / a.duration.max(len)) as f32 * full)).w(px(full)).h(px(ih - 8.)).opacity(0.8));
+                    el = el.child(img(wf).absolute().top(px(6.)).left(px(-(o.src_in / a.duration.max(len)) as f32 * full)).w(px(full)).h(px(ih - 10.)).opacity(0.8));
                 }
-                el = el.child(badge(a.name.clone()).absolute().left(px(4.)).top(px(3.)));
-            }
-            if sel {
-                el = el.child(div().absolute().inset_0().rounded(px(5.)).border_2().border_color(t.accent));
+                el = el.child(badge(a.name.clone()).absolute().left(px(4.)).top(px(2.)));
             }
             content = content.child(el);
             if sel && !st.locked {
                 for left_end in [true, false] {
-                    let hx = if left_end { x(o.start) - 3. } else { x(o.end()) - 5. };
+                    let hx = if left_end { x(o.start) - 1. } else { x(o.end()) - 7. };
                     content = content.child(
                         div()
                             .id(gpui::SharedString::from(format!("placed-trim-{}-{k}-{left_end}", if pip { "pip" } else { "snd" })))
                             .absolute()
                             .left(px(hx))
-                            .top(px(top))
+                            .top(px(ly))
                             .w(px(8.))
                             .h(px(ih))
                             .rounded(px(3.))
-                            .bg(t.accent)
+                            .bg(sel_ring)
                             .cursor(gpui::CursorStyle::ResizeLeftRight)
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
                                 let Some(o) = this.timeline().and_then(|tl| if pip { tl.overlays.get(k) } else { tl.sounds.get(k) }).cloned() else { return };
                                 let x0 = f32::from(e.position.x);
-                                this.start_drag(
-                                    if left_end { Drag::PlacedIn { pip, idx: k, x0, orig: (o.start, o.src_in) } } else { Drag::PlacedOut { pip, idx: k, x0, orig: (o.start, o.src_out) } },
-                                    cx,
-                                );
+                                this.start_drag(if left_end { Drag::PlacedIn { pip, idx: k, x0, orig: (o.start, o.src_in) } } else { Drag::PlacedOut { pip, idx: k, x0, orig: (o.start, o.src_out) } }, cx);
                             })),
                     );
                 }
             }
         }
     }
-    // while a segment from the 素材 panel is dragged: the rows it can land on
+    // ---- while a segment from the 素材 panel is dragged: the rows it can land on
     if dragging {
-        let mut targets: Vec<(String, f32, f32, crate::editor_ops::DropOn, Option<&'static str>)> = Vec::new();
-        for tr in 1..=n_pip {
-            let new = tr > tl.pip_tracks();
-            targets.push((format!("drop-pip-{tr}"), pip_y(tr), row, crate::editor_ops::DropOn::Pip(tr), new.then_some("放到这里：新的画中画轨道")));
-        }
-        targets.push(("drop-main".into(), yv, hv, crate::editor_ops::DropOn::Main, None));
-        for tr in 1..=n_aud {
-            let new = tr > tl.audio_tracks();
-            targets.push((format!("drop-aud-{tr}"), aud_y(tr), row, crate::editor_ops::DropOn::Sound(tr), new.then_some("放到这里：新的音频轨道（只用声音）")));
-        }
-        for (id, top, h, on, label) in targets {
+        for (l, ly) in rows.clone() {
+            let (on, label) = match l {
+                Lane::NewPip => (crate::editor_ops::DropOn::Pip(tl.pip_tracks() + 1), Some("放到这里：新的画中画轨道")),
+                Lane::Pip(tr) => (crate::editor_ops::DropOn::Pip(tr), None),
+                Lane::Main => (crate::editor_ops::DropOn::Main, None),
+                Lane::Audio(tr) => (crate::editor_ops::DropOn::Sound(tr), None),
+                Lane::NewAudio => (crate::editor_ops::DropOn::Sound(tl.audio_tracks() + 1), Some("放到这里：新的音频轨道（只用声音）")),
+                _ => continue,
+            };
             let accent = t.accent;
             content = content.child(
                 div()
-                    .id(gpui::SharedString::from(id))
+                    .id(gpui::SharedString::from(format!("drop-{l:?}")))
                     .absolute()
                     .left_0()
-                    .top(px(top + 2.))
+                    .top(px(ly))
                     .w(px(width))
-                    .h(px(h - 4.))
-                    .rounded(px(5.))
+                    .h(px(lane_h(l)))
+                    .rounded(px(4.))
                     .when(label.is_some(), |d| d.border_1().border_dashed().border_color(t.line).flex().items_center().pl(px(10.)).text_size(px(11.)).text_color(t.text3).child(label.unwrap_or_default()))
                     .drag_over::<crate::editor_ops::SegDrag>(move |s, _, _, _| s.bg(gpui::Rgba { a: 0.16, ..accent }).border_1().border_color(accent))
                     .on_drop(cx.listener(move |this, d: &crate::editor_ops::SegDrag, window, cx| {
@@ -1149,58 +1287,69 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
         content = content.child(div().absolute().top(px(yv - 6.)).left(px(x(starts[at.min(starts.len() - 1)]) - 2.)).w(px(4.)).h(px(hv + 12.)).rounded(px(2.)).bg(t.accent));
         if let Some(c) = tl.clips.get(clip) {
             let gw = (c.duration() as f32 * z).clamp(24., 240.);
-            content = content.child(
-                div().absolute().top(px(yv + 10.)).left(px(x(app.ed.drag_t) - gw / 2.)).w(px(gw)).h(px(hv - 20.)).rounded(px(6.)).bg(t.accent_soft).border_2().border_color(t.accent).opacity(0.85),
-            );
+            content = content.child(div().absolute().top(px(yv + 10.)).left(px(x(app.ed.drag_t) - gw / 2.)).w(px(gw)).h(px(hv - 20.)).rounded(px(6.)).bg(t.accent_soft).border_2().border_color(t.accent).opacity(0.85));
         }
     }
     if let Some(sa) = app.ed.snap_at {
-        content = content.child(div().absolute().top(px(26.)).left(px(x(sa) - 0.5)).w(px(1.)).h(px(end - 26.)).bg(t.amber));
+        content = content.child(div().absolute().top(px(RULER)).left(px(x(sa) - 0.5)).w(px(1.)).h(px(end - RULER)).bg(t.amber));
     }
-    // playhead
+    // playhead: a line with its handle on the ruler
     let ph = x(app.ed.playhead);
     content = content
-        .child(div().absolute().top(px(6.)).left(px(ph - 1.)).w(px(2.)).h(px(end - 6.)).bg(t.text))
-        .child(div().absolute().top(px(2.)).left(px(ph - 6.)).size(px(12.)).rounded(px(3.)).bg(t.text));
+        .child(div().absolute().top(px(RULER - 8.)).left(px(ph - 0.5)).w(px(1.)).h(px(end - RULER + 8.)).bg(t.text))
+        .child(div().absolute().top(px(RULER - 16.)).left(px(ph - 6.)).w(px(12.)).h(px(12.)).rounded(px(3.)).bg(t.text));
 
-    let mut heads = div()
-        .relative()
-        .w(px(TRACK_HEAD))
-        .flex_none()
-        .h(px(end + 12.))
-        .child(track_head("text".into(), "type", None, yt, ht + extra, &[1, 2], tl, t, cx))
-        .child(track_head(String::new(), "text", None, ys, hs, &[], tl, t, cx))
-        .child(track_head("main".into(), "film", None, yv, hv, &[0, 2], tl, t, cx))
-        .child(track_head("voice".into(), "mic", None, yo, ho, &[0, 2], tl, t, cx))
-        .child(track_head("music".into(), "music", None, ym, hm, &[0, 2], tl, t, cx));
-    for tr in 1..=tl.pip_tracks() {
-        heads = heads.child(track_head(crate::core::model::pip_key(tr), "pip", Some(tr), pip_y(tr), row, &[1, 0, 2], tl, t, cx));
-    }
-    for tr in 1..=tl.audio_tracks() {
-        heads = heads.child(track_head(crate::core::model::audio_key(tr), "headphones", Some(tr), aud_y(tr), row, &[0, 2], tl, t, cx));
+    // ---- track heads
+    let mut heads = div().relative().w(px(ED_HEAD)).flex_none().h(px(end));
+    for (l, ly) in &rows {
+        let h = lane_h(*l);
+        let head = match *l {
+            Lane::Text(0) => track_head("text".into(), "type", None, *ly, h, &[1, 2], tl, t, cx),
+            Lane::Text(_) => track_head(String::new(), "type", None, *ly, h, &[], tl, t, cx),
+            Lane::Sub => track_head(String::new(), "captions", None, *ly, h, &[], tl, t, cx),
+            Lane::Pip(tr) => track_head(crate::core::model::pip_key(tr), "pip", Some(tr), *ly, h, &[1, 0, 2], tl, t, cx),
+            Lane::Main => main_head(tl, *ly, h, t, cx),
+            Lane::Voice => track_head("voice".into(), "mic", None, *ly, h, &[0, 2], tl, t, cx),
+            Lane::Music => track_head("music".into(), "music", None, *ly, h, &[0, 2], tl, t, cx),
+            Lane::Audio(tr) => track_head(crate::core::model::audio_key(tr), "headphones", Some(tr), *ly, h, &[0, 2], tl, t, cx),
+            Lane::NewPip | Lane::NewAudio => continue,
+        };
+        heads = heads.child(head);
     }
 
+    // ---- toolbar (剪映's layout: edit tools on the left, switches and zoom on the right)
     let can_undo = app.ed.history.can_undo();
     let can_redo = app.ed.history.can_redo();
     let ai_n = tlops::ai_marks(tl);
     let nsel = app.selected().len();
-    let busy = if let Some((_, f)) = &app.ed.reversing {
+    let status = if let Some((_, f)) = &app.ed.reversing {
         Some(format!("正在倒放 {}%…", (f * 100.) as u32))
     } else if app.ed.freezing {
         Some("正在定格…".to_string())
+    } else if nsel > 1 {
+        Some(format!("选中 {nsel} 个镜头 · Delete 删除 · Esc 取消"))
     } else {
         None
     };
-    let status = match (nsel > 1, app.ed.history.undo_label()) {
-        _ if busy.is_some() => busy.unwrap_or_default(),
-        (true, _) => format!("选中 {nsel} 个镜头 · Delete 删除、Ctrl+C 复制、Ctrl+D 复制一份、Esc 取消"),
-        (false, Some(l)) => format!("{} 个镜头 · {:.1} 秒 · Ctrl+Z 撤销「{l}」", tl.clips.len(), total),
-        (false, None) => format!("{} 个镜头 · {:.1} 秒 · 拖动镜头换顺序，Ctrl/Shift 多选，Ctrl+滚轮缩放", tl.clips.len(), total),
+    let sep = || div().w(px(1.)).h(px(16.)).mx(px(5.)).bg(t.line);
+    let switch = |id: &'static str, ic: &'static str, on: bool, tip: &'static str| {
+        div()
+            .id(id)
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .tooltip(crate::ui::tip(tip))
+            .hover_fx(6., t.hover_tint)
+            .when(on, |d| d.bg(t.accent_soft))
+            .child(icon(ic, 15., if on { t.accent } else { t.text3 }))
     };
     let toolbar = div()
-        .h(px(42.))
+        .h(px(40.))
         .flex_none()
-        .px(px(16.))
+        .px(px(12.))
         .flex()
         .items_center()
         .justify_between()
@@ -1210,104 +1359,93 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.))
-                .child(div().id("tb-undo").cursor_pointer().hover_fx(6., t.hover_tint).when(!can_undo, |d| d.opacity(0.4)).child(tool_icon("undo", false, t)).on_click(cx.listener(|this, _, _, cx| this.undo(cx))))
-                .child(div().id("tb-redo").cursor_pointer().hover_fx(6., t.hover_tint).when(!can_redo, |d| d.opacity(0.4)).child(tool_icon("redo", false, t)).on_click(cx.listener(|this, _, _, cx| this.redo(cx))))
-                .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
+                .gap(px(1.))
+                .child(
+                    div()
+                        .id("tb-undo")
+                        .cursor_pointer()
+                        .tooltip(crate::ui::tip(match app.ed.history.undo_label() {
+                            Some(l) => format!("撤销「{l}」（Ctrl+Z）"),
+                            None => "撤销（Ctrl+Z）".to_string(),
+                        }))
+                        .hover_fx(6., t.hover_tint)
+                        .child(tool_icon("undo", false, t))
+                        .when(!can_undo, |d| d.opacity(0.4))
+                        .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+                )
+                .child(tb("tb-redo", "redo", "重做（Ctrl+Y）", t).when(!can_redo, |d| d.opacity(0.4)).on_click(cx.listener(|this, _, _, cx| this.redo(cx))))
+                .child(sep())
                 .child(tb("tb-split", "scissors", "分割（Ctrl+B）", t).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
                 .child(tb("tb-trim-l", "trim_left", "向左裁剪：去掉播放头左边（Q）", t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(true, cx))))
                 .child(tb("tb-trim-r", "trim_right", "向右裁剪：去掉播放头右边（W）", t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(false, cx))))
                 .child(tb("tb-del", "trash", "删除（Delete）", t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
                 .child(tb("tb-lock", "lock", "锁定 / 解锁镜头", t).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
-                .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
+                .child(sep())
                 .child(tb("tb-freeze", "freeze", "定格：播放头处的画面停 3 秒", t).on_click(cx.listener(|this, _, _, cx| this.freeze_frame(cx))))
                 .child(tb("tb-reverse", "reverse", "倒放（再点一次恢复）", t).on_click(cx.listener(|this, _, _, cx| this.reverse_clip(cx))))
                 .child(tb("tb-mirror", "flip", "镜像：左右翻转", t).on_click(cx.listener(|this, _, _, cx| this.mirror_clips(cx))))
                 .child(tb("tb-turn", "rotate", "旋转 90°", t).on_click(cx.listener(|this, _, _, cx| this.turn_clips(cx))))
                 .child(tb("tb-crop", "crop", "裁剪画面", t).on_click(cx.listener(|this, _, window, cx| this.open_crop(window, cx))))
                 .child(tb("tb-detach", "detach", "分离音频：声音放到音频轨，镜头本身静音", t).on_click(cx.listener(|this, _, _, cx| this.detach_audio(cx))))
-                .child(tb("tb-cover", "image", if tl.cover.is_some() { "封面（已设置）" } else { "封面：用一帧画面或一张图片" }, t).when(tl.cover.is_some(), |d| d.bg(t.accent_soft).rounded(px(6.))).on_click(cx.listener(|this, _, _, cx| this.open(crate::app::Overlay::Cover, cx))))
-                .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
-                .child(button("tb-text", "文字", Some("type"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.add_text(TextStyle::Title, cx))))
-                .child(div().w(px(1.)).h(px(18.)).mx(px(6.)).bg(t.line))
-                .child(
-                    button("regen-cut", if app.generating { "正在重新生成…" } else { "重新生成初剪" }, Some("refresh"), BtnKind::Ghost, BtnSize::Sm, t)
-                        .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
-                )
+                .child(tb("tb-text", "type", "文字：在播放头处加一段字", t).on_click(cx.listener(|this, _, _, cx| this.add_text(TextStyle::Title, cx))))
+                .child(sep())
+                .child(tb("regen-cut", "sparkles", if app.generating { "正在重新生成初剪…" } else { "重新生成初剪" }, t).on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))
                 .when_some(voice_all_button(app, t, cx), |d, b| d.child(b))
                 .when(ai_n > 0, |d| {
                     d.child(
                         div()
                             .id("ai-review")
                             .ml(px(6.))
-                            .h(px(26.))
+                            .h(px(24.))
                             .px(px(10.))
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .rounded(px(13.))
+                            .rounded(px(12.))
                             .bg(t.amber_soft)
                             .text_size(px(12.))
                             .text_color(t.text)
-                            .cursor_pointer().hover_fx(6., t.hover_tint)
+                            .cursor_pointer()
+                            .hover_fx(6., t.hover_tint)
                             .child(icon("sparkles", 12., t.amber))
-                            .child(format!("AI 改了 {ai_n} 处，待你确认"))
+                            .child(format!("AI 改了 {ai_n} 处"))
                             .child(div().text_color(t.accent).child("全部保留"))
                             .on_click(cx.listener(|this, _, _, cx| this.keep_all_ai(cx))),
                     )
                 })
-                .child(hint(status, t).ml(px(8.))),
+                .when_some(status, |d, s| d.child(hint(s, t).ml(px(8.)))),
         )
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.))
-                .child({
-                    let on = !tl.unlinked;
-                    div()
-                        .id("tb-link")
-                        .h(px(26.))
-                        .px(px(8.))
-                        .mr(px(6.))
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .rounded(px(6.))
-                        .text_size(px(12.))
-                        .cursor_pointer()
-                        .tooltip(crate::ui::tip(if on { "联动开：画中画、文字、声音跟着主轨的镜头走（点一下关闭）" } else { "联动关：移动主轨的镜头时其他轨道不动（点一下打开）" }))
-                        .hover_fx(6., t.hover_tint)
-                        .bg(if on { t.accent_soft } else { t.raised })
-                        .text_color(if on { t.text } else { t.text3 })
-                        .child(icon("link2", 13., if on { t.accent } else { t.text3 }))
-                        .child("联动")
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_linked(cx)))
-                })
-                .child(div().id("zoom-out").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("zoom_out", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))))
-                .child(div().id("zoom-in").cursor_pointer().hover_fx(6., t.hover_tint).child(tool_icon("zoom_in", false, t)).on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx)))),
+                .gap(px(2.))
+                .child(switch("tb-snap", "magnet", app.ed.snap_on, if app.ed.snap_on { "自动吸附：开（拖动时贴到切点、节拍和播放头）" } else { "自动吸附：关" }).on_click(cx.listener(|this, _, _, cx| this.toggle_snap(cx))))
+                .child(switch("tb-link", "link2", !tl.unlinked, if !tl.unlinked { "联动：开（画中画、文字、声音跟着主轨的镜头走）" } else { "联动：关" }).on_click(cx.listener(|this, _, _, cx| this.toggle_linked(cx))))
+                .child(sep())
+                .child(tb("zoom-out", "zoom_out", "缩小（Ctrl + 滚轮）", t).on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))))
+                .child(ed_zoom_slider(app, t, cx))
+                .child(tb("zoom-in", "zoom_in", "放大（Ctrl + 滚轮）", t).on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx))))
+                .child(tb("zoom-fit", "fullscreen", "整条成片放进时间线", t).on_click(cx.listener(move |this, _, _, cx| this.zoom_fit(view_w, cx)))),
         );
 
     div()
         .id("timeline-pane")
-        .flex_1()
-        .min_h_0()
+        .size_full()
         .flex()
         .flex_col()
         .bg(t.panel)
-        .border_t_1()
-        .border_color(t.line)
         // keyboard shortcuts work once the timeline has been clicked
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
         .child(toolbar)
         .child({
-            // more tracks than fit: the wheel scrolls up and down, Shift + wheel along the timeline
-            let tall = end + 12. > area.h - crate::dock::STRIP - 42.;
+            // more rows than fit: the wheel scrolls up and down, Shift + wheel along the timeline
+            let tall = end > avail + RULER + 2.;
             let mut rows_box = div().id("tl-rows").flex_1().min_h_0().px(px(16.)).flex();
             if tall {
                 rows_box = rows_box.overflow_y_scroll().items_start();
             }
-            let mut along = div().id("tl-scroll").flex_1().min_w_0().h(px(end + 12.)).overflow_x_scroll().track_scroll(&app.ed.scroll);
+            let mut along = div().id("tl-scroll").flex_1().min_w_0().h(px(end)).overflow_x_scroll().track_scroll(&app.ed.scroll);
             if tall {
                 along.style().restrict_scroll_to_axis = Some(true);
                 along = along.on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
@@ -1319,30 +1457,102 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                     }
                 }));
             }
-            rows_box
-                .child(heads)
-                .child(
-                    along
-                        // Ctrl + wheel zooms around the pointer
-                        .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
-                            if !(e.modifiers.secondary() || e.modifiers.control) {
-                                return;
-                            }
-                            cx.stop_propagation();
-                            let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
-                            if dy == 0. {
-                                return;
-                            }
-                            let x = f32::from(e.position.x);
-                            let t_at = x_to_time(this, x);
-                            this.zoom(if dy > 0. { 1.15 } else { 1. / 1.15 }, cx);
-                            let off = -(t_at as f32 * this.ed.zoom - (x - this.ed.tl_x.get() - AREA_X));
-                            let cur = this.ed.scroll.offset();
-                            this.ed.scroll.set_offset(gpui::point(px(off.min(0.)), cur.y));
-                        }))
-                        .child(content.h(px(end + 12.))),
-                )
+            rows_box.child(heads).child(
+                along
+                    // Ctrl + wheel zooms around the pointer
+                    .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
+                        if !(e.modifiers.secondary() || e.modifiers.control) {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
+                        if dy == 0. {
+                            return;
+                        }
+                        let x = f32::from(e.position.x);
+                        let t_at = x_to_time(this, x);
+                        this.zoom(if dy > 0. { 1.15 } else { 1. / 1.15 }, cx);
+                        let off = -(t_at as f32 * this.ed.zoom - (x - this.ed.tl_x.get() - AREA_X));
+                        let cur = this.ed.scroll.offset();
+                        this.ed.scroll.set_offset(gpui::point(px(off.min(0.)), cur.y));
+                    }))
+                    .child(content),
+            )
         })
+}
+
+/// The timeline's zoom slider (logarithmic), like 剪映's.
+fn ed_zoom_slider(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    const W: f32 = 110.;
+    let f = app.zoom_fraction();
+    let dragging = matches!(app.ed.drag, Some(Drag::Zoom));
+    let accent = t.accent;
+    div()
+        .id("ed-zoom")
+        .w(px(W))
+        .h(px(24.))
+        .mx(px(2.))
+        .flex_none()
+        .relative()
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .tooltip(crate::ui::tip("拖动缩放时间线"))
+        .child({
+            gpui::canvas(
+                {
+                    let cell = app.ed.zoom_track.clone();
+                    move |b, _, _| cell.set((f32::from(b.origin.x), f32::from(b.size.width)))
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        })
+        .child(div().w_full().h(px(3.)).rounded(px(2.)).bg(t.raised2).child(div().h_full().w(px(W * f)).rounded(px(2.)).bg(accent)))
+        .hover_anim(move |d, p| {
+            let s = 11. + 2. * if dragging { 1. } else { p };
+            d.child(div().absolute().top(px(12. - s / 2.)).left(px(W * f - s / 2.)).size(px(s)).rounded_full().bg(gpui::rgb(0xffffff)).border_2().border_color(accent))
+        })
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
+            let (tx, tw) = this.ed.zoom_track.get();
+            if tw > 0. {
+                this.zoom_to_fraction((f32::from(e.position.x) - tx) / tw, cx);
+            }
+            this.start_drag(Drag::Zoom, cx);
+            cx.stop_propagation();
+        }))
+}
+
+/// The main track's head: its 封面 (click to choose), 静音 and 锁定.
+fn main_head(tl: &crate::core::model::Timeline, top: f32, h: f32, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let cover: gpui::AnyElement = match &tl.cover {
+        Some(crate::core::model::Cover::Image(p)) => img(p.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+        Some(crate::core::model::Cover::Frame(at)) => div().size_full().flex().items_center().justify_center().text_size(px(10.)).text_color(gpui::rgb(0xffffff)).child(format!("{at:.0}s")).into_any_element(),
+        None => div().size_full().flex().flex_col().items_center().justify_center().text_size(px(10.)).text_color(t.text2).child(icon("image", 12., t.text2)).child("封面").into_any_element(),
+    };
+    let mut head = track_head("main".into(), "film", None, top, h, &[0, 2], tl, t, cx);
+    head = head.child(
+        div()
+            .id("main-cover")
+            .absolute()
+            .left(px(6.))
+            .top(px(5.))
+            .w(px(40.))
+            .h(px(h - 10.))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .bg(if tl.cover.is_some() { t.accent } else { t.raised })
+            .border_1()
+            .border_color(t.line)
+            .cursor_pointer()
+            .tooltip(crate::ui::tip("封面"))
+            .on_click(cx.listener(|this, _, _, cx| this.open(crate::app::Overlay::Cover, cx)))
+            .child(cover),
+    );
+    head
 }
 
 /// A track's head on the left of the timeline: its icon (and number), and 静音 (0) / 隐藏 (1) / 锁定 (2)
@@ -1354,15 +1564,14 @@ fn track_head(key: String, ic: &'static str, n: Option<u8>, top: f32, h: f32, fl
         .absolute()
         .left_0()
         .top(px(top))
-        .w(px(TRACK_HEAD - 8.))
+        .w(px(ED_HEAD - 6.))
         .h(px(h))
-        .pl(px(10.))
+        .pl(px(8.))
         .pr(px(2.))
         .flex()
         .items_center()
-        .gap(px(3.))
-        .child(icon(ic, 15., t.text3))
-        .children(n.map(|n| div().text_size(px(11.)).text_color(t.text3).child(n.to_string())))
+        .gap(px(2.))
+        .when(key != "main", |d| d.child(icon(ic, 13., t.text3)).children(n.map(|n| div().text_size(px(10.)).text_color(t.text3).child(n.to_string()))))
         .child(div().flex_1());
     for &what in flags {
         let (on_icon, off_icon, off, tip) = match what {
@@ -1374,7 +1583,7 @@ fn track_head(key: String, ic: &'static str, n: Option<u8>, top: f32, h: f32, fl
         head = head.child(
             div()
                 .id(gpui::SharedString::from(format!("trk-{key}-{what}")))
-                .size(px(20.))
+                .size(px(18.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1384,11 +1593,12 @@ fn track_head(key: String, ic: &'static str, n: Option<u8>, top: f32, h: f32, fl
                 .hover_fx(4., t.hover_tint)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_track(k.clone(), what, cx)))
-                .child(icon(if off { off_icon } else { on_icon }, 13., if off { t.amber } else { t.text3 })),
+                .child(icon(if off { off_icon } else { on_icon }, 12., if off { t.amber } else { t.text3 })),
         );
     }
     head
 }
+
 
 /// Window x → timeline seconds (accounts for horizontal scroll and zoom).
 fn x_to_time(app: &AicutApp, x: f32) -> f64 {
@@ -1397,16 +1607,27 @@ fn x_to_time(app: &AicutApp, x: f32) -> f64 {
 }
 
 /// The timeline before anything is on it: add segments by hand, or let a first cut be made.
-pub fn empty_timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn empty_timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let accent = t.accent;
     div()
+        .id("tl-empty")
         .size_full()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap(px(12.))
-        .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("时间线是空的"))
-        .child(hint("点素材里片段上的「+」，一段一段放进来自己剪；或者让它先生成一版初剪", t))
+        .m(px(12.))
+        .rounded(px(10.))
+        .border_1()
+        .border_dashed()
+        .border_color(t.line)
+        // a segment dragged from the 素材 panel starts the main track
+        .drag_over::<crate::editor_ops::SegDrag>(move |s, _, _, _| s.bg(gpui::Rgba { a: 0.12, ..accent }).border_color(accent))
+        .on_drop(cx.listener(|this, d: &crate::editor_ops::SegDrag, _, cx| this.drop_segment(d.clone(), crate::editor_ops::DropOn::Main, 0., cx)))
+        .child(icon("film", 26., t.text3))
+        .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("把素材拖到这里，开始剪辑"))
+        .child(hint("也可以点素材片段上的「+」，或者让它先生成一版初剪", t))
         .child(
             button("tl-gen", if app.generating { "正在生成…" } else { "生成初剪" }, Some("sparkles"), BtnKind::Secondary, BtnSize::Md, t)
                 .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
@@ -2037,6 +2258,44 @@ fn text_pane(app: &AicutApp, item: &TextItem, window: &Window, t: &Theme, cx: &m
                 .child(button("tx-back", "回到镜头属性", Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
                     this.ed.sel_text = None;
                     cx.notify();
+                }))),
+        )
+}
+
+/// The 配乐: 踩点 and 按节拍对齐镜头, 更换, 移除.
+fn music_pane(m: &crate::core::model::MusicTrack, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    div()
+        .id("music-pane")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(18.))
+        .py(px(14.))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("配乐"))
+        .child(div().text_size(px(13.)).text_color(t.text2).truncate().child(m.name.clone()))
+        .child(hint("铺满整条成片，有人说话时自动压低；请确认有使用授权", t))
+        .child(div().mt(px(4.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("踩点"))
+        .child(hint(if m.beats.is_empty() { "自动找出音乐的节拍，拖镜头边缘时会吸附到节拍上".to_string() } else { format!("已找到 {} 个节拍点（时间线上的黄点）", m.beats.len()) }, t))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(button("mu-beats", if m.beats.is_empty() { "踩点" } else { "重新踩点" }, Some("music"), BtnKind::Primary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.detect_beats(cx))))
+                .when(!m.beats.is_empty(), |d| d.child(button("mu-align", "按节拍对齐镜头", Some("scissors"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.align_to_beats(cx))))),
+        )
+        .child(
+            div()
+                .mt(px(6.))
+                .flex()
+                .gap(px(8.))
+                .child(button("mu-change", "更换配乐…", Some("upload"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.pick_music(cx))))
+                .child(button("mu-remove", "移除配乐", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+                    this.ed.sel_music = false;
+                    this.remove_music(cx)
                 }))),
         )
 }
