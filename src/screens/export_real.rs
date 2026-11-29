@@ -9,7 +9,7 @@ use std::time::Duration;
 use chrono::Local;
 use gpui::{div, img, prelude::*, px, relative, Context, Div, FontWeight, MouseButton, ObjectFit, PathPromptOptions, Window};
 
-use crate::app::{AicutApp, Page, Step};
+use crate::app::{AicutApp, Overlay};
 use crate::ui::HoverFx as _;
 use crate::core::model::{friendly_time, ExportRecord};
 use crate::core::render::{self, ExportOptions, ExportResult, Resolution};
@@ -73,7 +73,9 @@ impl AicutApp {
         self.xp.phase = ExportPhase::Settings;
         let d = &self.settings.export;
         (self.xp.resolution, self.xp.fps, self.xp.burn_subs, self.xp.srt, self.xp.loudnorm) = (d.resolution, d.fps, d.burn_subs, d.srt, d.loudnorm);
-        self.go(Page::Workflow(Step::Export), cx);
+        // the cut stops playing; the dialog sits over the workspace
+        self.stop_all_playback(cx);
+        self.open(Overlay::Export, cx);
     }
 
     pub fn choose_export_dir(&mut self, cx: &mut Context<Self>) {
@@ -403,7 +405,7 @@ fn settings_body(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                     div()
                         .flex()
                         .gap(px(8.))
-                        .child(button("ex-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).w(px(88.)).on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Editor), cx))))
+                        .child(button("ex-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).w(px(88.)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
                         .child(button("ex-go", "导出", None, BtnKind::Primary, BtnSize::Md, t).w(px(96.)).when(blocked, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| this.start_export(cx)))),
                 ),
         )
@@ -489,7 +491,7 @@ fn progress_body(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             } else {
                 button("ex-close", "关闭", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| {
                     this.xp.phase = ExportPhase::Settings;
-                    this.go(Page::Workflow(Step::Editor), cx)
+                    this.open(Overlay::None, cx)
                 }))
             }),
         )
@@ -498,8 +500,8 @@ fn progress_body(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
 pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let p = app.project.as_ref().expect("real project");
     let body = if p.timeline.clips.is_empty() {
-        div().w(px(480.)).p(px(24.)).flex().flex_col().gap(px(12.)).child(hint("时间线是空的，先在编辑台生成初剪或加几个镜头", t)).child(
-            button("to-editor", "去编辑台", Some("arrow_left"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Editor), cx))),
+        div().w(px(480.)).p(px(24.)).flex().flex_col().gap(px(12.)).child(hint("剪辑时间线是空的：先生成初剪，或者把素材里的片段「+」加进来", t)).child(
+            button("to-editor", "回到剪辑", Some("arrow_left"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.work(crate::app::Focus::Edit, cx))),
         )
     } else {
         match app.xp.phase {
@@ -529,22 +531,16 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                 .border_b_1()
                 .border_color(t.pop_line)
                 .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("导出"))
-                .child(div().id("ex-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Editor), cx)))),
+                .child(div().id("ex-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx)))),
         )
         .child(body);
     div()
-        .size_full()
-        .relative()
-        .child(crate::screens::editor_real::render(app, window, t, cx))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(t.dim)
-                .child(div().id("export-backdrop").absolute().inset_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
-                .child(modal),
-        )
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(t.dim)
+        .child(div().id("export-backdrop").absolute().inset_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+        .child(modal)
 }

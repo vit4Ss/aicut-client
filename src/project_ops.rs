@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::Local;
 use gpui::{prelude::*, Context, Focusable, PathPromptOptions, PromptLevel, Window};
 
-use crate::app::{AicutApp, HomeTab, Page, Step};
+use crate::app::{AicutApp, Focus, HomeTab, Page};
 use crate::core::model::{AssetStatus, Project};
 use crate::core::{media, model};
 use crate::theme::Theme;
@@ -16,7 +16,6 @@ use crate::widgets::text_input::{InputEvent, TextInput};
 
 /// Text inputs that live as long as the window.
 pub struct Inputs {
-    pub search: gpui::Entity<TextInput>,
     pub product: gpui::Entity<TextInput>,
     pub audience: gpui::Entity<TextInput>,
     pub point: gpui::Entity<TextInput>,
@@ -45,8 +44,8 @@ pub struct Inputs {
 /// What happens after the 新建宣传片 dialog made the project.
 #[derive(Clone)]
 pub enum AfterCreate {
-    /// Open it at this step.
-    Open(Step),
+    /// Open it looking at this (参考片 opens the 参考片 tab).
+    Open(Focus),
     /// 素材库 「加入项目 / 提取到项目 → 新建项目」.
     Lib(crate::screens::library::ProjAction),
 }
@@ -79,7 +78,6 @@ impl AicutApp {
         let t = Theme::of(self.mode);
         let mk = |cx: &mut Context<Self>, ph: &'static str| cx.new(|cx| TextInput::new(cx, "", ph, &t));
         let inputs = Inputs {
-            search: mk(cx, "搜片段名或文件名"),
             product: mk(cx, "例如：RIDGE 随行咖啡套装"),
             audience: mk(cx, "例如：周末露营的城市上班族，在意颜值和便携"),
             point: mk(cx, "输入卖点，回车添加"),
@@ -138,12 +136,6 @@ impl AicutApp {
                 this.settings.api.token = s.trim().to_string();
                 this.api_status = None;
                 this.persist_settings();
-                cx.notify();
-            }
-        }));
-        self.subs.push(cx.subscribe(&inputs.search, |this, _, e: &InputEvent, cx| {
-            if let InputEvent::Changed(s) = e {
-                this.query = s.trim().to_string();
                 cx.notify();
             }
         }));
@@ -272,7 +264,7 @@ impl AicutApp {
     pub fn retheme_inputs(&mut self, cx: &mut Context<Self>) {
         let t = Theme::of(self.mode);
         if let Some(i) = &self.inputs {
-            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link, &i.lib_search, &i.folder_name, &i.link_text, &i.find_query, &i.new_name, &i.ed_search, &i.text_item] {
+            for e in [&i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link, &i.lib_search, &i.folder_name, &i.link_text, &i.find_query, &i.new_name, &i.ed_search, &i.text_item] {
                 e.update(cx, |input, cx| {
                     input.set_theme(&t);
                     cx.notify();
@@ -283,14 +275,14 @@ impl AicutApp {
 
     // ------------------------------------------------------------------ projects
 
-    /// 新建宣传片: asks for a name and a place, then opens the new project at 素材.
+    /// 新建宣传片: asks for a name and a place, then opens the new project on its footage.
     pub fn new_project(&mut self, cx: &mut Context<Self>) {
-        self.new_project_at(Step::Assets, cx);
+        self.new_project_at(Focus::Source, cx);
     }
 
-    /// Same, opening at `step` (复刻热门视频 starts at 参考片).
-    pub fn new_project_at(&mut self, step: Step, cx: &mut Context<Self>) {
-        self.ask_new_project(AfterCreate::Open(step), cx);
+    /// Same, opening on `focus` (复刻热门视频 opens the 参考片 tab).
+    pub fn new_project_at(&mut self, focus: Focus, cx: &mut Context<Self>) {
+        self.ask_new_project(AfterCreate::Open(focus), cx);
     }
 
     pub fn ask_new_project(&mut self, then: AfterCreate, cx: &mut Context<Self>) {
@@ -337,11 +329,11 @@ impl AicutApp {
                 let then = self.np.then.take();
                 self.overlay = crate::app::Overlay::None;
                 self.refresh_projects();
-                match then.unwrap_or(AfterCreate::Open(Step::Assets)) {
+                match then.unwrap_or(AfterCreate::Open(Focus::Source)) {
                     AfterCreate::Lib(a) => crate::screens::library::run_proj_action(self, &a, Some(p.id.clone()), false, cx),
-                    AfterCreate::Open(step) => {
+                    AfterCreate::Open(focus) => {
                         self.set_project(p, cx);
-                        self.go(Page::Workflow(step), cx);
+                        self.enter_workspace(focus, cx);
                     }
                 }
                 cx.notify();
@@ -388,7 +380,8 @@ impl AicutApp {
         self.set_project(p, cx);
         self.register_project_assets(cx);
         self.refresh_projects();
-        self.go(Page::Workflow(Step::Assets), cx);
+        let f = self.default_focus();
+        self.enter_workspace(f, cx);
         self.kick_analysis(cx);
         // segments cut while this project was closed may still need their pictures
         self.src_fill_thumbs(cx);
@@ -451,13 +444,12 @@ impl AicutApp {
         let (product, audience) = (p.brief.product.clone(), p.brief.audience.clone());
         self.sel_asset = None;
         self.sel_segment = p.assets.iter().flat_map(|a| a.segments.first()).next().map(|s| s.id.clone());
-        self.query.clear();
         self.project = Some(p);
         self.reset_editor(cx);
         self.stop_ref_play(cx);
         self.rf = Default::default();
         let i = self.inputs();
-        let (pr, au, se, po) = (i.product.clone(), i.audience.clone(), i.search.clone(), i.point.clone());
+        let (pr, au, se, po) = (i.product.clone(), i.audience.clone(), i.ed_search.clone(), i.point.clone());
         pr.update(cx, |x, cx| x.set_text(product, cx));
         au.update(cx, |x, cx| x.set_text(audience, cx));
         se.update(cx, |x, cx| x.set_text("", cx));
@@ -566,7 +558,11 @@ impl AicutApp {
             return;
         }
         self.lib_import(paths, true, cx);
-        self.go(Page::Workflow(Step::Assets), cx);
+        // the files show up in the 素材 tab; outside the project, it opens on them
+        self.side_tab = crate::app::SideTab::Assets;
+        if self.page != Page::Workspace {
+            self.work(Focus::Source, cx);
+        }
     }
 
     /// Analyse the project's own queued assets (AI 补镜 results; library items are analysed by the library)
@@ -784,7 +780,7 @@ impl AicutApp {
                             (None, false) => "（本地规则，未写旁白）".into(),
                         };
                         app.notify_user(format!("初剪已生成：{n} 个镜头，共 {secs:.1} 秒{how}"), fallback.is_some(), cx);
-                        app.go(Page::Workflow(Step::Editor), cx);
+                        app.work(Focus::Edit, cx);
                     }
                     Ok(_) => app.notify_user("没有可用的片段生成初剪", true, cx),
                     Err(e) => app.notify_user(format!("生成初剪失败：{e}"), true, cx),

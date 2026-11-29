@@ -763,7 +763,7 @@ impl AicutApp {
         self.ed.sel_clip = n.checked_sub(1);
         self.add_segment(asset_id, start, end, cx);
         let n = self.timeline().map(|tl| tl.clips.len()).unwrap_or(0);
-        self.notify_user(format!("已加入剪辑时间线（共 {n} 个镜头），到「3 剪辑」里调整"), false, cx);
+        self.notify_user(format!("已加入剪辑时间线（共 {n} 个镜头），点下面的「剪辑时间线」查看"), false, cx);
     }
 
     pub fn replace_selected(&mut self, asset_id: String, start: f64, end: f64, cx: &mut Context<Self>) {
@@ -1171,7 +1171,7 @@ impl AicutApp {
         if self.ed.play_gen != gen {
             return false;
         }
-        let in_editor = self.page == crate::app::Page::Workflow(crate::app::Step::Editor) && self.overlay == crate::app::Overlay::None;
+        let in_editor = self.page == crate::app::Page::Workspace && self.focus == crate::app::Focus::Edit && self.overlay == crate::app::Overlay::None;
         let Some(pb) = self.ed.playing.as_mut().filter(|_| in_editor) else {
             self.stop_play(cx);
             return false;

@@ -3,7 +3,7 @@
 
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, ObjectFit, SharedString, Window};
 
-use crate::app::{AicutApp, Page, Step};
+use crate::app::AicutApp;
 use crate::ui::HoverFx as _;
 use crate::core::model::{Project, RefShot, Reference};
 use crate::core::reference as refops;
@@ -59,15 +59,16 @@ fn zoom(app: &AicutApp, r: &Reference) -> f32 {
 
 // ---------------------------------------------------------------- import screen
 
-fn import_screen(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+/// The 参考片 tab before there is a reference: paste a link or pick a local video.
+pub fn import_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
     let remote = app.ai().is_remote();
     let busy = app.rf.busy.clone();
     let mut card = div()
-        .w(px(560.))
+        .w_full()
         .flex()
         .flex_col()
         .gap(px(14.))
-        .p(px(24.))
+        .p(px(18.))
         .rounded(px(12.))
         .bg(t.panel)
         .border_1()
@@ -121,31 +122,27 @@ fn import_screen(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
     }
     let ready = p.assets.iter().any(|a| a.is_ready());
     div()
+        .id("ref-import")
         .size_full()
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .items_center()
-        .justify_center()
-        .gap(px(18.))
-        .child(div().size(px(52.)).rounded_full().bg(t.accent_soft).flex().items_center().justify_center().child(icon("film", 24., t.accent)))
-        .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("用参考片复刻"))
-        .child(div().w(px(560.)).text_center().text_size(px(13.)).text_color(t.text2).child("参考片用于分析节奏、分镜和镜头语言。成片使用你的素材，以及你确认采用的 AI 补镜。"))
+        .gap(px(14.))
+        .px(px(16.))
+        .py(px(18.))
+        .child(div().size(px(44.)).flex_none().rounded_full().bg(t.accent_soft).flex().items_center().justify_center().child(icon("film", 20., t.accent)))
+        .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("用参考片复刻"))
+        .child(div().w_full().text_center().text_size(px(13.)).text_color(t.text2).child("参考片用于分析节奏、分镜和镜头语言。成片使用你的素材，以及你确认采用的 AI 补镜。"))
         .child(card)
-        .child(
-            div()
-                .flex()
-                .gap(px(18.))
-                .text_size(px(12.))
-                .child(div().id("ref-back").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.text2).child("回到素材页").on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Assets), cx))))
-                .when(ready, |d| {
-                    d.child(div().id("ref-skip").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("跳过这一步，直接生成初剪").on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))
-                }),
-        )
+        .when(ready, |d| {
+            d.child(div().id("ref-skip").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.accent).child("不用参考片，直接生成初剪").on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))
+        })
 }
 
 // ---------------------------------------------------------------- player
 
-fn ref_player(app: &AicutApp, r: &Reference, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn ref_player(app: &AicutApp, r: &Reference, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     // the video fills the panel: strip, its own header 40, margins, controls
     let (fw, fh) = fit(r.width, r.height, (area.w - 40.).max(120.), (area.h - crate::dock::STRIP - 40. - 46. - 28.).max(90.));
     let mut frame = div().relative().w(px(fw)).h(px(fh)).rounded(px(8.)).overflow_hidden().bg(gpui::rgb(0x000000));
@@ -266,7 +263,7 @@ fn cover(p: &Project, thumb: Option<std::path::PathBuf>, w: f32, t: &Theme) -> D
 }
 
 /// 补这一镜 and the note for its strip.
-fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
+pub fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
     let i = app.rf.sel.min(r.shots.len().saturating_sub(1));
     let s = &r.shots[i];
     let d = s.duration();
@@ -491,7 +488,7 @@ fn ai_card(app: &AicutApp, p: &Project, shot: usize, d: f64, w: f32, t: &Theme, 
 
 // ---------------------------------------------------------------- properties
 
-fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let i = app.rf.sel.min(r.shots.len().saturating_sub(1));
     let s = &r.shots[i];
     let matched = r.shots.iter().filter(|s| s.fill.is_some()).count();
@@ -518,7 +515,7 @@ fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Co
     let foot = match (locked, missing) {
         (0, 0) => "每一镜都会按参考片的时长剪进初剪".to_string(),
         (l, 0) => format!("锁定的 {l} 镜按你的选择，其余按匹配结果"),
-        (0, m) => format!("待补的 {m} 镜先用相近片段占位，之后可在编辑台替换"),
+        (0, m) => format!("待补的 {m} 镜先用相近片段占位，之后可以在剪辑时替换"),
         (l, m) => format!("锁定的 {l} 镜不会改动；待补的 {m} 镜先用相近片段占位"),
     };
     div()
@@ -603,7 +600,7 @@ fn x_to_time(app: &AicutApp, r: &Reference, x: f32) -> f64 {
     ((x - app.rf.tl_x.get() - AREA_X - scroll) / zoom(app, r)).max(0.) as f64
 }
 
-fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     app.rf.tl_x.set(area.x);
     app.rf.tl_w.set(area.w);
     let z = zoom(app, r);
@@ -770,33 +767,9 @@ fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, area: crate::cor
         )
 }
 
-pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::AnyElement {
-    let p = app.project.clone().expect("real project");
-    let Some(r) = p.reference.clone().filter(|r| !r.shots.is_empty()) else {
-        return import_screen(app, &p, window, t, cx).into_any_element();
-    };
-    div()
-        .id("reference-root")
-        .key_context("Reference")
-        .track_focus(&app.editor_focus)
-        .size_full()
-        .flex()
-        .flex_col()
-        .on_action(cx.listener(|this, _: &RefPlayPause, _, cx| this.ref_toggle_play(cx)))
+/// The reference's keys (in the "Reference" key context) on the workspace page.
+pub fn wire(el: gpui::Stateful<Div>, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    el.on_action(cx.listener(|this, _: &RefPlayPause, _, cx| this.ref_toggle_play(cx)))
         .on_action(cx.listener(|this, _: &RefPrevShot, _, cx| step_shot(this, -1, cx)))
         .on_action(cx.listener(|this, _: &RefNextShot, _, cx| step_shot(this, 1, cx)))
-        .capture_any_mouse_down(cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
-        .child({
-            use crate::dock::{Panel, PageKind};
-            let page = PageKind::Reference;
-            let (fill, fill_note) = fill_pane(app, &p, &r, t, cx);
-            let panels = vec![
-                Panel::new("ref_player", "参考片", "play", ref_player(app, &r, app.panel_rect(page, "ref_player", window), t, cx)),
-                Panel::new("fill", "补这一镜", "film", fill).note(fill_note),
-                Panel::new("shot", "镜头与节奏", "clock", shot_props(app, &p, &r, t, cx)),
-                Panel::new("compare", "分镜对照", "scissors", compare_timeline(app, &p, &r, app.panel_rect(page, "compare", window), t, cx)),
-            ];
-            crate::dock::render(app, page, panels, window, t, cx)
-        })
-        .into_any_element()
 }

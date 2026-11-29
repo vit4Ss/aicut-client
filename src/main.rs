@@ -22,7 +22,7 @@ mod widgets;
 
 use gpui::{prelude::*, px, size, App, Application, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions};
 
-use app::{AicutApp, HomeTab, Overlay, Page, SettingsCat, Step};
+use app::{AicutApp, Focus, HomeTab, Overlay, Page, SettingsCat, SideTab};
 use theme::ThemeMode;
 
 /// `--theme light|dark`, `--screen home|projects|library|settings…|avatar|tasks|analyze` (workflow pages need a project: `--open-latest`)
@@ -174,7 +174,7 @@ fn main() {
                             if flags.iter().any(|f| f == "--generate") {
                                 app.generate_cut(cx);
                             } else if app.project.as_ref().is_some_and(|p| !p.timeline.clips.is_empty()) {
-                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.work(Focus::Edit, cx);
                             }
                             // `--music <file>`: lay a local music file under the timeline (CI covers the mix).
                             if let Some(m) = flags.iter().position(|f| f == "--music").and_then(|i| flags.get(i + 1)) {
@@ -183,30 +183,32 @@ fn main() {
                             // `--reference <file>`: take a local video apart as the reference (CI); `--ref-generate`: build the
                             // cut from the saved reference.
                             if let Some(r) = flags.iter().position(|f| f == "--reference").and_then(|i| flags.get(i + 1)) {
-                                app.go(Page::Workflow(Step::Reference), cx);
+                                app.work(Focus::Reference, cx);
                                 app.set_reference_file(std::path::PathBuf::from(r), cx);
                             }
                             // `--ref-link <url>`: read a reference link through the backend; `--ai-fill <n>`: AI 补镜 for shot n
                             // (skips the credits confirmation — tests only).
                             if let Some(u) = flags.iter().position(|f| f == "--ref-link").and_then(|i| flags.get(i + 1)).cloned() {
-                                app.go(Page::Workflow(Step::Reference), cx);
+                                app.work(Focus::Reference, cx);
                                 app.inputs().ref_link.clone().update(cx, |i, cx| i.set_text(u, cx));
                                 app.read_reference_link(cx);
                             }
                             if let Some(n) = flags.iter().position(|f| f == "--ai-fill").and_then(|i| flags.get(i + 1)).and_then(|n| n.parse::<usize>().ok()) {
-                                app.go(Page::Workflow(Step::Reference), cx);
+                                app.work(Focus::Reference, cx);
                                 app.ref_select(n.saturating_sub(1), cx);
                                 app.start_ai_fill(cx);
                             }
                             if flags.iter().any(|f| f == "--extracts") {
                                 app.asset_tab = 1;
-                                app.go(Page::Workflow(Step::Assets), cx);
+                                app.side_tab = SideTab::Assets;
+                                app.work(Focus::Source, cx);
                             }
                             // `--prompt-cut "行1|行2|…" [--prompt-cut-all] [--prompt-cut-go]`: 按提示词出初剪 with these lines
                             // (searching the whole library), and cut it (CI).
                             if let Some(text) = flags.iter().position(|f| f == "--prompt-cut").and_then(|i| flags.get(i + 1)).cloned() {
                                 let go = flags.iter().any(|f| f == "--prompt-cut-go");
-                                app.go(Page::Workflow(Step::Assets), cx);
+                                app.side_tab = SideTab::Brief;
+                                app.work(Focus::Source, cx);
                                 let whole = flags.iter().any(|f| f == "--prompt-cut-all");
                                 cx.defer_in(window, move |this, window, cx| {
                                     this.pc.whole_library = whole;
@@ -228,14 +230,14 @@ fn main() {
                                 });
                             }
                             if flags.iter().any(|f| f == "--ref-page") {
-                                app.go(Page::Workflow(Step::Reference), cx);
+                                app.work(Focus::Reference, cx);
                             }
                             if flags.iter().any(|f| f == "--ref-generate") {
                                 app.generate_from_reference(cx);
                             }
                             // `--ed-search <q> [--ed-search-all]`: the editor's footage panel searching by picture (CI).
                             if let Some(q) = flags.iter().position(|f| f == "--ed-search").and_then(|i| flags.get(i + 1)).cloned() {
-                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.work(Focus::Edit, cx);
                                 app.ed.search_whole = flags.iter().any(|f| f == "--ed-search-all");
                                 app.inputs().ed_search.clone().update(cx, |i, cx| i.set_text(q.clone(), cx));
                                 app.ed_search_changed(q, cx);
@@ -246,18 +248,18 @@ fn main() {
                             }
                             // `--voice-all`: 配音 for every narration line without audio (CI, with the mock backend).
                             if flags.iter().any(|f| f == "--voice-all") {
-                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.work(Focus::Edit, cx);
                                 let ids: Vec<String> = app.project.as_ref().map(|p| p.timeline.voice.iter().filter(|v| v.audio.is_none()).map(|v| v.id.clone()).collect()).unwrap_or_default();
                                 app.voice_lines(ids, cx);
                             }
                             // `--ed-tab N`: open the properties tab N (1 画面, 2 速度与声音); `--ed-look`: give the first clip a
                             // look (whole picture, 推镜, 暖色, 1.5×) and show it; `--ed-select-all`: select every clip (CI).
                             if let Some(n) = flags.iter().position(|f| f == "--ed-tab").and_then(|i| flags.get(i + 1)).and_then(|n| n.parse::<usize>().ok()) {
-                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.work(Focus::Edit, cx);
                                 app.ed.prop_tab = n.min(2);
                             }
                             if flags.iter().any(|f| f == "--ed-look") {
-                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.work(Focus::Edit, cx);
                                 app.select_clip(0, cx);
                                 app.set_look("调整画面", cx, |l| {
                                     l.fit = crate::core::model::Fit::Fit;
@@ -269,13 +271,13 @@ fn main() {
                             }
                             // `--ed-transition`: 叠化 at the first cut, shown in the properties pane (CI)
                             if flags.iter().any(|f| f == "--ed-transition") {
-                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.work(Focus::Edit, cx);
                                 app.set_transition(1, Some(crate::core::model::Transition { kind: crate::core::model::TransitionKind::Dissolve, dur: 0.8 }), false, cx);
                                 app.pick_transition(1, cx);
                             }
                             // `--ed-text`: a title and a price tag on the timeline, the price tag selected (CI)
                             if flags.iter().any(|f| f == "--ed-text") {
-                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.work(Focus::Edit, cx);
                                 app.set_playhead(0.3, cx);
                                 app.add_text(crate::core::model::TextStyle::Title, cx);
                                 app.set_text_content("周末上山 咖啡也不将就".into(), cx);
@@ -289,7 +291,7 @@ fn main() {
                             }
                             // `--ed-subtitles`: the 字幕 tab with yellow outlined subtitles and the safe area shown (CI)
                             if flags.iter().any(|f| f == "--ed-subtitles") {
-                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.work(Focus::Edit, cx);
                                 app.set_subtitle("字幕样式", cx, |s| s.look = crate::core::model::SubtitleLook::Yellow);
                                 app.ed.prop_tab = 3;
                                 app.ed.safe_area = true;
@@ -298,7 +300,7 @@ fn main() {
                                 }
                             }
                             if flags.iter().any(|f| f == "--ed-select-all") {
-                                app.go(Page::Workflow(Step::Editor), cx);
+                                app.work(Focus::Edit, cx);
                                 app.select_all(cx);
                             }
                             // `--play`: start preview playback in the editor (CI screenshot of a live frame).

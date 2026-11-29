@@ -4,7 +4,7 @@
 
 use gpui::{AppContext, Context, Entity, Focusable, Subscription, Window};
 
-use crate::app::{AicutApp, Overlay, Page, Step};
+use crate::app::{AicutApp, Overlay};
 use crate::core::model::{new_id, Clip};
 use crate::core::search::{self, Hit, Query, Searchable};
 use crate::theme::Theme;
@@ -331,7 +331,7 @@ impl AicutApp {
         self.open(Overlay::None, cx);
         let more = if skipped > 0 { format!("；{skipped} 行没找到片段，跳过了") } else { String::new() };
         self.notify_user(format!("按提示词剪好了：{n} 段，共 {secs:.1} 秒{more}"), skipped > 0, cx);
-        self.go(Page::Workflow(Step::Editor), cx);
+        self.work(crate::app::Focus::Edit, cx);
     }
 }
 

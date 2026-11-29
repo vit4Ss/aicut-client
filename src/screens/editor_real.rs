@@ -3,8 +3,8 @@
 
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
-use crate::app::{AicutApp, Page, Step};
-use crate::core::model::{Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project, SubtitleLook, SubtitleStyle, TextItem, TextStyle, Transition, TransitionKind};
+use crate::app::AicutApp;
+use crate::core::model::{Asset, Clip, ClipLook, Filter, Fit, Motion, Project, SubtitleLook, SubtitleStyle, TextItem, TextStyle, Transition, TransitionKind};
 use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::{Drag, Pick};
@@ -79,7 +79,8 @@ fn strip_frames(a: &Asset, src_in: f64, src_out: f64, n: usize) -> Vec<std::path
 // ---------------------------------------------------------------- material panel
 
 /// Search results in the material panel: matching segments from this project or the whole library.
-fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+/// 「按画面找片段」 results (the 素材 tab shows them while searching): add after the selected clip, or replace it.
+pub fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let has_sel = app.ed.sel_clip.is_some();
     let mut list = div().flex().flex_col().gap(px(8.));
     if app.ed.hits.is_empty() {
@@ -142,117 +143,6 @@ fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div 
     list
 }
 
-fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let has_sel = app.ed.sel_clip.is_some();
-    let mut grid = div().flex().flex_wrap().gap(px(10.));
-    for a in p.assets.iter().filter(|a| a.is_ready() && a.kind != AssetKind::Audio) {
-        for s in &a.segments {
-            let used = p.timeline.clips.iter().any(|c| c.asset_id == a.id && c.src_in < s.end && c.src_out > s.start);
-            let mut cover = div().relative().w(px(140.)).h(px(80.)).rounded(px(6.)).overflow_hidden().bg(t.raised2);
-            if let Some(th) = &s.thumb {
-                cover = cover.child(img(th.clone()).size_full().object_fit(ObjectFit::Cover));
-            }
-            cover = cover.child(badge(format!("{:.1}s", s.duration())).absolute().right(px(5.)).bottom(px(5.)));
-            if used {
-                cover = cover.child(badge("已用").absolute().left(px(5.)).top(px(5.)));
-            }
-            let (aid1, aid2) = (a.id.clone(), a.id.clone());
-            let (st, en) = (s.start, s.end);
-            let actions = div()
-                .flex()
-                .gap(px(10.))
-                .text_size(px(12.))
-                .child(
-                    div()
-                        .id(gpui::SharedString::from(format!("add-{}", s.id)))
-                        .cursor_pointer().hover_fx(6., t.hover_tint)
-                        .text_color(t.accent)
-                        .child("+ 加入")
-                        .on_click(cx.listener(move |this, _, _, cx| this.add_segment(aid1.clone(), st, en, cx))),
-                )
-                .when(has_sel, |d| {
-                    d.child(
-                        div()
-                            .id(gpui::SharedString::from(format!("rep-{}", s.id)))
-                            .cursor_pointer().hover_fx(6., t.hover_tint)
-                            .text_color(t.text2)
-                            .child("替换")
-                            .on_click(cx.listener(move |this, _, _, cx| this.replace_selected(aid2.clone(), st, en, cx))),
-                    )
-                });
-            grid = grid.child(
-                div()
-                    .w(px(140.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(cover)
-                    .child(div().text_size(px(12.)).text_color(t.text2).truncate().child(format!("{} · {}", s.label, a.name)))
-                    .child(actions),
-            );
-        }
-    }
-    let searching = !app.ed.search.is_empty();
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .px(px(12.))
-                .py(px(10.))
-                .child(crate::screens::assets_real::input_box(&app.inputs().ed_search, 32., window, cx, t))
-                .when(searching, |d| {
-                    let chip = |id: &'static str, label: &'static str, on: bool| {
-                        div()
-                            .id(id)
-                            .h(px(24.))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(6.))
-                            .text_size(px(12.))
-                            .cursor_pointer().hover_fx(6., t.hover_tint)
-                            .bg(if on { t.accent } else { t.raised })
-                            .text_color(if on { gpui::rgb(0xffffff).into() } else { t.text2 })
-                            .child(label)
-                    };
-                    d.child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .child(chip("ed-scope-p", "本项目", !app.ed.search_whole).on_click(cx.listener(|this, _, _, cx| this.ed_search_scope(false, cx))))
-                            .child(chip("ed-scope-l", "整个素材库", app.ed.search_whole).on_click(cx.listener(|this, _, _, cx| this.ed_search_scope(true, cx)))),
-                    )
-                })
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(px(12.))
-                        .child(div().text_color(t.text2).child(if searching { format!("找到 {} 段", app.ed.hits.len()) } else { "本项目的片段".to_string() }))
-                        .child(
-                            div()
-                                .id("ed-import")
-                                .cursor_pointer().hover_fx(6., t.hover_tint)
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .text_color(t.accent)
-                                .child(icon("upload", 13., t.accent))
-                                .child("导入素材")
-                                .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
-                        ),
-                )
-                .child(div().id("ed-grid").flex_1().min_h_0().overflow_y_scroll().child(if searching { search_results(app, t, cx) } else { grid })),
-        )
-}
-
 /// 「给 N 句旁白配音」 in the toolbar: lines with words and no audio yet (needs the backend).
 fn voice_all_button(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Option<gpui::Stateful<Div>> {
     if !app.ai().is_remote() {
@@ -278,7 +168,7 @@ fn voice_all_button(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Op
 
 /// Widths of the material and properties panes: narrower on small windows so the player keeps room.
 /// The player panel and the note for its strip. `area` is the panel's place on the page.
-fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
+pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
     let tl = &p.timeline;
     let total = tl.duration();
     let (w, h) = p.brief.aspect.size_1080();
@@ -455,7 +345,7 @@ fn step_clip(app: &mut AicutApp, dir: i32, cx: &mut Context<AicutApp>) {
 
 // ---------------------------------------------------------------- properties
 
-fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let tl = &p.timeline;
     let base = div().size_full().flex().flex_col().child(clip_tabs(app, t, cx));
     if app.ed.prop_tab == 3 && app.ed.sel_text.is_none() && app.ed.sel_transition.is_none() {
@@ -671,7 +561,7 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
 
 // ---------------------------------------------------------------- timeline
 
-fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
     let tl = &p.timeline;
     let z = app.ed.zoom;
     let total = tl.duration();
@@ -1122,7 +1012,7 @@ fn x_to_time(app: &AicutApp, x: f32) -> f64 {
 }
 
 /// The timeline before anything is on it: add segments by hand, or let a first cut be made.
-fn empty_timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+pub fn empty_timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     div()
         .size_full()
         .flex()
@@ -1131,101 +1021,53 @@ fn empty_timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div 
         .justify_center()
         .gap(px(12.))
         .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("时间线是空的"))
-        .child(hint("点左边素材里片段的「+ 加入」，一段一段放进来自己剪；或者让它先生成一版初剪", t))
+        .child(hint("点素材里片段上的「+」，一段一段放进来自己剪；或者让它先生成一版初剪", t))
         .child(
             button("tl-gen", if app.generating { "正在生成…" } else { "生成初剪" }, Some("sparkles"), BtnKind::Secondary, BtnSize::Md, t)
                 .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
         )
 }
 
-fn empty(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let ready = p.assets.iter().any(|a| a.is_ready());
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(14.))
-        .child(icon("film", 32., t.text3))
-        .child(div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).child("还没有初剪"))
-        .child(hint(if ready { "回到素材页填好宣传任务，点「生成初剪」；也可以直接在这里生成" } else { "先导入素材" }, t))
-        .child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(button("back-assets", "回到素材页", Some("arrow_left"), BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Assets), cx))))
-                .when(ready, |d| d.child(button("gen-here", if app.generating { "正在生成…" } else { "生成初剪" }, Some("sparkles"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))),
-        )
-}
-
-pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
-    let p = app.project.clone().expect("real project");
-    let root = div()
-        .id("editor-root")
-        .key_context("Editor")
-        .track_focus(&app.editor_focus)
-        .size_full()
-        .flex()
-        .flex_col()
-        .on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
-            if this.ed.sel_text.is_some() {
-                this.delete_text(cx)
-            } else {
-                this.delete_selected(cx)
-            }
-        }))
-        .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
-        .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
-        .on_action(cx.listener(|this, _: &Split, _, cx| this.split_at_playhead(cx)))
-        .on_action(cx.listener(|this, _: &PrevFrame, _, cx| {
-            let p = this.ed.playhead - FRAME;
-            this.set_playhead(p, cx)
-        }))
-        .on_action(cx.listener(|this, _: &NextFrame, _, cx| {
-            let p = this.ed.playhead + FRAME;
-            this.set_playhead(p, cx)
-        }))
-        .on_action(cx.listener(|this, _: &PrevClip, _, cx| step_clip(this, -1, cx)))
-        .on_action(cx.listener(|this, _: &NextClip, _, cx| step_clip(this, 1, cx)))
-        .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_play(cx)))
-        .on_action(cx.listener(|this, _: &CopyClips, _, cx| this.copy_selected(cx)))
-        .on_action(cx.listener(|this, _: &PasteClips, _, cx| this.paste(cx)))
-        .on_action(cx.listener(|this, _: &DuplicateClips, _, cx| this.duplicate(cx)))
-        .on_action(cx.listener(|this, _: &SelectAllClips, _, cx| this.select_all(cx)))
-        .on_action(cx.listener(|this, _: &ClearSelection, _, cx| {
-            this.ed.sel_more.clear();
-            cx.notify();
-        }))
-        // clicks anywhere in the editor give it the keyboard (an input clicked inside takes it back right after)
-        .capture_any_mouse_down(cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
-        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-            if this.ed.drag.is_some() {
-                let x = f32::from(e.position.x);
-                let t = x_to_time(this, x);
-                this.drag_to(x, t, cx);
-            }
-        }))
-        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
-        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)));
-    // nothing to cut yet: say so; with footage the editor opens with an empty timeline to fill by hand
-    if !p.assets.iter().any(|a| a.is_ready()) {
-        return root.child(empty(app, &p, t, cx));
-    }
-    use crate::dock::{Panel, PageKind};
-    let page = PageKind::Editor;
-    let (player, note) = player_pane(app, &p, app.panel_rect(page, "player", window), t, cx);
-    let panels = vec![
-        Panel::new("material", "素材", "film", material_pane(app, &p, window, t, cx)).note("本项目的片段，也可以按画面搜素材库"),
-        Panel::new("player", "播放器", "play", player).note(note),
-        Panel::new("props", "属性", "wand", props_pane(app, &p, window, t, cx)),
-        if p.timeline.clips.is_empty() {
-            Panel::new("timeline", "时间线", "scissors", empty_timeline(app, t, cx))
+/// The editor's keys (in the "Editor" key context) and its timeline drags, on the workspace page.
+pub fn wire(el: gpui::Stateful<Div>, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    el.on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
+        if this.ed.sel_text.is_some() {
+            this.delete_text(cx)
         } else {
-            Panel::new("timeline", "时间线", "scissors", timeline_pane(app, &p, app.panel_rect(page, "timeline", window), t, cx))
-        },
-    ];
-    root.child(crate::dock::render(app, page, panels, window, t, cx))
+            this.delete_selected(cx)
+        }
+    }))
+    .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+    .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
+    .on_action(cx.listener(|this, _: &Split, _, cx| this.split_at_playhead(cx)))
+    .on_action(cx.listener(|this, _: &PrevFrame, _, cx| {
+        let p = this.ed.playhead - FRAME;
+        this.set_playhead(p, cx)
+    }))
+    .on_action(cx.listener(|this, _: &NextFrame, _, cx| {
+        let p = this.ed.playhead + FRAME;
+        this.set_playhead(p, cx)
+    }))
+    .on_action(cx.listener(|this, _: &PrevClip, _, cx| step_clip(this, -1, cx)))
+    .on_action(cx.listener(|this, _: &NextClip, _, cx| step_clip(this, 1, cx)))
+    .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_play(cx)))
+    .on_action(cx.listener(|this, _: &CopyClips, _, cx| this.copy_selected(cx)))
+    .on_action(cx.listener(|this, _: &PasteClips, _, cx| this.paste(cx)))
+    .on_action(cx.listener(|this, _: &DuplicateClips, _, cx| this.duplicate(cx)))
+    .on_action(cx.listener(|this, _: &SelectAllClips, _, cx| this.select_all(cx)))
+    .on_action(cx.listener(|this, _: &ClearSelection, _, cx| {
+        this.ed.sel_more.clear();
+        cx.notify();
+    }))
+    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+        if this.ed.drag.is_some() {
+            let x = f32::from(e.position.x);
+            let t = x_to_time(this, x);
+            this.drag_to(x, t, cx);
+        }
+    }))
+    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
+    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
 }
 
 #[cfg(test)]

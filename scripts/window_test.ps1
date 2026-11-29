@@ -121,9 +121,10 @@ try {
 } finally {
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 }
-# Panels and the 原片时间线 on the 素材 page of a project made here: a 24 s sample (three pictures, with sound) is
-# imported, then: drag the 素材 strip onto 原片回看 — they swap —, drag the bar right of the left column 100 px,
-# open the project menu, click the middle of the timeline, cut there with S, drag that cut 100 px, play with Space.
+# The project's one page, in a project made here: a 24 s sample (three pictures, with sound) is imported and opens
+# as 原片 (player) with its 原片时间线. Then: drag the left panel's strip onto the player — they swap —, drag the bar
+# right of the left column 100 px, open the project menu, click the middle of the timeline, cut there with S, drag
+# that cut 100 px, play with Space, switch the player to 成片 with its tab, go home with the logo.
 function MouseDrag($from, $to) {
   MouseTo $from
   Start-Sleep -Milliseconds 300
@@ -154,30 +155,35 @@ try {
   Start-Sleep -Seconds 15   # import + local analysis of the sample
   $c = Client $h
   Grab 'dock-default'
-  # default 素材 layout at 1440×900: left column 38 % (547 px), centre 553–1045, strips 30 px under the 44 px title bar
-  MouseDrag @{ X = [int]($c.X + 150 * $c.S); Y = [int]($c.Y + 59 * $c.S) } @{ X = [int]($c.X + 800 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
+  # default layout at 1440×900: left column 32 % (461 px), centre 467–1088, strips 30 px under the 44 px title bar;
+  # the left strip is grabbed right of its tabs (素材 / 参考片 / 宣传任务 end near x 190)
+  MouseDrag @{ X = [int]($c.X + 300 * $c.S); Y = [int]($c.Y + 59 * $c.S) } @{ X = [int]($c.X + 800 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'dock-swapped'
-  MouseDrag @{ X = [int]($c.X + 550 * $c.S); Y = [int]($c.Y + 300 * $c.S) } @{ X = [int]($c.X + 650 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
+  MouseDrag @{ X = [int]($c.X + 463 * $c.S); Y = [int]($c.Y + 300 * $c.S) } @{ X = [int]($c.X + 563 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'dock-resized'
   # the project name in the title bar opens the project menu (it sits in the title bar's drag area)
   MouseClick @{ X = [int]($c.X + 160 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'project-menu'
-  MouseClick @{ X = [int]($c.X + 600 * $c.S); Y = [int]($c.Y + 300 * $c.S) }   # closes the menu: right of it (x 70–390), on 原片回看 (now on the left, 0–647)
+  MouseClick @{ X = [int]($c.X + 420 * $c.S); Y = [int]($c.Y + 400 * $c.S) }   # closes the menu: right of it (x 70–390), on the player (now on the left, 0–563)
   Start-Sleep -Seconds 1
-  # 原片时间线 at the bottom (tracks start at x 132; segment row ~y 760, picture row ~y 800): middle of the file = 12 s
-  MouseClick @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 800 * $c.S) }
+  # 原片时间线 at the bottom (38 %; tracks x 132–1424; segment row ~y 694, picture row ~y 750): middle of the file = 12 s
+  MouseClick @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 750 * $c.S) }
   Start-Sleep -Seconds 1
   [System.Windows.Forms.SendKeys]::SendWait('s')
   Start-Sleep -Seconds 2
   Grab 'source-cut'
-  MouseDrag @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 760 * $c.S) } @{ X = [int]($c.X + 878 * $c.S); Y = [int]($c.Y + 760 * $c.S) }
+  MouseDrag @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 694 * $c.S) } @{ X = [int]($c.X + 878 * $c.S); Y = [int]($c.Y + 694 * $c.S) }
   Start-Sleep -Seconds 2
   [System.Windows.Forms.SendKeys]::SendWait(' ')
   Start-Sleep -Seconds 3
   Grab 'source-playing'
+  # the player's 成片 tab (the player is on the left now: 原片 ~x 48, 成片 ~x 92 in its strip)
+  MouseClick @{ X = [int]($c.X + 92 * $c.S); Y = [int]($c.Y + 58 * $c.S) }
+  Start-Sleep -Seconds 2
+  Grab 'workspace-edit'
   # the AICut logo in the title bar goes back to 首页 (it sits in the title bar's drag area)
   MouseClick @{ X = [int]($c.X + 45 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
   Start-Sleep -Seconds 2
@@ -188,14 +194,16 @@ try {
 Start-Sleep -Seconds 1
 $log = Get-Content 'screenshots\dock-test.log' -ErrorAction SilentlyContinue
 $log | Select-String 'layout' | ForEach-Object { Write-Host "app: $_" }
-if (-not ($log | Select-String -SimpleMatch 'layout assets: ["player", "material", "brief", "timeline"]')) { $failures += 'dragging the 素材 panel onto 原片回看 did not swap them' } else { Write-Host 'panel swap: ok' }
-if (-not ($log | Select-String -Pattern 'layout assets resized: left 0\.4[45]')) { $failures += 'dragging the bar did not widen the left column' } else { Write-Host 'bar drag: ok' }
+if (-not ($log | Select-String -SimpleMatch 'workspace: Source')) { $failures += 'the imported file did not open as 原片' } else { Write-Host 'opens on 原片: ok' }
+if (-not ($log | Select-String -SimpleMatch 'layout workspace: ["player", "side", "inspect", "timeline"]')) { $failures += 'dragging the left panel onto the player did not swap them' } else { Write-Host 'panel swap: ok' }
+if (-not ($log | Select-String -Pattern 'layout workspace resized: left 0\.3[89]')) { $failures += 'dragging the bar did not widen the left column' } else { Write-Host 'bar drag: ok' }
 if (-not ($log | Select-String -SimpleMatch 'project menu')) { $failures += 'clicking the project name did not open the project menu' } else { Write-Host 'project menu: ok' }
 $cuts = @($log | Select-String -Pattern 'segments of .*: (\d+) -> (\d+) \((\w+)\)' | ForEach-Object { , @([int]$_.Matches[0].Groups[1].Value, [int]$_.Matches[0].Groups[2].Value) })
 if (-not ($cuts | Where-Object { $_[1] -eq $_[0] + 1 })) { $failures += 'S on the 原片时间线 did not cut the segment' } else { Write-Host 'source cut (S): ok' }
 if (-not ($cuts | Where-Object { $_[1] -eq $_[0] })) { $failures += 'dragging a cut on the 原片时间线 did not move it' } else { Write-Host 'source cut drag: ok' }
-if (-not ($log | Select-String -SimpleMatch 'source playback: first frame')) { $failures += 'Space on the 素材 page did not play the source' } else { Write-Host 'source playback: ok' }
-if (-not ($log | Select-String -Pattern 'source playback: first frame.*\(libmpv\)')) { $failures += 'the 素材 page did not play with libmpv (libmpv-2.dll next to aicut.exe)' } else { Write-Host 'source playback with libmpv: ok' }
+if (-not ($log | Select-String -SimpleMatch 'source playback: first frame')) { $failures += 'Space did not play the 原片' } else { Write-Host 'source playback: ok' }
+if (-not ($log | Select-String -Pattern 'source playback: first frame.*\(libmpv\)')) { $failures += 'the 原片 did not play with libmpv (libmpv-2.dll next to aicut.exe)' } else { Write-Host 'source playback with libmpv: ok' }
+if (-not ($log | Select-String -SimpleMatch 'workspace: Edit')) { $failures += 'the player''s 成片 tab did not switch to the cut' } else { Write-Host '成片 tab: ok' }
 if (-not ($log | Select-String -SimpleMatch 'home from the title bar')) { $failures += 'clicking the AICut logo did not go back to 首页' } else { Write-Host 'logo → 首页: ok' }
 
 if ($failures.Count -gt 0) { throw ('window test: ' + ($failures -join '; ')) }

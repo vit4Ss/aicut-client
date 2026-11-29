@@ -1,8 +1,9 @@
-//! Workflow pages as panels the user can rearrange (core/layout.rs has the rules):
+//! The project's workspace as panels the user can rearrange (core/layout.rs has the rules):
 //! - each panel has a title strip; drag it onto another panel and the two swap places,
 //! - drag the bars between panels to resize them,
 //! - side and bottom panels fold to a thin bar (the arrow on the strip, or click the bar to open it again),
-//! - layouts are kept per page in the settings; 「恢复默认布局」 in the title bar resets the page.
+//! - the layout is kept in the settings; 「恢复默认布局」 in the title bar resets it.
+//! A panel's strip can carry tabs (the workspace switches 原片 / 成片 / 参考片 there).
 
 use gpui::{div, prelude::*, px, AnyElement, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, SharedString, Window};
 
@@ -18,26 +19,21 @@ const TITLE_BAR: f32 = 44.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageKind {
-    Assets,
-    Reference,
-    Editor,
+    /// The open project's one page: left 素材 / 参考片 / 宣传任务, the player, 属性, the timelines.
+    Workspace,
 }
 
 impl PageKind {
     pub fn key(self) -> &'static str {
         match self {
-            PageKind::Assets => "assets",
-            PageKind::Reference => "reference",
-            PageKind::Editor => "editor",
+            PageKind::Workspace => "workspace",
         }
     }
 
     /// The layout a page starts with (and returns to with 「恢复默认布局」).
     pub fn default_layout(self) -> Layout {
         match self {
-            PageKind::Assets => Layout::new(["material", "player", "brief", "timeline"], 0.38, 0.27, 0.30),
-            PageKind::Reference => Layout::new(["ref_player", "fill", "shot", "compare"], 0.30, 0.27, 0.32),
-            PageKind::Editor => Layout::new(["material", "player", "props", "timeline"], 0.26, 0.26, 0.38),
+            PageKind::Workspace => Layout::new(["side", "player", "inspect", "timeline"], 0.32, 0.24, 0.38),
         }
     }
 }
@@ -49,12 +45,19 @@ pub struct Panel {
     pub icon: &'static str,
     /// Small text at the right of the strip (file name, counts…).
     pub note: Option<SharedString>,
+    /// Tabs shown in the strip instead of the title.
+    pub tabs: Option<AnyElement>,
     pub body: AnyElement,
 }
 
 impl Panel {
     pub fn new(id: &'static str, title: impl Into<SharedString>, icon: &'static str, body: impl IntoElement) -> Self {
-        Self { id, title: title.into(), icon, note: None, body: body.into_any_element() }
+        Self { id, title: title.into(), icon, note: None, tabs: None, body: body.into_any_element() }
+    }
+
+    pub fn tabs(mut self, tabs: impl IntoElement) -> Self {
+        self.tabs = Some(tabs.into_any_element());
+        self
     }
 
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
@@ -294,8 +297,12 @@ fn frame(page: PageKind, slot: Slot, folded: bool, p: Panel, r: Rect, t: &Theme,
             .hover_anim(|d, p| d.bg(crate::ui::mix(t.chrome, t.raised, p)))
             .on_drag(drag.clone(), start_drag)
             .child(icon("grip", 14., t.text3))
-            .child(icon(p.icon, 14., t.text2))
-            .child(div().flex_none().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.text2).child(p.title.clone()))
+            .map(|d| match p.tabs {
+                Some(tabs) => d.child(tabs),
+                None => d
+                    .child(icon(p.icon, 14., t.text2))
+                    .child(div().flex_none().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(t.text2).child(p.title.clone())),
+            })
             .child(div().flex_1().min_w_0().pl(px(6.)).text_size(px(12.)).text_color(t.text3).truncate().children(p.note.clone()))
             .when(slot != Slot::Center, |d| d.child(fold_btn));
         el = el.child(strip);

@@ -7,7 +7,7 @@ use crate::core::model::{Project, ProjectSummary};
 use crate::core::store::{Settings, Store};
 use crate::project_ops::{Inputs, Notice};
 
-use crate::screens::{home, settings, workflow};
+use crate::screens::{home, settings, workspace};
 use crate::ui::HoverFx as _;
 use crate::theme::{ui_font, Theme, ThemeMode};
 use crate::ui::{icon, logo};
@@ -29,31 +29,30 @@ impl HomeTab {
     }
 }
 
-/// The four workflow steps shown in the title bar.
+/// What the project's one workspace page is looking at: its player, bottom and right panels follow it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Assets = 1,
-    Reference = 2,
-    Editor = 3,
-    Export = 4,
+pub enum Focus {
+    /// 成片: the cut, the 剪辑时间线 and the selected clip's properties.
+    Edit,
+    /// 原片: a file of the project, its 原片时间线 and the selected segment.
+    Source,
+    /// 参考片: the reference video, 分镜对照 and the selected shot.
+    Reference,
 }
 
-impl Step {
-    pub const ALL: [Step; 4] = [Step::Assets, Step::Reference, Step::Editor, Step::Export];
-    pub fn title(self) -> &'static str {
-        match self {
-            Step::Assets => "素材",
-            Step::Reference => "参考片复刻",
-            Step::Editor => "剪辑",
-            Step::Export => "导出",
-        }
-    }
+/// Tabs of the workspace's left panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideTab {
+    Assets,
+    Reference,
+    Brief,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Home(HomeTab),
-    Workflow(Step),
+    /// The open project: everything on one page (素材, 原片切分, 参考片, 剪辑; 导出 is a dialog over it).
+    Workspace,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,11 +84,16 @@ pub enum Overlay {
     NewProject,
     /// The project menu under the project name in the title bar.
     ProjectMenu,
+    /// 导出 (settings, progress, result) over the workspace.
+    Export,
 }
 
 pub struct AicutApp {
     pub mode: ThemeMode,
     pub page: Page,
+    /// The workspace's view (原片 / 成片 / 参考片) and its left panel's tab.
+    pub focus: Focus,
+    pub side_tab: SideTab,
     pub overlay: Overlay,
 
     // ---- real data (see project_ops.rs)
@@ -102,7 +106,6 @@ pub struct AicutApp {
     pub project: Option<Project>,
     pub sel_asset: Option<String>,
     pub sel_segment: Option<String>,
-    pub query: String,
     /// Project id being renamed on the 我的项目 page.
     pub renaming: Option<String>,
     pub inputs: Option<Inputs>,
@@ -173,6 +176,8 @@ impl AicutApp {
             editor_focus,
             mode,
             page,
+            focus: Focus::Source,
+            side_tab: SideTab::Assets,
             overlay,
             store,
             settings,
@@ -182,7 +187,6 @@ impl AicutApp {
             project: None,
             sel_asset: None,
             sel_segment: None,
-            query: String::new(),
             renaming: None,
             inputs: None,
             analyzing: false,
@@ -197,23 +201,103 @@ impl AicutApp {
     }
 
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
-        self.stop_play(cx);
-        self.stop_ref_play(cx);
-        self.src_stop(cx);
-        // let go of the file (Windows keeps it locked while libmpv has it open)
-        self.src.mpv = None;
-        if page == Page::Workflow(Step::Assets) && self.page != page {
-            // 原片回看 starts on the selected segment's picture
-            if let Some(id) = self.sel_segment.clone() {
-                self.src_select(&id, cx);
-            }
+        if page == Page::Workspace {
+            let f = self.focus;
+            return self.work(f, cx);
         }
-        if page == Page::Workflow(Step::Reference) && self.page != page {
-            self.request_ref_still(cx);
-        }
+        self.stop_all_playback(cx);
         self.page = page;
         self.overlay = Overlay::None;
         cx.notify();
+    }
+
+    /// Stop every player (cut, original, reference) and let go of the file libmpv has open (Windows keeps
+    /// it locked while it is).
+    pub fn stop_all_playback(&mut self, cx: &mut Context<Self>) {
+        self.stop_play(cx);
+        self.stop_ref_play(cx);
+        self.src_stop(cx);
+        self.src.mpv = None;
+    }
+
+    /// The open project has a reference taken apart into shots.
+    pub fn has_reference(&self) -> bool {
+        self.project.as_ref().and_then(|p| p.reference.as_ref()).is_some_and(|r| !r.shots.is_empty())
+    }
+
+    /// Where a project opens: on the cut when there is one, else on its footage.
+    pub fn default_focus(&self) -> Focus {
+        if self.project.as_ref().is_some_and(|p| !p.timeline.clips.is_empty()) {
+            Focus::Edit
+        } else {
+            Focus::Source
+        }
+    }
+
+    /// Show the project's workspace looking at `focus`: 成片 (the cut), 原片 (the selected footage) or 参考片.
+    /// What plays stops when the view changes. 参考片 without a reference opens the 参考片 tab to add one.
+    pub fn work(&mut self, mut focus: Focus, cx: &mut Context<Self>) {
+        let inside = self.page == Page::Workspace;
+        if focus == Focus::Reference && !self.has_reference() {
+            self.side_tab = SideTab::Reference;
+            focus = if inside && self.focus != Focus::Reference { self.focus } else { self.default_focus() };
+        } else if focus == Focus::Reference {
+            self.side_tab = SideTab::Reference;
+        } else if self.side_tab == SideTab::Reference && self.has_reference() {
+            // leaving the reference: its tab goes with it
+            self.side_tab = SideTab::Assets;
+        }
+        if !inside || self.focus != focus {
+            self.stop_all_playback(cx);
+            match focus {
+                // 原片回看 starts on the selected segment's picture
+                Focus::Source => {
+                    if let Some(id) = self.sel_segment.clone() {
+                        self.src_select(&id, cx);
+                    }
+                }
+                Focus::Reference => self.request_ref_still(cx),
+                Focus::Edit => {}
+            }
+            log::info!("workspace: {focus:?}");
+        }
+        self.page = Page::Workspace;
+        self.focus = focus;
+        self.overlay = Overlay::None;
+        cx.notify();
+    }
+
+    /// A project was just opened or created: its workspace from a clean start, looking at `focus`.
+    pub fn enter_workspace(&mut self, focus: Focus, cx: &mut Context<Self>) {
+        self.stop_all_playback(cx);
+        self.page = Page::Home(HomeTab::Home);
+        self.side_tab = SideTab::Assets;
+        self.work(focus, cx);
+    }
+
+    /// A segment clicked on the left: into the player as 原片, its file on the 原片时间线.
+    pub fn show_source(&mut self, seg_id: &str, cx: &mut Context<Self>) {
+        if self.page == Page::Workspace && self.focus == Focus::Source {
+            self.src_select(seg_id, cx);
+        } else {
+            self.sel_segment = Some(seg_id.to_string());
+            self.work(Focus::Source, cx);
+        }
+    }
+
+    /// The left panel's tab. The 参考片 tab shows the reference (and 分镜对照 below) when there is one.
+    pub fn set_side_tab(&mut self, tab: SideTab, cx: &mut Context<Self>) {
+        match tab {
+            SideTab::Reference => self.work(Focus::Reference, cx),
+            _ => {
+                self.side_tab = tab;
+                if self.focus == Focus::Reference {
+                    self.work(if tab == SideTab::Assets { Focus::Source } else { Focus::Edit }, cx);
+                    self.side_tab = tab;
+                }
+                cx.notify();
+            }
+        }
     }
 
     pub fn open(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
@@ -283,7 +367,7 @@ impl AicutApp {
                         this.go(Page::Home(HomeTab::Home), cx)
                     })),
             )
-            .when_some(self.project.as_ref().filter(|_| matches!(self.page, Page::Workflow(_))), |d, p| {
+            .when_some(self.project.as_ref().filter(|_| self.page == Page::Workspace), |d, p| {
                 let open = self.overlay == Overlay::ProjectMenu;
                 let name: gpui::AnyElement = if self.renaming.as_deref() == Some(p.id.as_str()) {
                     // 重命名 from the menu: the name becomes an input right here (Enter saves, Esc cancels)
@@ -319,55 +403,13 @@ impl AicutApp {
                 d.child(div().text_color(t.text3).child("/")).child(name)
             });
 
-        let mut mid = div().flex_1().h_full().flex().justify_center().gap(px(28.));
-        if let Page::Workflow(cur) = self.page {
-            for step in Step::ALL {
-                let n = step as u8;
-                let done = (step as u8) < (cur as u8);
-                let on = step == cur;
-                let color = if on { t.text } else if done { t.text2 } else { t.text3 };
-                let mut s = div()
-                    .id(("step", n as usize))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .pt(px(2.))
-                    .border_b_2()
-                    .border_color(if on { t.accent } else { gpui::transparent_black().into() })
-                    .text_size(px(13.))
-                    .text_color(color)
-                    .cursor_pointer()
-                    .occlude() // a click here, not a title bar drag
-                    .hover_anim(move |d, p| if on { d } else { d.text_color(crate::ui::mix(color, t.text, p)).border_color(gpui::Rgba { a: 0.45 * p, ..t.accent }) })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if step == Step::Export {
-                            this.open_export(cx)
-                        } else {
-                            this.go(Page::Workflow(step), cx)
-                        }
-                    }));
-                if on {
-                    s = s.font_weight(FontWeight::SEMIBOLD);
-                }
-                s = if done { s.child(icon("check", 13., color)) } else { s.child(div().text_size(px(12.)).child(n.to_string())) };
-                s = s.child(step.title());
-                if step == Step::Reference {
-                    s = s.child(div().text_size(px(12.)).text_color(t.text3).child("· 可选"));
-                }
-                mid = mid.child(s);
-            }
-        }
+        let mid = div().flex_1().h_full();
 
         let mut right = div().w(px(480.)).h_full().flex().items_center().justify_end().gap(px(12.));
-        if let Page::Workflow(step) = self.page {
-            // the page's panels were moved or resized: one click puts them back
-            let dock_page = match step {
-                Step::Assets => Some(crate::dock::PageKind::Assets),
-                Step::Reference => Some(crate::dock::PageKind::Reference),
-                Step::Editor => Some(crate::dock::PageKind::Editor),
-                Step::Export => None,
-            };
-            if let Some(pk) = dock_page.filter(|pk| self.project.is_some() && self.layout_changed(*pk)) {
+        if self.page == Page::Workspace {
+            // the panels were moved or resized: one click puts them back
+            let pk = crate::dock::PageKind::Workspace;
+            if self.project.is_some() && self.layout_changed(pk) {
                 right = right.child(
                     div()
                         .id("reset-layout")
@@ -390,7 +432,7 @@ impl AicutApp {
             right = right.child(div().text_size(px(12.)).text_color(t.text3).child("已自动保存"));
         }
         right = right.child(crate::screens::online::titlebar_items(self, t, cx));
-        if self.page == Page::Workflow(Step::Editor) {
+        if self.page == Page::Workspace && self.project.is_some() {
             right = right.child(
                 crate::ui::button("tb-export", "导出", Some("download"), crate::ui::BtnKind::Primary, crate::ui::BtnSize::Sm, t)
                     .occlude()
@@ -471,13 +513,13 @@ impl Render for AicutApp {
             let h = gpui::Focusable::focus_handle(self.inputs().new_name.read(cx), cx);
             window.focus(&h);
         }
-        let keyboard_page = matches!(self.page, Page::Workflow(Step::Assets | Step::Editor | Step::Reference));
+        let keyboard_page = self.page == Page::Workspace;
         if keyboard_page && self.project.is_some() && self.overlay == Overlay::None && window.focused(cx).is_none() {
             window.focus(&self.editor_focus);
         }
         let body = match self.page {
             Page::Home(tab) => home::render(self, tab, window, &t, cx).into_any_element(),
-            Page::Workflow(step) => workflow::render(self, step, window, &t, cx).into_any_element(),
+            Page::Workspace => workspace::render(self, window, &t, cx),
         };
         let overlay = match self.overlay {
             Overlay::None => None,
@@ -490,6 +532,7 @@ impl Render for AicutApp {
             Overlay::Analyze => Some(crate::screens::online::analyze_dialog(self, &t, cx).into_any_element()),
             Overlay::PromptCut => Some(crate::screens::prompt_cut::render(self, window, &t, cx).into_any_element()),
             Overlay::NewProject => Some(home::new_project_dialog(self, window, &t, cx).into_any_element()),
+            Overlay::Export => Some(crate::screens::export_real::render(self, window, &t, cx).into_any_element()),
         };
         let notice = self.notice.clone().map(|n| {
             div()
@@ -553,8 +596,8 @@ impl Render for AicutApp {
             .flex_col()
             .bg(t.bg)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                // On 参考片复刻 without a reference yet, a dropped video becomes the reference.
-                let wants_ref = this.page == Page::Workflow(Step::Reference) && this.project.as_ref().is_some_and(|p| p.reference.is_none());
+                // On the 参考片 tab without a reference yet, a dropped video becomes the reference.
+                let wants_ref = this.page == Page::Workspace && this.side_tab == SideTab::Reference && this.project.as_ref().is_some_and(|p| p.reference.is_none());
                 let video = paths.paths().iter().find(|f| crate::core::model::kind_for_path(f) == Some(crate::core::model::AssetKind::Video)).cloned();
                 match video.filter(|_| wants_ref) {
                     Some(v) => this.set_reference_file(v, cx),

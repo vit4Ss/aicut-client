@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui::{Context, RenderImage, ScrollHandle};
 
-use crate::app::{AicutApp, Page, Step};
+use crate::app::{AicutApp, Page};
 use crate::core::decode::Pool;
 use crate::core::model::{Asset, AssetKind, CutBy, Segment};
 use crate::core::preview::{Playback, Tick};
@@ -456,7 +456,7 @@ impl AicutApp {
         if self.src.play_gen != gen || !self.src.mpv_playing {
             return false;
         }
-        let here = self.page == Page::Workflow(Step::Assets);
+        let here = self.page == Page::Workspace && self.focus == crate::app::Focus::Source;
         let still_there = self.src.asset.as_ref().is_some_and(|id| self.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| &a.id == id)));
         if !here || !still_there {
             self.src_stop(cx);
@@ -529,7 +529,7 @@ impl AicutApp {
             return false;
         }
         // stop when the page changes or the asset playing is no longer in the project
-        let here = self.page == Page::Workflow(Step::Assets);
+        let here = self.page == Page::Workspace && self.focus == crate::app::Focus::Source;
         let still_there = self.src.asset.as_ref().is_some_and(|id| self.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| &a.id == id)));
         let Some(pb) = self.src.playing.as_mut().filter(|_| here && still_there) else {
             self.src_stop(cx);

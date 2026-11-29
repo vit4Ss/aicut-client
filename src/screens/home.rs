@@ -4,7 +4,7 @@ use gpui::{div, img, prelude::*, px, Context, Div, FontWeight, MouseButton, Obje
 
 use crate::core::model::{fmt_duration, friendly_time, ProjectSummary};
 
-use crate::app::{AicutApp, HomeTab, Overlay, Page, SettingsCat, Step};
+use crate::app::{AicutApp, HomeTab, Overlay, Page, SettingsCat};
 use crate::theme::Theme;
 use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, BtnKind, BtnSize};
@@ -359,7 +359,7 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
                 )
                 .child(
                     start_card("start-remix", "film", "复刻热门视频", "粘贴抖音 / TikTok 链接，照它的节奏用你的素材重做", false, t)
-                        .on_click(cx.listener(|this, _, _, cx| this.new_project_at(Step::Reference, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.new_project_at(crate::app::Focus::Reference, cx))),
                 ),
         )
         .child(

@@ -10,7 +10,7 @@ use base64::Engine as _;
 
 use gpui::{Context, PathPromptOptions, RenderImage, ScrollHandle};
 
-use crate::app::{AicutApp, Overlay, Page, Step};
+use crate::app::{AicutApp, Overlay, Page};
 use crate::core::model::{new_id, Aspect, AssetStatus, Clip, Project, Reference, Timeline};
 use crate::core::preview::{Playback, Tick};
 use crate::core::{media, reference as refops};
@@ -270,6 +270,10 @@ impl AicutApp {
         self.rf.sel = 0;
         self.rf.playhead = 0.;
         self.rf.still = None;
+        // the workspace turns to it: reference in the player, 分镜对照 below, 补这一镜 on the left
+        if self.page == Page::Workspace {
+            self.work(crate::app::Focus::Reference, cx);
+        }
         self.request_ref_still(cx);
         let msg = if filled == n { format!("参考片拆成 {n} 镜，都从你的素材里找到了对应镜头") } else { format!("参考片拆成 {n} 镜，{filled} 镜已匹配，{} 镜待补", n - filled) };
         self.notify_user(msg, false, cx);
@@ -284,7 +288,8 @@ impl AicutApp {
                     app.stop_ref_play(cx);
                     app.edit_project(cx, |p| p.reference = None);
                     app.rf = RefState::default();
-                    cx.notify();
+                    // back to the 参考片 tab's import card; the player goes back to the footage or the cut
+                    app.work(crate::app::Focus::Reference, cx);
                 })
                 .ok();
             }
@@ -375,7 +380,7 @@ impl AicutApp {
         let Some(r) = p.reference.clone() else { return };
         let built = refops::build_timeline(&p, &r);
         if built.clips.is_empty() {
-            self.notify_user("素材里还没有可用的片段：先在素材页导入并等分析完成", true, cx);
+            self.notify_user("素材里还没有可用的片段：先在左边「素材」里导入并等分析完成", true, cx);
             return;
         }
         let ai = self.ai();
@@ -393,7 +398,7 @@ impl AicutApp {
                         let n = v.len();
                         (v, format!("，旁白 {n} 句"))
                     }
-                    Ok(v) => (v, "（未连接后端，旁白可在编辑台自己写）".into()),
+                    Ok(v) => (v, "（未连接后端，旁白可以在剪辑时自己写）".into()),
                     Err(e) => (Vec::new(), format!("（旁白没写成：{e}）")),
                 };
                 let n = built.clips.len();
@@ -414,7 +419,7 @@ impl AicutApp {
                     msg.push_str(&format!("；{} 镜待补，先用相近的片段占位", built.placeholders));
                 }
                 app.notify_user(msg, false, cx);
-                app.go(Page::Workflow(Step::Editor), cx);
+                app.work(crate::app::Focus::Edit, cx);
             })
             .ok();
         })
@@ -522,7 +527,7 @@ impl AicutApp {
         if self.rf.gen != gen {
             return false;
         }
-        let here = self.page == Page::Workflow(Step::Reference) && self.overlay == Overlay::None;
+        let here = self.page == Page::Workspace && self.focus == crate::app::Focus::Reference && self.overlay == Overlay::None;
         let Some(pb) = self.rf.playing.as_mut().filter(|_| here) else {
             self.stop_ref_play(cx);
             return false;
