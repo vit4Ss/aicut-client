@@ -11,7 +11,7 @@ use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 use crate::widgets::text_input::TextInput;
 
-gpui::actions!(source, [SrcPlay, SrcSplit, SrcBack, SrcFwd, SrcBackBig, SrcFwdBig]);
+gpui::actions!(source, [SrcPlay, SrcSplit, SrcBack, SrcFwd, SrcBackBig, SrcFwdBig, SrcZoomIn, SrcZoomOut]);
 
 /// Keys on the 素材 page (context "Source"): Space plays, S cuts at the playhead, ← → step a frame (Shift: 1 s).
 pub fn bind_keys(cx: &mut gpui::App) {
@@ -23,10 +23,16 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("right", SrcFwd, Some("Source")),
         KeyBinding::new("shift-left", SrcBackBig, Some("Source")),
         KeyBinding::new("shift-right", SrcFwdBig, Some("Source")),
+        KeyBinding::new("=", SrcZoomIn, Some("Source")),
+        KeyBinding::new("+", SrcZoomIn, Some("Source")),
+        KeyBinding::new("-", SrcZoomOut, Some("Source")),
         // typing in the search box or the brief must not play or cut
         KeyBinding::new("s", gpui::NoAction, Some("TextInput")),
         KeyBinding::new("shift-left", gpui::NoAction, Some("TextInput")),
         KeyBinding::new("shift-right", gpui::NoAction, Some("TextInput")),
+        KeyBinding::new("=", gpui::NoAction, Some("TextInput")),
+        KeyBinding::new("+", gpui::NoAction, Some("TextInput")),
+        KeyBinding::new("-", gpui::NoAction, Some("TextInput")),
     ]);
 }
 
@@ -213,13 +219,15 @@ fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .gap(px(12.))
         .child(icon("upload", 32., t.text3))
         .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("把视频、图片拖进窗口"))
-        .child(hint("支持 MP4、MOV、MKV、JPG、PNG、MP3 等；导入后自动读取信息、生成缩略图、按镜头切分片段", t))
+        .child(hint("支持 MP4、MOV、MKV、JPG、PNG、MP3 等。导入后读取信息、生成缩略图；切分用「AI 分析并切分」，或在下面的原片时间线上自己切", t))
         .child(button("import-big", "选择文件导入", Some("folder_plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
         .when_some(tools_msg, |d, m| d.child(div().max_w(px(420.)).text_center().text_size(px(12.)).text_color(t.amber).child(m)))
 }
 
-fn asset_tabs(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let mut row = div().h(px(44.)).flex_none().px(px(14.)).flex().items_end().gap(px(20.)).border_b_1().border_color(t.line);
+/// 项目素材 / 提取的片段, and a way to the 素材库's prompt search: words when the panel is wide enough,
+/// otherwise just the icon (with a tooltip). `width` is the panel's.
+fn asset_tabs(app: &AicutApp, p: &Project, width: f32, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let mut row = div().h(px(44.)).flex_none().px(px(14.)).flex().items_end().gap(px(20.)).overflow_hidden().whitespace_nowrap().border_b_1().border_color(t.line);
     for (i, label) in [format!("项目素材 {}", p.assets.len()), format!("提取的片段 {}", p.extracts.len())].into_iter().enumerate() {
         let on = app.asset_tab == i;
         row = row.child(
@@ -239,18 +247,26 @@ fn asset_tabs(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>
                 })),
         );
     }
-    row.child(div().flex_1()).child(
+    let words = width >= 400.;
+    row.child(div().flex_1().min_w_0()).child(
         div()
             .id("tab-lib")
-            .pb(px(10.))
+            .flex_none()
+            .mb(px(6.))
+            .h(px(26.))
+            .px(px(6.))
             .flex()
             .items_center()
             .gap(px(4.))
+            .rounded(px(6.))
             .text_size(px(12.))
             .text_color(t.accent)
-            .cursor_pointer().hover_fx(6., t.hover_tint)
-            .child(icon("search", 13., t.accent))
-            .child("去素材库按提示词找片段")
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .tooltip(crate::ui::tip("去素材库，按提示词找片段"))
+            .hover_fx(6., t.hover_tint)
+            .child(icon("search", 14., t.accent))
+            .when(words, |d| d.child("按提示词找片段"))
             .on_click(cx.listener(|this, _, _, cx| this.go_library(cx))),
     )
 }
@@ -325,7 +341,8 @@ fn extracts_body(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
 }
 
 fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let base = div().size_full().flex().flex_col().child(asset_tabs(app, p, t, cx));
+    let width = app.panel_rect(crate::dock::PageKind::Assets, "material", window).w;
+    let base = div().size_full().flex().flex_col().child(asset_tabs(app, p, width, t, cx));
     if app.asset_tab == 1 {
         return base.child(extracts_body(app, p, t, cx));
     }
@@ -805,14 +822,18 @@ fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t: &T
         .h(px(end_y + 8.))
         .overflow_x_scroll()
         .track_scroll(&app.src.scroll)
+        // Ctrl + wheel zooms around the pointer; the plain wheel scrolls the file sideways
         .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
-            if !(e.modifiers.secondary() || e.modifiers.control) {
-                return;
-            }
+            let d = e.delta.pixel_delta(px(20.));
+            let (dx, dy) = (f32::from(d.x), f32::from(d.y));
             cx.stop_propagation();
-            let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
-            if dy != 0. {
-                this.src_zoom(if dy > 0. { 1.2 } else { 1. / 1.2 }, Some(f32::from(e.position.x)), cx);
+            if e.modifiers.secondary() || e.modifiers.control {
+                if dy != 0. {
+                    this.src_zoom(if dy > 0. { 1.25 } else { 1. / 1.25 }, Some(f32::from(e.position.x)), cx);
+                }
+            } else {
+                let by = if dx.abs() > dy.abs() { dx } else { dy };
+                this.src_scroll_by(-by * 2., cx);
             }
         }))
         // press anywhere on the tracks: the playhead goes there; keep dragging to scrub
@@ -867,8 +888,9 @@ fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t: &T
     });
     bar = bar
         .child(div().flex_1())
-        .child(tool("src-zoom-out", "zoom_out", String::new(), "缩小（Ctrl + 滚轮）", true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(1. / 1.5, None, cx))))
-        .child(tool("src-zoom-in", "zoom_in", String::new(), "放大（Ctrl + 滚轮）", true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(1.5, None, cx))))
+        .child(tool("src-zoom-out", "zoom_out", String::new(), "缩小（- 或 Ctrl + 滚轮）", true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(0.5, None, cx))))
+        .child(zoom_slider(app, t, cx))
+        .child(tool("src-zoom-in", "zoom_in", String::new(), "放大（= 或 Ctrl + 滚轮）", true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(2., None, cx))))
         .child(tool("src-fit", "fullscreen", "整条".into(), "整条原片放进时间线", app.src.zoom > 0.).on_click(cx.listener(|this, _, _, cx| {
             this.src.zoom = 0.;
             let y = this.src.scroll.offset().y;
@@ -887,6 +909,12 @@ fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t: &T
                 SrcDrag::Playhead => {
                     let t = this.src.x_to_time(x);
                     this.src_seek(t, cx);
+                }
+                SrcDrag::Zoom => {
+                    let (tx, tw) = this.src.zoom_track.get();
+                    if tw > 0. {
+                        this.src_zoom_fraction_to((x - tx) / tw, cx);
+                    }
                 }
                 SrcDrag::Boundary { i, .. } => {
                     let Some(a) = this.src_asset() else { return };
@@ -910,6 +938,38 @@ fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t: &T
         .child(div().flex_1().min_h_0().pt(px(6.)).px(px(16.)).flex().child(heads).child(scroller));
     let state = if a.kind == AssetKind::Video && a.cut_by == CutBy::Whole { "整条，还没切分".to_string() } else { format!("{} · {} 段", a.cut_by.label(), a.segments.len()) };
     (body, format!("{} · {state}", a.name))
+}
+
+/// The zoom slider between 缩小 and 放大: 「整条」 at the left, the closest (a few px per frame) at the right.
+fn zoom_slider(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    const W: f32 = 120.;
+    let f = app.src_zoom_fraction();
+    let track = app.src.zoom_track.clone();
+    let dragging = matches!(app.src.drag, Some(crate::source_ops::SrcDrag::Zoom));
+    div()
+        .id("src-zoom")
+        .w(px(W))
+        .h(px(24.))
+        .flex_none()
+        .relative()
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .tooltip(crate::ui::tip("拖动缩放时间线"))
+        .child(gpui::canvas(move |b, _, _| track.set((f32::from(b.origin.x), f32::from(b.size.width))), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+        .child(div().w_full().h(px(4.)).rounded(px(2.)).bg(t.raised2).child(div().h_full().w(px(W * f)).rounded(px(2.)).bg(t.accent)))
+        .hover_anim(move |d, p| {
+            let s = 12. + 2. * if dragging { 1. } else { p };
+            d.child(div().absolute().top(px(12. - s / 2.)).left(px(W * f - s / 2.)).size(px(s)).rounded_full().bg(gpui::rgb(0xffffff)).border_2().border_color(t.accent))
+        })
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
+            let (tx, tw) = this.src.zoom_track.get();
+            if tw > 0. {
+                this.src_zoom_fraction_to((f32::from(e.position.x) - tx) / tw, cx);
+            }
+            this.src.drag = Some(crate::source_ops::SrcDrag::Zoom);
+            cx.stop_propagation();
+        }))
 }
 
 fn end_src_drag(this: &mut AicutApp, cx: &mut Context<AicutApp>) {
@@ -964,6 +1024,8 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         .on_action(cx.listener(|this, _: &SrcFwd, _, cx| this.src_step(1., false, cx)))
         .on_action(cx.listener(|this, _: &SrcBackBig, _, cx| this.src_step(-1., true, cx)))
         .on_action(cx.listener(|this, _: &SrcFwdBig, _, cx| this.src_step(1., true, cx)))
+        .on_action(cx.listener(|this, _: &SrcZoomIn, _, cx| this.src_zoom(2., None, cx)))
+        .on_action(cx.listener(|this, _: &SrcZoomOut, _, cx| this.src_zoom(0.5, None, cx)))
         // clicks give the page the keyboard (an input clicked inside takes it back right after)
         .capture_any_mouse_down(cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
 }

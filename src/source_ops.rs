@@ -26,7 +26,12 @@ pub enum SrcDrag {
     Playhead,
     /// Moving the boundary after segment `i`; `t` is where it is now (applied on release).
     Boundary { i: usize, t: f64 },
+    /// The zoom slider's knob.
+    Zoom,
 }
+
+/// Closest zoom: pixels per second (about 6–7 px per frame at 30 fps).
+pub const MAX_ZOOM: f32 = 200.;
 
 pub struct SourceView {
     /// Seconds into the selected asset.
@@ -54,6 +59,8 @@ pub struct SourceView {
     /// The kept keyframe pictures of the asset on screen (read once per asset).
     pub kf: std::cell::RefCell<Option<(PathBuf, Vec<(f64, PathBuf)>)>>,
     pub drag: Option<SrcDrag>,
+    /// The zoom slider's track on screen (window x, width), set while drawing.
+    pub zoom_track: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     /// Pictures being made for new segments, and segments no picture could be made for.
     thumbs_busy: bool,
     thumbs_failed: Vec<String>,
@@ -80,6 +87,7 @@ impl Default for SourceView {
             tl_k: std::cell::Cell::new(1.),
             kf: Default::default(),
             drag: None,
+            zoom_track: Default::default(),
             thumbs_busy: false,
             thumbs_failed: Vec::new(),
         }
@@ -218,25 +226,82 @@ impl AicutApp {
         }
     }
 
+    /// Pixels per second that fit the whole file into the timeline panel.
+    pub fn src_fit(&self) -> f32 {
+        let d = self.src_asset().map(|a| a.duration).unwrap_or(1.);
+        ((self.src.tl_w.get() - 32. - crate::screens::panels::TRACK_HEAD).max(50.) / d.max(0.1) as f32).max(0.0001)
+    }
+
+    /// Pixels per second now.
+    pub fn src_k(&self) -> f32 {
+        if self.src.zoom > 0. {
+            self.src.zoom
+        } else {
+            self.src_fit()
+        }
+    }
+
+    /// Where the zoom is between 「整条」 (0) and the closest (1), on a log scale (as the slider shows it).
+    pub fn src_zoom_fraction(&self) -> f32 {
+        let fit = self.src_fit();
+        if fit >= MAX_ZOOM {
+            return 0.;
+        }
+        ((self.src_k() / fit).ln() / (MAX_ZOOM / fit).ln()).clamp(0., 1.)
+    }
+
     /// Zoom the 原片时间线 by `factor` around window x `at` (None = around the playhead).
     pub fn src_zoom(&mut self, factor: f32, at: Option<f32>, cx: &mut Context<Self>) {
-        let Some(d) = self.src_asset().map(|a| a.duration) else { return };
-        let fit = ((self.src.tl_w.get() - 32. - crate::screens::panels::TRACK_HEAD).max(50.) / d.max(0.1) as f32).max(0.0001);
-        let cur = if self.src.zoom > 0. { self.src.zoom } else { fit };
-        let new = (cur * factor).clamp(fit, 200.);
+        let k = self.src_k() * factor;
+        self.src_zoom_to(k, at, cx);
+    }
+
+    /// Set the slider fraction (0 whole file … 1 closest).
+    pub fn src_zoom_fraction_to(&mut self, f: f32, cx: &mut Context<Self>) {
+        let fit = self.src_fit();
+        let k = fit * (MAX_ZOOM / fit).max(1.).powf(f.clamp(0., 1.));
+        self.src_zoom_to(k, None, cx);
+    }
+
+    /// Zoom to `k` px/s, keeping the time under window x `at` (or the playhead) where it is on screen.
+    pub fn src_zoom_to(&mut self, k: f32, at: Option<f32>, cx: &mut Context<Self>) {
+        if self.src_asset().is_none() {
+            return;
+        }
+        let fit = self.src_fit();
+        let cur = self.src_k();
+        let new = k.clamp(fit, MAX_ZOOM.max(fit));
         let t_at = match at {
             Some(x) => self.src.x_to_time(x),
             None => self.src.playhead,
         };
+        let view = (self.src.tl_w.get() - 32. - crate::screens::panels::TRACK_HEAD).max(50.);
         let px_at = match at {
             Some(x) => x - self.src.tl_x.get(),
-            None => (self.src.playhead as f32 * cur + f32::from(self.src.scroll.offset().x)).max(0.),
+            // the playhead stays where it is on screen (or goes to a third of the way when it was off screen)
+            None => {
+                let p = self.src.playhead as f32 * cur + f32::from(self.src.scroll.offset().x);
+                if p < 0. || p > view { view * 0.3 } else { p }
+            }
         };
-        self.src.zoom = if (new - fit).abs() < 0.001 { 0. } else { new };
+        self.src.zoom = if (new - fit).abs() < 0.0001 { 0. } else { new };
         self.src.tl_k.set(new as f64);
-        let off = -(t_at as f32 * new - px_at).max(0.);
+        let d = self.src_asset().map(|a| a.duration).unwrap_or(0.) as f32;
+        let max_off = (d * new - view).max(0.);
+        let off = -(t_at as f32 * new - px_at).clamp(0., max_off);
         let y = self.src.scroll.offset().y;
         self.src.scroll.set_offset(gpui::point(gpui::px(off), y));
+        cx.notify();
+    }
+
+    /// Scroll the 原片时间线 sideways by `dx` px (the plain mouse wheel).
+    pub fn src_scroll_by(&mut self, dx: f32, cx: &mut Context<Self>) {
+        let view = (self.src.tl_w.get() - 32. - crate::screens::panels::TRACK_HEAD).max(50.);
+        let d = self.src_asset().map(|a| a.duration).unwrap_or(0.) as f32;
+        let max_off = (d * self.src_k() - view).max(0.);
+        let cur = self.src.scroll.offset();
+        let off = (f32::from(cur.x) - dx).clamp(-max_off, 0.);
+        self.src.scroll.set_offset(gpui::point(gpui::px(off), cur.y));
         cx.notify();
     }
 
@@ -308,6 +373,22 @@ impl AicutApp {
         }
     }
 
+    /// Let go of the asset on screen (it is being removed): stop playing, drop its pictures and decoder.
+    pub fn src_forget(&mut self, cx: &mut Context<Self>) {
+        self.src_stop(cx);
+        if let Some(old) = self.src.still.take() {
+            cx.defer(move |cx| cx.drop_image(old, None));
+        }
+        self.src.still_file = None;
+        self.src.want = None;
+        self.src.asset = None;
+        self.src.playhead = 0.;
+        self.src.zoom = 0.;
+        self.src.drag = None;
+        // the decoder keeps the file open (Windows would not let it be moved or deleted)
+        self.src.decoders = Default::default();
+    }
+
     pub fn src_stop(&mut self, cx: &mut Context<Self>) {
         if self.src.playing.take().is_some() {
             self.src.play_gen += 1;
@@ -322,8 +403,10 @@ impl AicutApp {
         if self.src.play_gen != gen {
             return false;
         }
+        // stop when the page changes or the asset playing is no longer in the project
         let here = self.page == Page::Workflow(Step::Assets);
-        let Some(pb) = self.src.playing.as_mut().filter(|_| here) else {
+        let still_there = self.src.asset.as_ref().is_some_and(|id| self.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| &a.id == id)));
+        let Some(pb) = self.src.playing.as_mut().filter(|_| here && still_there) else {
             self.src_stop(cx);
             return false;
         };

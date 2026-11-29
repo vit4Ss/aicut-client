@@ -683,6 +683,15 @@ impl AicutApp {
     pub fn remove_asset(&mut self, asset_id: &str, cx: &mut Context<Self>) {
         let from_lib = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.id == asset_id)).is_some_and(|a| a.lib.is_some());
         let id = asset_id.to_string();
+        // 原片回看 must let go of it: stop playing, forget its picture, select something else
+        let shown = self.src.asset.as_deref() == Some(asset_id) || self.src_asset().is_some_and(|a| a.id == asset_id);
+        if shown {
+            self.src_forget(cx);
+        }
+        // the editor may be playing a timeline that uses it
+        if self.project.as_ref().is_some_and(|p| p.timeline.clips.iter().any(|c| c.asset_id == asset_id)) {
+            self.stop_play(cx);
+        }
         self.edit_project(cx, |p| {
             let seg_ids: Vec<String> = p.assets.iter().filter(|a| a.id == id).flat_map(|a| a.segments.iter().map(|s| s.id.clone())).collect();
             p.assets.retain(|a| a.id != id);
@@ -693,10 +702,19 @@ impl AicutApp {
         if self.sel_asset.as_deref() == Some(asset_id) {
             self.sel_asset = None;
         }
+        if shown {
+            // the first segment of what is left
+            if let Some(id) = self.project.as_ref().and_then(|p| p.assets.iter().flat_map(|a| a.segments.first()).next()).map(|s| s.id.clone()) {
+                self.src_select(&id, cx);
+            } else {
+                self.sel_segment = None;
+            }
+        }
         if !from_lib {
             std::fs::remove_dir_all(self.store.asset_cache(asset_id)).ok();
         }
         self.refresh_projects();
+        cx.notify();
     }
 
     pub fn toggle_pin(&mut self, seg_id: &str, cx: &mut Context<Self>) {
