@@ -71,7 +71,7 @@ function MouseDoubleClick($pt) {
   }
 }
 
-$p = Start-Process -FilePath $exe -ArgumentList '--theme light --screen home' -PassThru -RedirectStandardError 'screenshots\window-test.log'
+$p = Start-Process -FilePath $exe -ArgumentList '--theme light --screen home' -PassThru -RedirectStandardError 'screenshots\window-test.log' -RedirectStandardOutput 'screenshots\window-test.out.log'
 $failures = @()
 try {
   $h = [IntPtr]::Zero
@@ -144,7 +144,7 @@ $sample = Join-Path $env:AICUT_HOME 'sample.mp4'
   -map '[v]' -map 3:a -c:v mpeg4 -q:v 4 -c:a aac -shortest $sample
 if (-not (Test-Path $sample)) { throw 'could not make the sample video' }
 $env:RUST_LOG = 'info'
-$p = Start-Process -FilePath $exe -ArgumentList "--theme dark --import `"$sample`"" -PassThru -RedirectStandardError 'screenshots\dock-test.log'
+$p = Start-Process -FilePath $exe -ArgumentList "--theme dark --import `"$sample`"" -PassThru -RedirectStandardError 'screenshots\dock-test.log' -RedirectStandardOutput 'screenshots\dock-test.out.log'
 try {
   $h = [IntPtr]::Zero
   for ($i = 0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $p.Refresh(); $h = $p.MainWindowHandle }

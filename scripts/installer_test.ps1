@@ -12,10 +12,24 @@ function Stamp([string]$what) { Write-Host "[$((Get-Date).ToString('HH:mm:ss'))]
 
 # Start-Process -Wait waits for every child process too, with no limit; this waits for the process itself, up to
 # $seconds, and says what was still running if it did not finish.
+# Every process this test starts writes to files, never to the step's own output: a child that inherits the
+# step's pipes and outlives the script (an installer's helper, the relaunched AICut) keeps the step running
+# forever — past its timeout — and the log is lost.
+$script:n = 0
+function Logs([string]$name) { $script:n++; @{ RedirectStandardOutput = "$work\$name-$($script:n).out.log"; RedirectStandardError = "$work\$name-$($script:n).err.log" } }
+
+# Leftovers that could hold files or the step: AICut, its installer / uninstaller and their temporary copies.
+function Sweep([string]$when) {
+  $left = Get-Process | Where-Object { $_.ProcessName -match '^(aicut|unins\d+|_iu.*|AICut-Setup.*|is-.*)$' }
+  foreach ($x in $left) { Write-Host "leftover after ${when}: $($x.ProcessName) $($x.Id) responding=$($x.Responding)"; Stop-Process -Id $x.Id -Force -ErrorAction SilentlyContinue }
+  Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and -not $_.Responding } | ForEach-Object { Write-Host "not responding: $($_.ProcessName) $($_.Id) '$($_.MainWindowTitle)'" }
+}
+
 function RunAndWait([string]$file, [string]$argLine, [int]$seconds, [string]$what) {
-  $proc = Start-Process -FilePath $file -ArgumentList $argLine -PassThru
+  $o = Logs ([IO.Path]::GetFileNameWithoutExtension($file))
+  $proc = Start-Process -FilePath $file -ArgumentList $argLine -PassThru @o
   if (-not $proc.WaitForExit($seconds * 1000)) {
-    Get-Process | Where-Object { $_.ProcessName -match 'aicut|unins|setup|_iu|is-' } | ForEach-Object { Write-Host "still running: $($_.ProcessName) $($_.Id)" }
+    Sweep $what
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
     throw "timed out after $seconds s: $what"
   }
@@ -68,7 +82,7 @@ $env:AICUT_HOME = Join-Path $work 'home'
 $env:AICUT_UPDATE_URL = 'http://127.0.0.1:8790'
 $env:AICUT_UPDATE_LOG = Join-Path $work 'update.log'
 $env:RUST_LOG = 'info'
-$app = Start-Process -FilePath (Join-Path $dir 'aicut.exe') -ArgumentList '--update-now --update-install' -PassThru -RedirectStandardError "$work\app.log"
+$app = Start-Process -FilePath (Join-Path $dir 'aicut.exe') -ArgumentList '--update-now --update-install' -PassThru -RedirectStandardError "$work\app.log" -RedirectStandardOutput "$work\app.out.log"
 try {
   WaitFor { $app.HasExited } 180 'AICut quitting for the update'
   Write-Host "AICut quit for the update (exit $($app.ExitCode))"
@@ -80,7 +94,7 @@ try {
   if (-not $downloaded) { throw 'no downloaded installer in cache\updates' }
   if ((Get-FileHash $downloaded.FullName).Hash -ne (Get-FileHash $Installer).Hash) { throw 'downloaded installer differs' }
 } finally {
-  Get-Process aicut -ErrorAction SilentlyContinue | Stop-Process -Force
+  Sweep 'the self-update'
   Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue
   Get-Content "$work\app.log" -ErrorAction SilentlyContinue | Select-String 'update|install' | ForEach-Object { Write-Host "app: $_" }
   Get-Content "$work\mock.out.log" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
@@ -97,3 +111,5 @@ if (Test-Path 'HKCU:\Software\Classes\AICut.Project') { throw '.aicut associatio
 Remove-Item (Join-Path $data 'install.ini') -ErrorAction SilentlyContinue
 if (-not (Test-Path $env:AICUT_HOME)) { throw 'uninstall removed user data' }
 Write-Host 'uninstalled; user data kept'
+Sweep 'the uninstall'
+Stamp 'done'
