@@ -4,6 +4,7 @@
 use gpui::{div, prelude::*, px, Context, Div, FontWeight, ObjectFit};
 
 use crate::app::{AicutApp, Page, Step};
+use crate::ui::HoverFx as _;
 use crate::assets::image;
 use crate::screens::panels::{pane_header, playhead, prop_tabs, ruler, tool_icon, track_head, TRACK_HEAD};
 use crate::theme::Theme;
@@ -198,7 +199,7 @@ fn candidate(
         .flex_col()
         .items_center()
         .gap(px(10.))
-        .cursor_pointer()
+        .cursor_pointer().hover_fx(6., t.hover_tint)
         .child(cover)
         .child(
             div()

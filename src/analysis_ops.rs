@@ -476,7 +476,8 @@ mod tests {
 
     #[test]
     fn extracts_become_pinned_segments() {
-        let s = crate::core::store::Store::at(std::env::temp_dir().join("aicut-x").join("P"), std::env::temp_dir().join("c"), std::env::temp_dir().join("s.json"));
+        let d = tempfile::tempdir().unwrap();
+        let s = crate::core::store::Store::at(d.path().join("P"), d.path().join("c"), d.path().join("s.json"));
         let mut p = s.create_project("t").unwrap();
         let mut a = crate::core::media::new_asset(std::path::Path::new("a.mp4")).unwrap();
         a.id = "a1".into();

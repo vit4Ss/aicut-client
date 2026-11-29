@@ -1,6 +1,7 @@
 AICut 测试版
 
 安装：运行 AICut-Setup-<版本>.exe，装在「%LOCALAPPDATA%\Programs\AICut」，不需要管理员权限；开始菜单里有 AICut。
+第一次安装时可以先选好：新项目默认放在哪里、素材库和缓存放在哪里（可以放 D 盘等空间大的盘），界面外观（跟随系统 / 深色 / 浅色），以及是否自动下载新版本。以后都能在「设置」里改。
 第一次安装可以从后端的 /download 下载（内测版 /download?channel=beta）。Windows 提示「已保护你的电脑」时点「更多信息 → 仍要运行」（安装包还没有代码签名）。
 
 更新：AICut 启动后和每隔几小时检查一次新版本，在后台下好后右上角显示「新版本 · 重启安装」，点一下会关掉 AICut、装好再自动打开。
@@ -8,7 +9,8 @@ AICut 测试版
 
 免安装版（压缩包）：解压后双击 aicut.exe。FFmpeg 的 dll 和 ffmpeg.exe / ffprobe.exe 要和 aicut.exe 在同一个文件夹。
 
-设置和项目都存在本机数据库里（SQLite），自动保存；项目里生成的配音、AI 补镜等文件在「文档\AICut\Projects」，素材库在「文档\AICut\素材库」，缩略图等缓存在「%LOCALAPPDATA%\AICut\cache」。
+项目：每个项目是一个文件夹（像 PS 的文档一样），新建时自己起名字、选位置，默认在「文档\AICut\Projects」。文件夹里有「项目名.aicut」项目文件（自动保存），以及这个项目生成的配音、AI 补镜和导出的成片。整个文件夹可以移动、拷到别的电脑，用「我的项目 → 打开项目」或双击 .aicut 文件就能接着剪。
+设置和「最近项目」列表存在本机数据库里（SQLite，%APPDATA%\AICut\aicut.db）；素材库默认在「文档\AICut\素材库」，缩略图等缓存在「%LOCALAPPDATA%\AICut\cache」，都可以在「设置」里换位置。
 这三个文件夹都可以在「设置」里点「更改」搬到别的盘：文件一起搬过去，里面记录的路径自动改好。旧版本的 settings.json / project.json 第一次打开时自动导入（原文件改名为 .imported 留作备份）。
 
 本程序附带的 FFmpeg 为 LGPL 共享库版本（来自 https://github.com/BtbN/FFmpeg-Builds ，源码见 https://ffmpeg.org ），
@@ -17,7 +19,7 @@ AICut 测试版
 连接 AICut 后端：打开「设置 · AI 与云端」填写后端地址和访问令牌，点「测试连接」。接口约定见「后端接口.md」。
 没连接后端时，「生成初剪」用本地规则（必用镜头优先、凑满时长，不写旁白）。
 
-导出的成片默认放在「文档\AICut\导出」，可在导出窗口里更改。有 NVIDIA / Intel / AMD 显卡时自动用显卡编码。
+导出的成片默认放在项目文件夹里的「导出」，可在导出窗口或「设置 · 导出」里改成固定的文件夹。有 NVIDIA / Intel / AMD 显卡时自动用显卡编码。
 
 编辑台快捷键：空格 播放 / 暂停，Delete 删除镜头，Ctrl+B 在播放头分割，Ctrl+Z / Ctrl+Y 撤销 / 重做，← → 逐帧，↑ ↓ 上一个 / 下一个镜头，
 Ctrl+C / Ctrl+V 复制 / 粘贴镜头，Ctrl+D 复制一份，Ctrl+A 全选，Esc 取消多选；Ctrl / Shift 点击多选，Ctrl+滚轮缩放时间线。

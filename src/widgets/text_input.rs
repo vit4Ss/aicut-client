@@ -116,6 +116,14 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Sets the text with all of it selected, so typing replaces it.
+    pub fn set_text_selected(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.content = text.into();
+        self.selected_range = 0..self.content.len();
+        self.marked_range = None;
+        cx.notify();
+    }
+
     pub fn set_theme(&mut self, t: &Theme) {
         self.colors = colors_for(t);
     }

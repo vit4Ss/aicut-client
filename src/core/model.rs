@@ -664,6 +664,7 @@ pub struct MusicTrack {
 /// What the project list shows without loading every asset.
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
+#[derive(Serialize, Deserialize)]
 pub struct ProjectSummary {
     pub id: String,
     /// 素材库 item ids this project uses.
@@ -675,6 +676,12 @@ pub struct ProjectSummary {
     pub asset_count: usize,
     pub duration: f64,
     pub aspect: Aspect,
+    /// The project's .aicut file (filled in by `Store::list_projects`).
+    #[serde(skip)]
+    pub file: PathBuf,
+    /// The file is not there (folder moved or deleted, drive not plugged in).
+    #[serde(skip)]
+    pub missing: bool,
 }
 
 /// Short id: timestamp + counter, sortable and unique within a session.

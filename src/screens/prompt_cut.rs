@@ -24,7 +24,7 @@ fn chip(id: &'static str, label: &'static str, on: bool, t: &Theme) -> gpui::Sta
         .items_center()
         .rounded(px(7.))
         .text_size(px(12.))
-        .cursor_pointer()
+        .cursor_pointer().hover_fx(6., t.hover_tint)
         .bg(if on { t.accent } else { t.pop_ctl })
         .text_color(if on { gpui::rgb(0xffffff).into() } else { t.text2 })
         .child(label)
@@ -106,7 +106,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                         .id(("pc-del", i))
                         .flex_none()
                         .p(px(4.))
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .child(icon("x", 14., t.text3))
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_prompt_line(i, cx))),
                 ),
@@ -151,7 +151,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                 .child(
                     div()
                         .id("pc-analyze")
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .text_color(t.accent)
                         .child(format!("AI 分析这 {n} 条"))
                         .on_click(cx.listener(move |this, _, _, cx| {

@@ -328,10 +328,8 @@ impl AicutApp {
         if ids.is_empty() {
             return 0;
         }
-        if self.project.is_none() {
-            let page = self.page;
-            self.new_project(cx);
-            self.page = page;
+        if self.project.is_none() && !self.new_project_quick(cx) {
+            return 0;
         }
         let Some(lib) = self.lib.lib.as_ref() else { return 0 };
         let items: Vec<LibItem> = ids.iter().filter_map(|id| lib.get(id).cloned()).collect();

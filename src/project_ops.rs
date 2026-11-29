@@ -38,6 +38,27 @@ pub struct Inputs {
     pub ed_search: gpui::Entity<TextInput>,
     /// 文字轨: the selected text item's words.
     pub text_item: gpui::Entity<TextInput>,
+    /// 新建宣传片: the new project's name.
+    pub new_name: gpui::Entity<TextInput>,
+}
+
+/// What happens after the 新建宣传片 dialog made the project.
+#[derive(Clone)]
+pub enum AfterCreate {
+    /// Open it at this step.
+    Open(Step),
+    /// 素材库 「加入项目 / 提取到项目 → 新建项目」.
+    Lib(crate::screens::library::ProjAction),
+}
+
+/// The 新建宣传片 dialog: name (input `new_name`) and the folder the project folder goes in.
+#[derive(Default)]
+pub struct NewProject {
+    pub parent: PathBuf,
+    pub then: Option<AfterCreate>,
+    pub error: Option<String>,
+    /// Focus the name field on the next frame.
+    pub focus: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -74,7 +95,17 @@ impl AicutApp {
             find_query: mk(cx, "输入关键词，比如：露营咖啡"),
             export_name: mk(cx, "成片文件名"),
             ref_link: mk(cx, "粘贴抖音 / TikTok 分享链接"),
+            new_name: mk(cx, "项目名称"),
         };
+        self.subs.push(cx.subscribe(&inputs.new_name, |this, _, e: &InputEvent, cx| match e {
+            InputEvent::Submit(_) => this.create_from_dialog(cx),
+            InputEvent::Cancel => this.open(crate::app::Overlay::None, cx),
+            InputEvent::Changed(_) => {
+                if this.np.error.take().is_some() {
+                    cx.notify();
+                }
+            }
+        }));
         self.subs.push(cx.subscribe(&inputs.ref_link, |this, _, e: &InputEvent, cx| match e {
             InputEvent::Submit(_) => this.read_reference_link(cx),
             InputEvent::Changed(_) => {
@@ -240,7 +271,7 @@ impl AicutApp {
     pub fn retheme_inputs(&mut self, cx: &mut Context<Self>) {
         let t = Theme::of(self.mode);
         if let Some(i) = &self.inputs {
-            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link, &i.lib_search, &i.folder_name, &i.link_text, &i.find_query] {
+            for e in [&i.search, &i.product, &i.audience, &i.point, &i.rename, &i.api_base, &i.api_token, &i.line, &i.export_name, &i.ref_link, &i.lib_search, &i.folder_name, &i.link_text, &i.find_query, &i.new_name, &i.ed_search, &i.text_item] {
                 e.update(cx, |input, cx| {
                     input.set_theme(&t);
                     cx.notify();
@@ -251,38 +282,165 @@ impl AicutApp {
 
     // ------------------------------------------------------------------ projects
 
+    /// 新建宣传片: asks for a name and a place, then opens the new project at 素材.
     pub fn new_project(&mut self, cx: &mut Context<Self>) {
         self.new_project_at(Step::Assets, cx);
     }
 
-    /// A new project opened at `step` (复刻热门视频 starts at 参考片).
+    /// Same, opening at `step` (复刻热门视频 starts at 参考片).
     pub fn new_project_at(&mut self, step: Step, cx: &mut Context<Self>) {
+        self.ask_new_project(AfterCreate::Open(step), cx);
+    }
+
+    pub fn ask_new_project(&mut self, then: AfterCreate, cx: &mut Context<Self>) {
+        let parent = self.store.projects_dir.clone();
+        let name = self.store.next_untitled_name_in(&parent);
+        self.np = NewProject { parent, then: Some(then), error: None, focus: true };
+        let input = self.inputs().new_name.clone();
+        input.update(cx, |i, cx| i.set_text_selected(name, cx));
+        self.open(crate::app::Overlay::NewProject, cx);
+    }
+
+    /// 新建宣传片 · 位置 「更改」.
+    pub fn choose_new_project_parent(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择放项目的位置".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(p) = paths.into_iter().next() {
+                    this.update(cx, |app, cx| {
+                        app.np.parent = p;
+                        app.np.error = None;
+                        app.np.focus = true;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 新建宣传片 · 「创建」.
+    pub fn create_from_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.overlay != crate::app::Overlay::NewProject {
+            return;
+        }
+        let name = self.inputs().new_name.read(cx).text().to_string();
+        let parent = self.np.parent.clone();
+        match self.store.create_project_in(&name, &parent) {
+            Ok(p) => {
+                // the place picked is where the next one goes too
+                if parent != self.store.projects_dir {
+                    self.store.set_projects_dir(&parent).ok();
+                }
+                let then = self.np.then.take();
+                self.overlay = crate::app::Overlay::None;
+                self.refresh_projects();
+                match then.unwrap_or(AfterCreate::Open(Step::Assets)) {
+                    AfterCreate::Lib(a) => crate::screens::library::run_proj_action(self, &a, Some(p.id.clone()), false, cx),
+                    AfterCreate::Open(step) => {
+                        self.set_project(p, cx);
+                        self.go(Page::Workflow(step), cx);
+                    }
+                }
+                cx.notify();
+            }
+            Err(e) => {
+                self.np.error = Some(format!("{e:#}"));
+                cx.notify();
+            }
+        }
+    }
+
+    /// A project made without asking (files dropped with no project open, CI): untitled, in the default place.
+    pub fn new_project_quick(&mut self, cx: &mut Context<Self>) -> bool {
         let name = self.store.next_untitled_name();
         match self.store.create_project(&name) {
             Ok(p) => {
+                let dir = self.store.project_dir(&p.id);
                 self.refresh_projects();
                 self.set_project(p, cx);
-                self.go(Page::Workflow(step), cx);
+                self.notify_user(format!("已新建项目「{name}」，保存在 {}", dir.display()), false, cx);
+                true
             }
-            Err(e) => self.notify_user(format!("新建项目失败：{e:#}"), true, cx),
+            Err(e) => {
+                self.notify_user(format!("新建项目失败：{e:#}"), true, cx);
+                false
+            }
         }
     }
 
     pub fn open_project(&mut self, id: &str, cx: &mut Context<Self>) {
         match self.store.load_project(id) {
-            Ok(mut p) => {
-                // An analysis interrupted by quitting starts over.
-                for a in p.assets.iter_mut() {
-                    if matches!(a.status, AssetStatus::Analyzing(_)) {
-                        a.status = AssetStatus::Queued;
-                    }
-                }
-                self.set_project(p, cx);
-                self.register_project_assets(cx);
-                self.go(Page::Workflow(Step::Assets), cx);
-                self.kick_analysis(cx);
-            }
+            Ok(p) => self.show_project(p, cx),
             Err(e) => self.notify_user(format!("打不开这个项目：{e:#}"), true, cx),
+        }
+    }
+
+    fn show_project(&mut self, mut p: Project, cx: &mut Context<Self>) {
+        // An analysis interrupted by quitting starts over.
+        for a in p.assets.iter_mut() {
+            if matches!(a.status, AssetStatus::Analyzing(_)) {
+                a.status = AssetStatus::Queued;
+            }
+        }
+        self.set_project(p, cx);
+        self.register_project_assets(cx);
+        self.refresh_projects();
+        self.go(Page::Workflow(Step::Assets), cx);
+        self.kick_analysis(cx);
+    }
+
+    /// A project card was clicked: open it, or say its folder is gone and offer to find it again.
+    pub fn open_or_find(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.projects.iter().find(|p| p.id == id).cloned() else { return };
+        if !s.missing {
+            self.open_project(id, cx);
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("找不到「{}」的项目文件夹", s.name),
+            Some(&format!("原来在 {}\n可能被移动、改了名、删掉了，或者在没插上的硬盘里。", s.dir.display())),
+            &["重新找到它…", "从列表移除", "取消"],
+            cx,
+        );
+        let id = id.to_string();
+        cx.spawn(async move |this, cx| match answer.await {
+            Ok(0) => {
+                this.update(cx, |app, cx| app.open_project_dialog(cx)).ok();
+            }
+            Ok(1) => {
+                this.update(cx, |app, cx| {
+                    app.store.remove_project(&id, false).ok();
+                    app.refresh_projects();
+                    cx.notify();
+                })
+                .ok();
+            }
+            _ => {}
+        })
+        .detach();
+    }
+
+    /// 打开项目: pick a project folder anywhere (one copied from another computer, a moved one…).
+    pub fn open_project_dialog(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("打开项目文件夹".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(p) = paths.into_iter().next() {
+                    this.update(cx, |app, cx| app.open_project_path(&p, cx)).ok();
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Open a project folder or .aicut file (打开项目, double-clicking a .aicut file, CI).
+    pub fn open_project_path(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        match self.store.open_project_path(path) {
+            Ok(p) => self.show_project(p, cx),
+            Err(e) => self.notify_user(format!("{e:#}"), true, cx),
         }
     }
 
@@ -331,48 +489,60 @@ impl AicutApp {
 
     fn commit_rename(&mut self, name: String, cx: &mut Context<Self>) {
         let Some(id) = self.renaming.take() else { return };
-        let name = name.trim().to_string();
-        if name.is_empty() {
+        if name.trim().is_empty() {
             cx.notify();
             return;
         }
-        if self.project.as_ref().is_some_and(|p| p.id == id) {
-            self.edit_project(cx, |p| p.name = name.clone());
-        } else if let Ok(mut p) = self.store.load_project(&id) {
-            p.name = name;
-            p.modified = Local::now();
-            if let Err(e) = self.store.save_project(&p) {
-                self.notify_user(format!("改名失败：{e:#}"), true, cx);
+        let open = self.project.as_ref().is_some_and(|p| p.id == id);
+        if open {
+            // nothing may hold files in the folder while it is renamed
+            self.stop_play(cx);
+            self.ed.decoders = Default::default();
+        }
+        match self.store.rename_project(&id, &name) {
+            Ok(p) => {
+                if open {
+                    self.project = Some(p);
+                }
             }
+            Err(e) => self.notify_user(format!("改名失败：{e:#}"), true, cx),
         }
         self.refresh_projects();
         cx.notify();
     }
 
     pub fn confirm_delete(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.projects.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_default();
+        let Some(s) = self.projects.iter().find(|p| p.id == id).cloned() else { return };
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("删除项目「{name}」？"),
-            Some("项目里的剪辑和设置会被删除，导入的原始素材文件不会动。"),
-            &["删除", "取消"],
+            &format!("删除项目「{}」？", s.name),
+            Some(&format!(
+                "「移到回收站」会把项目文件夹 {} 整个移到回收站（你放进去的文件也在里面，可以从回收站还原）。\n「只从列表移除」不动任何文件，以后可以用「打开项目」找回来。",
+                s.dir.display()
+            )),
+            &["移到回收站", "只从列表移除", "取消"],
             cx,
         );
         cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
-                this.update(cx, |app, cx| {
-                    if let Err(e) = app.store.delete_project(&id) {
-                        app.notify_user(format!("删除失败：{e:#}"), true, cx);
-                    }
-                    if app.project.as_ref().is_some_and(|p| p.id == id) {
-                        app.project = None;
-                        app.go(Page::Home(HomeTab::Projects), cx);
-                    }
-                    app.refresh_projects();
-                    cx.notify();
-                })
-                .ok();
-            }
+            let delete_files = match answer.await {
+                Ok(0) => true,
+                Ok(1) => false,
+                _ => return,
+            };
+            this.update(cx, |app, cx| {
+                if app.project.as_ref().is_some_and(|p| p.id == id) {
+                    app.stop_play(cx);
+                    app.ed.decoders = Default::default();
+                    app.project = None;
+                    app.go(Page::Home(HomeTab::Projects), cx);
+                }
+                if let Err(e) = app.store.remove_project(&id, delete_files) {
+                    app.notify_user(format!("删除失败：{e:#}"), true, cx);
+                }
+                app.refresh_projects();
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -395,8 +565,8 @@ impl AicutApp {
         if paths.is_empty() {
             return;
         }
-        if self.project.is_none() {
-            self.new_project(cx);
+        if self.project.is_none() && !self.new_project_quick(cx) {
+            return;
         }
         self.lib_import(paths, true, cx);
         self.go(Page::Workflow(Step::Assets), cx);
@@ -649,6 +819,15 @@ impl AicutApp {
 
     fn move_location_to(&mut self, loc: crate::core::store::Location, picked: std::path::PathBuf, cx: &mut Context<Self>) {
         use crate::core::store::Location;
+        if loc == Location::Projects {
+            // projects are folders of their own; this is only where new ones go
+            match self.store.set_projects_dir(&picked) {
+                Ok(()) => self.notify_user(format!("新项目会放在 {}", picked.display()), false, cx),
+                Err(e) => self.notify_user(format!("{e:#}"), true, cx),
+            }
+            cx.notify();
+            return;
+        }
         let current = self.store.dir(loc).to_path_buf();
         // a folder that already has things in it gets a subfolder named like the current one (D:\ → D:\素材库)
         let busy = picked.is_dir() && std::fs::read_dir(&picked).map(|mut d| d.next().is_some()).unwrap_or(false);

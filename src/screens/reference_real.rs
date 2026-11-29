@@ -4,6 +4,7 @@
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, ObjectFit, SharedString, Window};
 
 use crate::app::{AicutApp, Page, Step};
+use crate::ui::HoverFx as _;
 use crate::core::model::{Project, RefShot, Reference};
 use crate::core::reference as refops;
 use crate::screens::assets_real::input_box;
@@ -135,9 +136,9 @@ fn import_screen(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
                 .flex()
                 .gap(px(18.))
                 .text_size(px(12.))
-                .child(div().id("ref-back").cursor_pointer().text_color(t.text2).child("回到素材页").on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Assets), cx))))
+                .child(div().id("ref-back").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.text2).child("回到素材页").on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Assets), cx))))
                 .when(ready, |d| {
-                    d.child(div().id("ref-skip").cursor_pointer().text_color(t.accent).child("跳过这一步，直接生成初剪").on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))
+                    d.child(div().id("ref-skip").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("跳过这一步，直接生成初剪").on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))
                 }),
         )
 }
@@ -191,7 +192,7 @@ fn ref_player(app: &AicutApp, r: &Reference, t: &Theme, cx: &mut Context<AicutAp
                     div()
                         .id("ref-change")
                         .flex_none()
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .flex()
                         .items_center()
                         .gap(px(4.))
@@ -222,11 +223,11 @@ fn ref_player(app: &AicutApp, r: &Reference, t: &Theme, cx: &mut Context<AicutAp
                         .flex()
                         .items_center()
                         .gap(px(14.))
-                        .child(div().id("ref-prev").cursor_pointer().child(icon("skip_back", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_shot(this, -1, cx))))
+                        .child(div().id("ref-prev").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("skip_back", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_shot(this, -1, cx))))
                         .child(
                             div()
                                 .id("ref-play")
-                                .cursor_pointer()
+                                .cursor_pointer().hover_fx(6., t.hover_tint)
                                 .size(px(32.))
                                 .rounded_full()
                                 .bg(if can_play { t.accent } else { t.raised2 })
@@ -239,7 +240,7 @@ fn ref_player(app: &AicutApp, r: &Reference, t: &Theme, cx: &mut Context<AicutAp
                                     this.ref_toggle_play(cx)
                                 })),
                         )
-                        .child(div().id("ref-next").cursor_pointer().child(icon("skip_fwd", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_shot(this, 1, cx)))),
+                        .child(div().id("ref-next").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("skip_fwd", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_shot(this, 1, cx)))),
                 )
                 .child(div().w(px(90.)).flex().justify_end().child(hint(if can_play { "空格 播放" } else { "无预览视频" }, t))),
         )
@@ -369,7 +370,7 @@ fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Con
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .child(cv)
                 .child(div().text_size(px(12.)).truncate().child(c.label.clone()))
                 .child(div().text_size(px(12.)).text_color(t.text3).truncate().child(stem(&c.asset_name)))
@@ -449,14 +450,14 @@ fn ai_card(app: &AicutApp, p: &Project, shot: usize, d: f64, w: f32, t: &Theme, 
                 .child(
                     div()
                         .id("ai-adopt")
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if ready { t.accent } else { t.text3 })
                         .child("采用这一镜")
                         .on_click(cx.listener(|this, _, _, cx| this.ref_ai_adopt(cx))),
                 )
-                .child(div().id("ai-again").cursor_pointer().text_size(px(12.)).text_color(t.text3).child("重新生成").on_click(cx.listener(|this, _, window, cx| this.ref_ai_fill(window, cx))))
+                .child(div().id("ai-again").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.text3).child("重新生成").on_click(cx.listener(|this, _, window, cx| this.ref_ai_fill(window, cx))))
         }
         // generating for this shot
         Some(j) if j.shot == shot => col
@@ -467,7 +468,7 @@ fn ai_card(app: &AicutApp, p: &Project, shot: usize, d: f64, w: f32, t: &Theme, 
                     .child(div().w(px(w - 24.)).h(px(4.)).rounded(px(2.)).bg(t.raised2).child(div().h_full().w(gpui::relative(j.progress.max(0.03))).rounded(px(2.)).bg(t.accent))),
             )
             .child(div().text_size(px(12.)).truncate().child(if j.credits > 0 { format!("约 {} 积分", j.credits) } else { "已提交".to_string() }))
-            .child(div().id("ai-cancel").cursor_pointer().text_size(px(12.)).text_color(t.text2).child("取消").on_click(cx.listener(|this, _, _, cx| this.ref_ai_cancel(cx)))),
+            .child(div().id("ai-cancel").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.text2).child("取消").on_click(cx.listener(|this, _, _, cx| this.ref_ai_cancel(cx)))),
         // busy with another shot
         Some(j) if j.running() => col
             .child(frame.child(icon("sparkles", 18., t.text3)).child(div().text_size(px(12.)).text_color(t.text3).child("AI 补一镜")))
@@ -476,7 +477,7 @@ fn ai_card(app: &AicutApp, p: &Project, shot: usize, d: f64, w: f32, t: &Theme, 
             .child(
                 div()
                     .id("ai-fill")
-                    .cursor_pointer()
+                    .cursor_pointer().hover_fx(6., t.hover_tint)
                     .child(frame.child(icon("sparkles", 18., t.accent)).child(div().text_size(px(12.)).text_color(t.accent).child("AI 补一镜")))
                     .on_click(cx.listener(|this, _, window, cx| this.ref_ai_fill(window, cx))),
             )
@@ -587,7 +588,7 @@ fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut Co
                         .child(
                             div()
                                 .id("ref-rematch")
-                                .cursor_pointer()
+                                .cursor_pointer().hover_fx(6., t.hover_tint)
                                 .flex()
                                 .justify_center()
                                 .gap(px(4.))
@@ -633,7 +634,7 @@ fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &
             .top_0()
             .w(px(width))
             .h(px(26.))
-            .cursor_pointer()
+            .cursor_pointer().hover_fx(6., t.hover_tint)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 let Some(r) = this.project.as_ref().and_then(|p| p.reference.clone()) else { return };
                 let t = x_to_time(this, &r, f32::from(e.position.x));
@@ -644,7 +645,7 @@ fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &
         let w = (x(b) - x(a) - 2.).max(4.);
         let tile = h * 9. / 16.;
         let n = (w / tile).ceil().max(1.) as usize;
-        let mut s = div().id(id).absolute().left(px(x(a) + 1.)).top(px(top)).w(px(w)).h(px(h)).flex().rounded(px(6.)).overflow_hidden().cursor_pointer().bg(t.raised2);
+        let mut s = div().id(id).absolute().left(px(x(a) + 1.)).top(px(top)).w(px(w)).h(px(h)).flex().rounded(px(6.)).overflow_hidden().cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).bg(t.raised2);
         if let Some(th) = thumb {
             for _ in 0..n {
                 s = s.child(img(th.clone()).w(px(tile)).h(px(h)).flex_none().object_fit(ObjectFit::Cover));
@@ -690,7 +691,7 @@ fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &
                         .justify_center()
                         .gap(px(6.))
                         .overflow_hidden()
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .text_size(px(12.))
                         .text_color(t.amber)
                         .child(icon("alert", 14., t.amber))

@@ -10,6 +10,7 @@ use chrono::Local;
 use gpui::{div, img, prelude::*, px, relative, Context, Div, FontWeight, MouseButton, ObjectFit, PathPromptOptions, Window};
 
 use crate::app::{AicutApp, Page, Step};
+use crate::ui::HoverFx as _;
 use crate::core::model::{friendly_time, ExportRecord};
 use crate::core::render::{self, ExportOptions, ExportResult, Resolution};
 use crate::screens::assets_real::input_box;
@@ -56,7 +57,11 @@ fn human_size(b: u64) -> String {
 
 impl AicutApp {
     pub fn export_dir(&self) -> PathBuf {
-        self.settings.export_dir.clone().unwrap_or_else(|| self.store.default_export_dir())
+        // by default next to the project, in its own folder
+        self.settings.export_dir.clone().unwrap_or_else(|| match &self.project {
+            Some(p) => self.store.project_dir(&p.id).join("导出"),
+            None => self.store.default_export_dir(),
+        })
     }
 
     pub fn open_export(&mut self, cx: &mut Context<Self>) {
@@ -172,7 +177,7 @@ fn toggle_row(id: &'static str, on: bool, title: &'static str, note: String, t: 
         .flex()
         .items_center()
         .gap(px(8.))
-        .cursor_pointer()
+        .cursor_pointer().hover_fx(6., t.hover_tint)
         .child(b)
         .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(title))
         .child(hint(note, t))
@@ -191,7 +196,7 @@ fn chips<T: Copy + PartialEq + 'static>(items: &[(T, String)], cur: T, t: &Theme
                 .flex()
                 .items_center()
                 .rounded(px(7.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(12.))
                 .bg(if on { t.accent_soft } else { t.pop_ctl })
                 .text_color(if on { t.accent } else { t.text2 })
@@ -229,7 +234,7 @@ fn history(app: &AicutApp, t: &Theme) -> Div {
                         .child(div().text_size(px(12.)).truncate().child(r.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))
                         .child(hint(format!("{} · {} · {}{}", r.spec, human_size(r.size_bytes), friendly_time(&r.time), if exists { "" } else { " · 文件已不在" }), t)),
                 )
-                .when(exists, |d| d.child(div().id(("hist-open", i)).cursor_pointer().text_size(px(12.)).text_color(t.accent).child("打开").on_click(move |_, _, cx| cx.open_with_system(&open)))),
+                .when(exists, |d| d.child(div().id(("hist-open", i)).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.accent).child("打开").on_click(move |_, _, cx| cx.open_with_system(&open)))),
         );
     }
     col
@@ -524,7 +529,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                 .border_b_1()
                 .border_color(t.pop_line)
                 .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("导出"))
-                .child(div().id("ex-x").cursor_pointer().child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Editor), cx)))),
+                .child(div().id("ex-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Editor), cx)))),
         )
         .child(body);
     div()

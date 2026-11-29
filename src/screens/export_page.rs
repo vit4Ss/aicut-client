@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui::{div, prelude::*, px, relative, Context, Div, FontWeight, MouseButton, ObjectFit};
 
 use crate::app::{AicutApp, Page, Step};
+use crate::ui::HoverFx as _;
 use crate::assets::image;
 use crate::theme::Theme;
 use crate::ui::{button, hint, icon, BtnKind, BtnSize};
@@ -258,7 +259,7 @@ fn settings_modal(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div 
         .rounded(px(10.))
         .border_1()
         .border_color(t.pop_line)
-        .cursor_pointer()
+        .cursor_pointer().hover_fx(6., t.hover_tint)
         .on_click(cx.listener(|this, _, _, cx| {
             this.export.backup_checked = !this.export.backup_checked;
             cx.notify();
@@ -288,7 +289,7 @@ fn settings_modal(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div 
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
+            .cursor_pointer().hover_fx(6., t.hover_tint)
             .on_click(cx.listener(move |this, _, _, cx| {
                 f(this);
                 cx.notify();
@@ -615,7 +616,7 @@ pub fn render(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .child(
                     div()
                         .id("ex-x")
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Workflow(Step::Editor), cx)))
                         .child(icon("x", 18., t.text3)),
                 ),

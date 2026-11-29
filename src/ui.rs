@@ -94,41 +94,147 @@ pub fn button(
     el.child(label.into()).hover_fx(radius, if kind == BtnKind::Primary { gpui::rgba(0xffffff26) } else { t.hover_tint })
 }
 
-thread_local! {
-    /// Which elements are under the pointer (by element id), for HoverFx.
-    static HOVERED: std::cell::RefCell<std::collections::HashMap<gpui::ElementId, bool>> = Default::default();
+struct HoverAnim {
+    on: bool,
+    at: std::time::Instant,
+    /// Progress when the pointer last arrived or left, so a quick in-out reverses smoothly.
+    from: f32,
 }
 
-/// Animated hover. GPUI's own `.hover()` styles switch at once; this lays a soft highlight over the element that
-/// fades in when the pointer arrives and out when it leaves (180 ms). Needs an element id.
+thread_local! {
+    /// Hover state of the elements that animate it, by element id.
+    static HOVER: std::cell::RefCell<std::collections::HashMap<ElementId, HoverAnim>> = Default::default();
+}
+
+const HOVER_MS: f32 = 160.;
+
+/// How far the element's hover animation is: 0 resting, 1 fully hovered (eased), and whether it is still moving.
+pub fn hover_progress(key: &ElementId) -> (f32, bool) {
+    HOVER.with(|m| match m.borrow().get(key) {
+        None => (0., false),
+        Some(h) => {
+            let k = (h.at.elapsed().as_secs_f32() * 1000. / HOVER_MS).min(1.);
+            let eased = 1. - (1. - k).powi(3);
+            let target = if h.on { 1. } else { 0. };
+            (h.from + (target - h.from) * eased, k < 1.)
+        }
+    })
+}
+
+/// Records a hover change; false when nothing changed.
+fn set_hovered(key: &ElementId, on: bool) -> bool {
+    let (now, _) = hover_progress(key);
+    HOVER.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.get(key).is_some_and(|h| h.on == on) || (!on && !m.contains_key(key)) {
+            return false;
+        }
+        m.insert(key.clone(), HoverAnim { on, at: std::time::Instant::now(), from: now });
+        true
+    })
+}
+
+fn is_hovered(key: &ElementId) -> bool {
+    HOVER.with(|m| m.borrow().get(key).is_some_and(|h| h.on))
+}
+
+/// Animated hover (GPUI's own `.hover()` styles switch at once). Needs an element id; one per element.
 pub trait HoverFx: Sized {
-    fn hover_fx(self, radius: f32, tint: gpui::Rgba) -> Self;
+    /// Builds the element with its hover progress `p` (0 resting … 1 hovered, eased over 160 ms) so any style
+    /// can follow the pointer: colour, lift, shadow, zoom.
+    fn hover_anim(self, f: impl FnOnce(Self, f32) -> Self) -> Self;
+
+    /// A soft highlight over the element that fades in and out with the pointer.
+    fn hover_fx(self, radius: f32, tint: gpui::Rgba) -> Self {
+        self.hover_anim(move |el, p| el.hover_overlay(radius, tint, p))
+    }
+
+    /// A card that lifts toward the pointer: rises 3 px, casts a shadow and gets a ring (`ring` colour).
+    fn hover_lift(self, radius: f32, ring: gpui::Rgba) -> Self {
+        self.hover_anim(move |el, p| el.lift_by(radius, ring, p))
+    }
+
+    fn hover_overlay(self, radius: f32, tint: gpui::Rgba, p: f32) -> Self;
+    fn lift_by(self, radius: f32, ring: gpui::Rgba, p: f32) -> Self;
 }
 
 impl HoverFx for Stateful<Div> {
-    fn hover_fx(mut self, radius: f32, tint: gpui::Rgba) -> Self {
-        use gpui::{Animation, AnimationExt as _};
-        let Some(key) = self.interactivity().element_id.clone() else { return self };
-        let state = HOVERED.with(|m| m.borrow().get(&key).copied());
+    fn hover_anim(mut self, f: impl FnOnce(Self, f32) -> Self) -> Self {
+        let Some(key) = self.interactivity().element_id.clone() else { return f(self, 0.) };
+        let (p, moving) = hover_progress(&key);
         let k = key.clone();
-        self = self.relative().on_hover(move |h, window, _| {
-            let changed = HOVERED.with(|m| m.borrow_mut().insert(k.clone(), *h)) != Some(*h);
-            if changed {
+        if self.style().position.is_none() {
+            self = self.relative(); // the overlays below are placed against it
+        }
+        self = self.on_hover(move |h, window, _| {
+            if set_hovered(&k, *h) {
                 window.refresh();
             }
         });
-        if let Some(on) = state {
-            let anim = gpui::ElementId::Name(format!("hfx:{key:?}:{}", on as u8).into());
+        self = f(self, p);
+        if moving || p > 0. {
+            // Keeps frames coming while it animates, and lets go when the pointer is no longer there (an element
+            // can disappear under the pointer, e.g. after a click, and come back later).
             self = self.child(
-                div().absolute().top_0().left_0().size_full().rounded(px(radius)).bg(tint).with_animation(
-                    anim,
-                    Animation::new(std::time::Duration::from_millis(180)).with_easing(gpui::ease_in_out),
-                    move |d, t| d.opacity(if on { t } else { 1. - t }),
-                ),
+                gpui::canvas(
+                    move |bounds, window, _| {
+                        if is_hovered(&key) && !bounds.contains(&window.mouse_position()) {
+                            set_hovered(&key, false);
+                            window.request_animation_frame();
+                        } else if moving {
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
             );
         }
         self
     }
+
+    fn hover_overlay(self, radius: f32, tint: gpui::Rgba, p: f32) -> Self {
+        if p <= 0. {
+            return self;
+        }
+        let tint = gpui::Rgba { a: tint.a * p, ..tint };
+        self.child(div().absolute().top_0().left_0().size_full().rounded(px(radius)).bg(tint))
+    }
+
+    fn lift_by(mut self, radius: f32, ring: gpui::Rgba, p: f32) -> Self {
+        if self.style().position != Some(gpui::Position::Absolute) {
+            self = self.relative().top(px(-3. * p));
+        }
+        let el = self.rounded(px(radius));
+        if p <= 0. {
+            return el;
+        }
+        el.shadow(vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., 0.30 * p),
+            offset: gpui::point(px(0.), px(10. * p)),
+            blur_radius: px(26. * p),
+            spread_radius: px(-6.),
+        }])
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded(px(radius))
+                .border_2()
+                .border_color(gpui::Rgba { a: ring.a * p, ..ring }),
+        )
+    }
+}
+
+/// Mixes `a` toward `b` by `p` (0 = a, 1 = b).
+pub fn mix(a: Rgba, b: Rgba, p: f32) -> Rgba {
+    let p = p.clamp(0., 1.);
+    Rgba { r: a.r + (b.r - a.r) * p, g: a.g + (b.g - a.g) * p, b: a.b + (b.b - a.b) * p, a: a.a + (b.a - a.a) * p }
 }
 
 fn lighten(c: Rgba) -> Rgba {

@@ -104,7 +104,7 @@ fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div 
             .child(
                 div()
                     .id(("ed-hit-add", i))
-                    .cursor_pointer()
+                    .cursor_pointer().hover_fx(6., t.hover_tint)
                     .text_color(t.accent)
                     .child("+ 加入")
                     .on_click(cx.listener(move |this, _, _, cx| this.ed_use_hit(i, false, cx))),
@@ -113,7 +113,7 @@ fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div 
                 d.child(
                     div()
                         .id(("ed-hit-rep", i))
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .text_color(t.text2)
                         .child("替换")
                         .on_click(cx.listener(move |this, _, _, cx| this.ed_use_hit(i, true, cx))),
@@ -165,7 +165,7 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
                 .child(
                     div()
                         .id(gpui::SharedString::from(format!("add-{}", s.id)))
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .text_color(t.accent)
                         .child("+ 加入")
                         .on_click(cx.listener(move |this, _, _, cx| this.add_segment(aid1.clone(), st, en, cx))),
@@ -174,7 +174,7 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
                     d.child(
                         div()
                             .id(gpui::SharedString::from(format!("rep-{}", s.id)))
-                            .cursor_pointer()
+                            .cursor_pointer().hover_fx(6., t.hover_tint)
                             .text_color(t.text2)
                             .child("替换")
                             .on_click(cx.listener(move |this, _, _, cx| this.replace_selected(aid2.clone(), st, en, cx))),
@@ -222,7 +222,7 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
                             .items_center()
                             .rounded(px(6.))
                             .text_size(px(12.))
-                            .cursor_pointer()
+                            .cursor_pointer().hover_fx(6., t.hover_tint)
                             .bg(if on { t.accent } else { t.raised })
                             .text_color(if on { gpui::rgb(0xffffff).into() } else { t.text2 })
                             .child(label)
@@ -244,7 +244,7 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
                         .child(
                             div()
                                 .id("ed-import")
-                                .cursor_pointer()
+                                .cursor_pointer().hover_fx(6., t.hover_tint)
                                 .flex()
                                 .items_center()
                                 .gap(px(4.))
@@ -411,7 +411,7 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
                         .child(
                             div()
                                 .id("play")
-                                .cursor_pointer()
+                                .cursor_pointer().hover_fx(6., t.hover_tint)
                                 .size(px(32.))
                                 .rounded_full()
                                 .bg(t.accent)
@@ -446,7 +446,7 @@ fn player_pane(app: &AicutApp, p: &Project, top_h: f32, window: &Window, t: &The
                                 .items_center()
                                 .rounded(px(6.))
                                 .text_size(px(12.))
-                                .cursor_pointer()
+                                .cursor_pointer().hover_fx(6., t.hover_tint)
                                 .bg(if app.ed.safe_area { t.accent_soft } else { t.raised })
                                 .text_color(if app.ed.safe_area { t.text } else { t.text2 })
                                 .child("安全区")
@@ -504,7 +504,7 @@ fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
             .items_center()
             .rounded(px(5.))
             .bg(t.raised)
-            .cursor_pointer()
+            .cursor_pointer().hover_fx(6., t.hover_tint)
             .text_size(px(12.))
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| this.nudge_trim(which_in, delta, cx)))
@@ -737,7 +737,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
             .top_0()
             .w(px(width))
             .h(px(26.))
-            .cursor_pointer()
+            .cursor_pointer().hover_fx(6., t.hover_tint)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 let t = x_to_time(this, f32::from(e.position.x));
                 this.start_drag(Drag::Playhead, cx);
@@ -765,7 +765,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                     .gap(px(4.))
                     .rounded(px(5.))
                     .overflow_hidden()
-                    .cursor_pointer()
+                    .cursor_pointer().hover_fx(6., t.hover_tint)
                     .bg(t.raised)
                     .border_l_4()
                     .border_color(gpui::rgb(tint))
@@ -821,7 +821,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                 .gap(px(4.))
                 .rounded(px(5.))
                 .overflow_hidden()
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .bg(if over { t.amber_soft } else { t.raised })
                 .when(over, |d| d.border_1().border_color(t.amber))
                 .when(sel, |d| d.border_2().border_color(t.accent))
@@ -858,7 +858,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
             .rounded(px(6.))
             .overflow_hidden()
             .bg(t.raised)
-            .cursor_pointer()
+            .cursor_pointer().hover_fx(6., t.hover_tint)
             .when(moving, |d| d.opacity(0.35))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                 let how = if e.modifiers.shift { Pick::Range } else if e.modifiers.secondary() { Pick::Toggle } else { Pick::One };
@@ -961,7 +961,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
         );
     }
     // music
-    let link = |id: &'static str, text: &'static str| div().id(id).flex_none().cursor_pointer().text_color(t.accent).child(text);
+    let link = |id: &'static str, text: &'static str| div().id(id).flex_none().cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child(text);
     let lane = div().absolute().left(px(1.)).top(px(ym)).w(px((x(total) - 2.).max(240.))).h(px(hm)).px(px(8.)).flex().items_center().gap(px(10.)).rounded(px(5.)).text_size(px(12.));
     let lane = match tl.music.as_ref() {
         Some(m) => {
@@ -1063,7 +1063,7 @@ fn timeline_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                             .bg(t.amber_soft)
                             .text_size(px(12.))
                             .text_color(t.text)
-                            .cursor_pointer()
+                            .cursor_pointer().hover_fx(6., t.hover_tint)
                             .child(icon("sparkles", 12., t.amber))
                             .child(format!("AI 改了 {ai_n} 处，待你确认"))
                             .child(div().text_color(t.accent).child("全部保留"))
@@ -1275,7 +1275,7 @@ fn clip_tabs(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .id(("prop-tab", k))
                 .flex()
                 .items_center()
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(13.))
                 .text_color(if on { t.text } else { t.text3 })
                 .border_b_2()
@@ -1337,7 +1337,7 @@ fn look_stepper(id: &'static str, cur: f64, label: &'static str, t: &Theme, cx: 
             .justify_center()
             .rounded(px(6.))
             .bg(t.raised)
-            .cursor_pointer()
+            .cursor_pointer().hover_fx(6., t.hover_tint)
             .text_size(px(14.))
             .child(text)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1666,7 +1666,7 @@ fn subtitle_pane(app: &AicutApp, st: SubtitleStyle, t: &Theme, cx: &mut Context<
                 .flex()
                 .items_center()
                 .justify_between()
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(12.))
                 .child(div().flex().flex_col().gap(px(4.)).child("显示安全区").child(hint("抖音底部约 20% 是文案和购物车，右侧是点赞评论按钮；字幕和价格贴别放进去", t)))
                 .child(div().px(px(10.)).h(px(26.)).flex().items_center().rounded(px(6.)).bg(if app.ed.safe_area { t.accent } else { t.raised }).text_color(if app.ed.safe_area { gpui::rgb(0xffffff).into() } else { t.text2 }).child(if app.ed.safe_area { "开" } else { "关" }))

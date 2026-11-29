@@ -16,9 +16,24 @@ function WaitFor([scriptblock]$cond, [int]$seconds, [string]$what) {
   }
 }
 
-# 1. first install, silent, per user
-$p = Start-Process -FilePath $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/LOG=$work\install.log`"" -PassThru -Wait
+# 1. first install, silent, per user, with the folders a user would pick on the 选择文件夹 page
+$data = Join-Path $env:APPDATA 'AICut'
+Remove-Item (Join-Path $data 'install.ini') -ErrorAction SilentlyContinue
+if (Test-Path (Join-Path $data 'aicut.db')) { throw "this runner already has $data\aicut.db: not a first install" }
+$wantProjects = Join-Path $work '我的项目'
+$wantLibrary = Join-Path $work '素材 库'
+$p = Start-Process -FilePath $Installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/LOG=$work\install.log`" `"/PROJECTSDIR=$wantProjects`" `"/LIBRARYDIR=$wantLibrary`" /THEME=light" -PassThru -Wait
 if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
+# the choices wait in install.ini for AICut's first start
+$ini = Get-Content (Join-Path $data 'install.ini') -Encoding UTF8
+Write-Host "install.ini: $($ini -join ' | ')"
+foreach ($want in "projects=$wantProjects", "library=$wantLibrary", 'theme=light', 'auto_update=1') {
+  if ($ini -notcontains $want) { throw "install.ini lacks '$want'" }
+}
+if ((Get-ItemProperty 'HKCU:\Software\Classes\.aicut').'(default)' -ne 'AICut.Project') { throw '.aicut is not associated with AICut' }
+$open = (Get-ItemProperty 'HKCU:\Software\Classes\AICut.Project\shell\open\command').'(default)'
+Write-Host ".aicut opens with: $open"
+if ($open -notlike '*aicut.exe*%1*') { throw "odd open command: $open" }
 foreach ($f in 'aicut.exe', 'ffmpeg.exe', 'ffprobe.exe', 'unins000.exe') {
   if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
 }
@@ -59,5 +74,7 @@ Start-Sleep -Seconds 2
 $p = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
 WaitFor { -not (Test-Path (Join-Path $dir 'aicut.exe')) } 90 'uninstall'
 if (Test-Path $key) { throw 'uninstall key left behind' }
+if (Test-Path 'HKCU:\Software\Classes\AICut.Project') { throw '.aicut association left behind' }
+Remove-Item (Join-Path $data 'install.ini') -ErrorAction SilentlyContinue
 if (-not (Test-Path $env:AICUT_HOME)) { throw 'uninstall removed user data' }
 Write-Host 'uninstalled; user data kept'

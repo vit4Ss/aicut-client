@@ -178,6 +178,18 @@ fn main() {
                         app.up.install_when_ready = all.iter().any(|x| x == "--update-install");
                         app.check_update(true, cx);
                     }
+                    // a project file double-clicked in Explorer (installer: .aicut opens with AICut)
+                    if let Some(f) = all.iter().skip(1).find(|a| !a.starts_with("--") && a.to_lowercase().ends_with(".aicut")) {
+                        app.open_project_path(std::path::Path::new(f), cx);
+                    }
+                    // `--open-project <folder>`: open a project folder (CI)
+                    if let Some(f) = all.iter().position(|x| x == "--open-project").and_then(|i| all.get(i + 1)) {
+                        app.open_project_path(std::path::Path::new(f), cx);
+                    }
+                    // `--new-project-dialog`: show 新建宣传片 (CI screenshot)
+                    if all.iter().any(|x| x == "--new-project-dialog") {
+                        app.new_project(cx);
+                    }
                     // `--open-latest [--generate]`: reopen the most recent project (and plan a first cut) — used by CI.
                     let flags: Vec<String> = std::env::args().collect();
                     if flags.iter().any(|f| f == "--open-latest") {

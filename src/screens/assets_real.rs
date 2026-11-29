@@ -71,7 +71,7 @@ fn file_list(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>)
                 .items_center()
                 .gap(px(6.))
                 .rounded(px(6.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .when(app.sel_asset.is_none(), |d| d.bg(t.raised))
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(px(12.))
@@ -134,13 +134,13 @@ fn file_list(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>)
             let mut acts = div().flex().gap(px(10.)).px(px(8.)).pb(px(4.)).text_size(px(12.));
             if matches!(a.status, AssetStatus::Error(_)) {
                 acts = acts.child(
-                    div().id("retry-asset").cursor_pointer().text_color(t.accent).child("重新分析").on_click(cx.listener(move |this, _, _, cx| this.retry_asset(&id_r, cx))),
+                    div().id("retry-asset").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("重新分析").on_click(cx.listener(move |this, _, _, cx| this.retry_asset(&id_r, cx))),
                 );
             }
             let path = a.path.clone();
             acts = acts
-                .child(div().id("open-asset").cursor_pointer().text_color(t.accent).child("打开原文件").on_click(move |_, _, cx| cx.open_with_system(&path)))
-                .child(div().id("remove-asset").cursor_pointer().text_color(t.text3).child("移除").on_click(cx.listener(move |this, _, _, cx| this.remove_asset(&id_x, cx))));
+                .child(div().id("open-asset").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("打开原文件").on_click(move |_, _, cx| cx.open_with_system(&path)))
+                .child(div().id("remove-asset").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.text3).child("移除").on_click(cx.listener(move |this, _, _, cx| this.remove_asset(&id_x, cx))));
             rows = rows.child(acts);
             if let AssetStatus::Error(e) = &a.status {
                 rows = rows.child(div().px(px(8.)).pb(px(6.)).text_size(px(12.)).text_color(t.amber).child(e.clone()));
@@ -210,7 +210,7 @@ fn asset_tabs(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>
                 .id(("asset-tab", i))
                 .pb(px(10.))
                 .text_size(px(13.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .border_b_2()
                 .border_color(if on { t.accent } else { gpui::transparent_black().into() })
                 .text_color(if on { t.text } else { t.text3 })
@@ -231,7 +231,7 @@ fn asset_tabs(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>
             .gap(px(4.))
             .text_size(px(12.))
             .text_color(t.accent)
-            .cursor_pointer()
+            .cursor_pointer().hover_fx(6., t.hover_tint)
             .child(icon("search", 13., t.accent))
             .child("去素材库按提示词找片段")
             .on_click(cx.listener(|this, _, _, cx| this.go_library(cx))),
@@ -279,7 +279,7 @@ fn extracts_body(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .cursor_pointer()
+                    .cursor_pointer().hover_fx(6., t.hover_tint)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.sel_segment = sid.clone();
                         cx.notify();
@@ -292,7 +292,7 @@ fn extracts_body(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
                             .items_center()
                             .justify_between()
                             .child(hint(format!("{} · {}–{}", a.map(|a| short_name(&a.name)).unwrap_or_default(), fmt_sec(x.start), fmt_sec(x.end)), t).truncate())
-                            .child(div().id(gpui::SharedString::from(format!("x-rm-{}", x.id))).cursor_pointer().child(icon("x", 12., t.text3)).on_click(cx.listener(move |this, _, _, cx| {
+                            .child(div().id(gpui::SharedString::from(format!("x-rm-{}", x.id))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 12., t.text3)).on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.remove_extract(&xid, cx)
                             }))),
@@ -337,7 +337,7 @@ fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &m
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.sel_segment = Some(sid.clone());
                     cx.notify();
@@ -456,7 +456,7 @@ fn chip_toggle(id: String, text: &str, on: bool, t: &Theme) -> gpui::Stateful<Di
         .flex()
         .items_center()
         .rounded(px(6.))
-        .cursor_pointer()
+        .cursor_pointer().hover_fx(6., t.hover_tint)
         .text_size(px(12.))
         .bg(if on { t.accent_soft } else { t.raised })
         .text_color(if on { t.accent } else { t.text2 })
@@ -483,7 +483,7 @@ fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut 
                 .child(
                     div()
                         .id(("rm-point", i))
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .child(icon("x", 12., t.text3))
                         .on_click(cx.listener(move |this, _, _, cx| this.edit_project(cx, |p| {
                             if i < p.brief.selling_points.len() {
@@ -636,7 +636,7 @@ fn timeline(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>) 
                 .items_center()
                 .rounded(px(5.))
                 .overflow_hidden()
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(12.))
                 .bg(if on { t.accent } else { t.raised })
                 .text_color(if on { gpui::rgb(0xffffff) } else { t.text2 })

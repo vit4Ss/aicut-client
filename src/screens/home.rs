@@ -150,11 +150,12 @@ fn start_card(
     primary: bool,
     t: &Theme,
 ) -> gpui::Stateful<Div> {
-    let (bg, fg, sub_c, tile): (Rgba, Rgba, Rgba, Rgba) = if primary {
-        (t.accent, gpui::rgb(0xffffff), gpui::rgba(0xffffffd1), gpui::rgba(0xffffff2e))
+    let (bg, bg_hover, fg, sub_c, tile): (Rgba, Rgba, Rgba, Rgba, Rgba) = if primary {
+        (t.accent, crate::ui::mix(t.accent, gpui::rgb(0xffffff), 0.10), gpui::rgb(0xffffff), gpui::rgba(0xffffffd1), gpui::rgba(0xffffff2e))
     } else {
-        (t.panel, t.text, t.text2, t.raised)
+        (t.panel, t.raised, t.text, t.text2, t.raised)
     };
+    let ring = if primary { gpui::rgba(0xffffff59) } else { Rgba { a: 0.55, ..t.accent } };
     div()
         .id(id)
         .flex_1()
@@ -164,49 +165,80 @@ fn start_card(
         .flex()
         .items_center()
         .gap(px(20.))
-        .bg(bg)
         .cursor_pointer()
-        .child(
-            div()
-                .size(px(56.))
-                .flex_none()
-                .rounded(px(14.))
-                .bg(tile)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(icon_name, 26., fg)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(div().text_size(px(19.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title))
-                .child(div().text_size(px(13.)).text_color(sub_c).child(sub)),
-        )
+        .hover_anim(move |d, p| {
+            d.bg(crate::ui::mix(bg, bg_hover, p))
+                .lift_by(14., ring, p)
+                .child(
+                    div()
+                        .size(px(56.))
+                        .flex_none()
+                        .rounded(px(14.))
+                        .bg(tile)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(icon_name, 26., fg).with_transformation(gpui::Transformation::scale(gpui::size(1. + 0.14 * p, 1. + 0.14 * p)))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(div().text_size(px(19.)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title))
+                        .child(div().text_size(px(13.)).text_color(sub_c).child(sub)),
+                )
+                // an arrow slides in from the left as the pointer arrives
+                .child(div().flex_none().w(px(22.)).pl(px(8. * (1. - p))).opacity(p).child(icon("chev_right", 20., fg)))
+        })
 }
 
 /// One project card. `None` summary = the built-in demo project.
 pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f32>, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
     let id = s.map(|s| s.id.clone()).unwrap_or_else(|| "demo".into());
+    let key = gpui::ElementId::Name(format!("proj-open-{id}").into());
+    let (p, _) = crate::ui::hover_progress(&key);
+    // the picture zooms in a little under the pointer
+    let zoom = |e: gpui::AnyElement| div().absolute().top(px(-8. * p)).bottom(px(-8. * p)).left(px(-6. * p)).right(px(-6. * p)).child(e);
     let mut cover = div().relative().h(px(300.)).rounded(px(10.)).overflow_hidden().bg(t.raised);
     let (name, meta, tag) = match s {
         Some(s) => {
             if let Some(c) = &s.cover {
-                cover = cover.child(img(c.clone()).size_full().object_fit(ObjectFit::Cover));
+                cover = cover.child(zoom(img(c.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element()));
             } else {
-                cover = cover.child(div().size_full().flex().items_center().justify_center().child(icon("film", 28., t.text3)));
+                cover = cover.child(div().size_full().flex().items_center().justify_center().child(icon("film", 28. + 4. * p, crate::ui::mix(t.text3, t.text2, p))));
             }
             let tag = if s.duration > 0. { "已有初剪" } else if s.asset_count > 0 { "素材已导入" } else { "空项目" };
-            (s.name.clone(), format!("{} · {} 个素材 · {}", s.aspect.label(), s.asset_count, friendly_time(&s.modified)), tag)
+            let meta = if s.missing { format!("原来在 {}", s.dir.display()) } else { format!("{} · {} 个素材 · {}", s.aspect.label(), s.asset_count, friendly_time(&s.modified)) };
+            (s.name.clone(), meta, tag)
         }
         None => {
-            cover = cover.child(image("pack_v.jpg").size_full().object_fit(ObjectFit::Cover));
+            cover = cover.child(zoom(image("pack_v.jpg").size_full().object_fit(ObjectFit::Cover).into_any_element()));
             ("示例项目 · RIDGE 随行咖啡套装".to_string(), "看看完整流程做出来的效果".to_string(), "示例")
         }
     };
     cover = cover.child(badge(tag).absolute().top(px(8.)).left(px(8.)));
+    let missing = s.is_some_and(|s| s.missing);
+    if missing {
+        cover = cover.child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(gpui::rgba(0x000000a6))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .text_color(gpui::rgb(0xffffff))
+                .text_size(px(12.))
+                .child(icon("alert", 22., t.amber))
+                .child("找不到项目文件夹")
+                .child(div().text_color(gpui::rgba(0xffffffb3)).child("点一下重新找到它")),
+        );
+    }
     if let Some(s) = s {
         if s.duration > 0. {
             cover = cover.child(badge(fmt_duration(s.duration)).absolute().bottom(px(8.)).right(px(8.)));
@@ -216,7 +248,7 @@ pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f3
     let title: Div = if renaming {
         crate::screens::assets_real::input_box(&app.inputs().rename, 30., window, cx, t)
     } else {
-        div().font_weight(FontWeight::MEDIUM).text_size(px(14.)).truncate().child(name)
+        div().font_weight(FontWeight::MEDIUM).text_size(px(14.)).truncate().text_color(crate::ui::mix(t.text, t.accent, p)).child(name)
     };
     let open_id = id.clone();
     let mut card = div()
@@ -227,13 +259,15 @@ pub fn project_card(app: &AicutApp, s: Option<&ProjectSummary>, width: Option<f3
         .gap(px(7.))
         .child(
             div()
-                .id(gpui::SharedString::from(format!("proj-open-{id}")))
+                .id(key)
+                .rounded(px(10.))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .hover_lift(10., Rgba { a: 0.6, ..t.accent })
+                .on_click(cx.listener(move |this, _, window, cx| {
                     if open_id == "demo" {
                         this.open_demo(Step::Editor, cx)
                     } else {
-                        this.open_project(&open_id, cx)
+                        this.open_or_find(&open_id, window, cx)
                     }
                 }))
                 .child(cover),
@@ -296,6 +330,20 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
                                 .child(hint(format!("{count} 个"), t)),
                         )
                         .child(
+                            div().flex().items_center().gap(px(18.)).child(
+                                div()
+                                    .id("home-open-project")
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .text_size(px(12.))
+                                    .text_color(t.text2)
+                                    .cursor_pointer()
+                                    .hover_anim(|d, p| d.text_color(crate::ui::mix(t.text2, t.text, p)))
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_project_dialog(cx)))
+                                    .child(icon("folder_open", 14., t.text2))
+                                    .child("打开项目"),
+                            ).child(
                             div()
                                 .id("all-projects")
                                 .flex()
@@ -304,47 +352,41 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
                                 .text_size(px(12.))
                                 .text_color(t.text2)
                                 .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Projects), cx)))
-                                .child("全部项目")
-                                .child(icon("chev_right", 14., t.text2)),
+                                .hover_anim(|d, p| {
+                                    d.text_color(crate::ui::mix(t.text2, t.text, p))
+                                        .child("全部项目")
+                                        .child(div().pl(px(3. * p)).child(icon("chev_right", 14., crate::ui::mix(t.text2, t.text, p))))
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Projects), cx))),
+                            ),
                         ),
                 )
                 .child(grid),
         )
 }
 
-/// 我的项目: every saved project with open / rename / delete.
+/// 我的项目: the projects this computer knows (each one a folder anywhere), with open / rename / delete.
 fn projects_page(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let mut grid = div().flex().flex_wrap().gap(px(16.));
+    let link = |id: gpui::SharedString, text: &'static str, color: Rgba| {
+        div().id(id).cursor_pointer().text_color(color).hover_anim(move |d, p| d.text_color(crate::ui::mix(color, t.text, p * 0.6))).child(text)
+    };
+    let mut grid = div().flex().flex_wrap().gap(px(18.));
     for s in &app.projects {
-        let (rid, did) = (s.id.clone(), s.id.clone());
-        grid = grid.child(
-            project_card(app, Some(s), Some(184.), window, t, cx).child(
-                div()
-                    .flex()
-                    .gap(px(14.))
-                    .text_size(px(12.))
-                    .child(
-                        div()
-                            .id(gpui::SharedString::from(format!("rename-{rid}")))
-                            .cursor_pointer()
-                            .text_color(t.accent)
-                            .child("重命名")
-                            .on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rid, window, cx))),
-                    )
-                    .child(
-                        div()
-                            .id(gpui::SharedString::from(format!("delete-{did}")))
-                            .cursor_pointer()
-                            .text_color(t.text3)
-                            .child("删除")
-                            .on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(did.clone(), window, cx))),
-                    ),
-            ),
+        let (rid, did, dir) = (s.id.clone(), s.id.clone(), s.dir.clone());
+        let mut actions = div().flex().gap(px(14.)).text_size(px(12.));
+        if !s.missing {
+            actions = actions
+                .child(link(format!("rename-{rid}").into(), "重命名", t.accent).on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rid, window, cx))))
+                .child(link(format!("reveal-{}", s.id).into(), "打开文件夹", t.text2).on_click(move |_, _, cx| cx.open_with_system(&dir)));
+        }
+        actions = actions.child(
+            link(format!("delete-{did}").into(), if s.missing { "从列表移除" } else { "删除" }, t.text3)
+                .on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(did.clone(), window, cx))),
         );
+        let place = if s.missing { None } else { Some(hint(s.dir.display().to_string(), t).truncate()) };
+        grid = grid.child(project_card(app, Some(s), Some(184.), window, t, cx).children(place).child(actions));
     }
     grid = grid.child(project_card(app, None, Some(184.), window, t, cx));
-    let dir = app.store.projects_dir.clone();
     let page = div()
         .id("projects-page")
         .size_full()
@@ -357,30 +399,94 @@ fn projects_page(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
         .child(
             div()
                 .flex()
-                .items_center()
+                .items_start()
                 .justify_between()
+                .gap(px(24.))
                 .child(
                     div()
                         .flex()
-                        .items_end()
-                        .gap(px(12.))
-                        .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("我的项目"))
-                        .child(hint(format!("{} 个", app.projects.len()), t)),
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_end()
+                                .gap(px(12.))
+                                .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("我的项目"))
+                                .child(hint(format!("{} 个", app.projects.len()), t)),
+                        )
+                        .child(hint("每个项目是一个文件夹，放在哪里都可以。拷到别的电脑上，用「打开项目」就能接着剪。", t)),
                 )
                 .child(
                     div()
                         .flex()
+                        .flex_none()
                         .gap(px(8.))
-                        .child(button("open-projects-dir", "打开项目文件夹", Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t).on_click(move |_, _, cx| {
-                            std::fs::create_dir_all(&dir).ok();
-                            cx.open_with_system(&dir)
-                        }))
+                        .child(button("open-project", "打开项目", Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open_project_dialog(cx))))
                         .child(button("new-proj", "新建宣传片", Some("plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.new_project(cx)))),
                 ),
         )
-        .child(hint(format!("项目保存在 {}", app.store.projects_dir.display()), t))
         .child(grid);
     div().flex_1().min_w_0().child(page)
+}
+
+/// 新建宣传片: the project's name and the folder its own folder goes in (like saving a new document).
+pub fn new_project_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    let name = app.inputs().new_name.read(cx).text().trim().to_string();
+    let folder = app.np.parent.join(if name.is_empty() { "…" } else { name.as_str() });
+    let field = |label: &'static str, body: Div| div().flex().flex_col().gap(px(8.)).child(crate::ui::label(label, t)).child(body);
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(field("项目名称", crate::screens::assets_real::input_box(&app.inputs().new_name, 38., window, cx, t)))
+        .child(field(
+            "保存位置",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(38.))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(px(8.))
+                        .bg(t.raised)
+                        .text_size(px(13.))
+                        .child(icon("folder_open", 15., t.text3))
+                        .child(div().min_w_0().truncate().child(app.np.parent.display().to_string())),
+                )
+                .child(button("np-parent", "更改…", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.choose_new_project_parent(cx)))),
+        ))
+        .child(
+            div()
+                .p(px(12.))
+                .rounded(px(8.))
+                .bg(t.accent_soft)
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .text_size(px(12.))
+                .text_color(t.text2)
+                .child(icon("folder_open", 15., t.accent))
+                .child(div().flex_1().min_w_0().child(format!("会新建文件夹 {}，项目文件、配音、AI 补镜和导出的成片都放在里面。", folder.display()))),
+        );
+    if let Some(e) = &app.np.error {
+        body = body.child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.amber).child(icon("alert", 14., t.amber)).child(e.clone()));
+    }
+    let foot = div()
+        .w_full()
+        .flex()
+        .justify_end()
+        .gap(px(10.))
+        .child(button("np-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
+        .child(button("np-create", "创建", None, BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.create_from_dialog(cx))));
+    crate::screens::online::dialog("new-project", "新建宣传片", 520., body, foot, t, cx)
 }
 
 pub fn render(app: &AicutApp, tab: HomeTab, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {

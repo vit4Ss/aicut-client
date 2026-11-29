@@ -35,7 +35,7 @@ pub fn dialog(id: &'static str, title: &'static str, w: f32, body: Div, foot: Di
                 .border_b_1()
                 .border_color(t.pop_line)
                 .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().id("dlg-close").cursor_pointer().child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx)))),
+                .child(div().id("dlg-close").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx)))),
         )
         .child(div().flex_1().min_h_0().px(px(22.)).py(px(16.)).flex().flex_col().gap(px(14.)).child(body))
         .child(div().flex_none().px(px(22.)).py(px(14.)).border_t_1().border_color(t.pop_line).flex().items_center().gap(px(10.)).child(foot));
@@ -73,7 +73,7 @@ fn not_connected(t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .text_size(px(13.))
         .child(icon("alert", 16., t.amber))
         .child(div().flex_1().text_color(t.text2).child("链接导入和关键词搜索要通过 AICut 后端，还没有连接。"))
-        .child(div().id("go-settings").cursor_pointer().text_color(t.accent).child("去设置").on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::Ai), cx))))
+        .child(div().id("go-settings").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("去设置").on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::Ai), cx))))
 }
 
 fn fmt_count(n: i64) -> String {
@@ -149,7 +149,7 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
     // options
     let orig_price = app.price_of("original_quality").map(|p| format!("每条 {} 积分", p.round() as i64)).unwrap_or_else(|| "按条收积分".into());
     let opt = |id: &'static str, on: bool, title: &'static str, sub: String| {
-        div().id(id).flex().items_center().gap(px(8.)).cursor_pointer().child(radio(on, t)).child(div().text_size(px(13.)).child(title)).child(hint(sub, t))
+        div().id(id).flex().items_center().gap(px(8.)).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(radio(on, t)).child(div().text_size(px(13.)).child(title)).child(hint(sub, t))
     };
     body = body
         .child(
@@ -189,7 +189,7 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(13.))
                 .child(checkbox(m.into_project, 16., t))
                 .child(format!("同时加入当前项目「{}」", p.name))
@@ -234,7 +234,7 @@ fn chip_row(label: &'static str, opts: &[(&'static str, &'static str)], cur: &'s
                 .items_center()
                 .rounded(px(13.))
                 .text_size(px(12.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .when(on, |d| d.bg(t.accent_soft).text_color(t.accent))
                 .when(!on, |d| d.bg(t.pop_ctl).text_color(t.text2))
                 .child(*name)
@@ -263,7 +263,7 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .items_center()
                 .rounded(px(8.))
                 .text_size(px(13.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .when(on, |d| d.bg(t.pop_ctl).font_weight(FontWeight::SEMIBOLD))
                 .when(!on, |d| d.text_color(t.text2))
                 .child(name)
@@ -335,7 +335,7 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .flex()
                 .flex_col()
                 .gap(px(5.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .when(picked, |d| d.opacity(1.))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !have {
@@ -367,7 +367,7 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(13.))
                 .child(checkbox(f.into_project, 16., t))
                 .child(format!("同时加入「{}」", p.name))
@@ -476,7 +476,7 @@ pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
                 .items_center()
                 .rounded(px(7.))
                 .text_size(px(13.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .when(on, |d| d.bg(t.accent_soft).text_color(t.accent).font_weight(FontWeight::MEDIUM))
                 .when(!on, |d| d.text_color(t.text2))
                 .child(label)
@@ -530,15 +530,15 @@ pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
         };
         let id = x.id.clone();
         let action: Option<gpui::Stateful<Div>> = match &x.state {
-            TaskState::Queued | TaskState::Running(_) => Some(div().id(SharedString::from(format!("tc-{id}"))).cursor_pointer().text_color(t.accent).child("取消").on_click(cx.listener({
+            TaskState::Queued | TaskState::Running(_) => Some(div().id(SharedString::from(format!("tc-{id}"))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("取消").on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.cancel_task(&id, cx)
             }))),
-            TaskState::Failed(_) | TaskState::Canceled => Some(div().id(SharedString::from(format!("tr-{id}"))).cursor_pointer().text_color(t.accent).child("重试").on_click(cx.listener({
+            TaskState::Failed(_) | TaskState::Canceled => Some(div().id(SharedString::from(format!("tr-{id}"))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("重试").on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.retry_task(&id, cx)
             }))),
-            TaskState::Done if x.item.is_some() => Some(div().id(SharedString::from(format!("tv-{id}"))).cursor_pointer().text_color(t.accent).child("查看").on_click(cx.listener({
+            TaskState::Done if x.item.is_some() => Some(div().id(SharedString::from(format!("tv-{id}"))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("查看").on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.show_task_item(&id, cx)
             }))),
@@ -599,7 +599,7 @@ pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
                 .items_center()
                 .justify_between()
                 .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("任务中心"))
-                .child(div().id("tasks-close").cursor_pointer().child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx)))),
+                .child(div().id("tasks-close").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx)))),
         )
         .child(tabbar)
         .child(div().h(px(1.)).bg(t.pop_line))
@@ -625,6 +625,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
         .cursor_pointer()
         .hover_fx(7., t.hover_tint)
         .when(open, |d| d.bg(t.raised))
+        .occlude() // not part of the title bar drag area
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _, _, cx| {
             let just_closed = this.online.drawer_closed.take().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250));
@@ -653,6 +654,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                     .text_color(t.accent)
                     .cursor_pointer()
                     .hover_fx(7., t.hover_tint)
+                    .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::About), cx)))
                     .child(icon("download", 15., t.accent))
@@ -673,6 +675,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                     .text_color(t.text2)
                     .cursor_pointer()
                     .hover_fx(7., t.hover_tint)
+                    .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::About), cx)))
                     .child(icon("download", 15., t.text2))

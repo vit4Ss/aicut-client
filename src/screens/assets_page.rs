@@ -4,6 +4,7 @@
 use gpui::{div, prelude::*, px, Context, Div, FontWeight, ObjectFit};
 
 use crate::app::{AicutApp, Page, Step};
+use crate::ui::HoverFx as _;
 use crate::assets::image;
 use crate::screens::panels::{material_tabs, pane_header, playhead, prop_tabs, ruler, tool_icon, track_head, TRACK_HEAD};
 use crate::theme::{Theme, ThemeMode};
@@ -200,7 +201,7 @@ fn result_card(i: usize, sel: bool, t: &Theme, cx: &mut Context<AicutApp>) -> im
         .flex()
         .flex_col()
         .gap(px(5.))
-        .cursor_pointer()
+        .cursor_pointer().hover_fx(6., t.hover_tint)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.asset_sel = i;
             cx.notify();

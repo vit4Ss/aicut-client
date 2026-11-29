@@ -81,6 +81,8 @@ pub enum Overlay {
     Analyze,
     /// 按提示词出初剪.
     PromptCut,
+    /// 新建宣传片: name and place of the project folder.
+    NewProject,
 }
 
 pub struct AicutApp {
@@ -139,6 +141,8 @@ pub struct AicutApp {
     pub follow_system: bool,
     /// A folder is being moved (设置 · 更改).
     pub moving_location: bool,
+    /// 新建宣传片 dialog.
+    pub np: crate::project_ops::NewProject,
 }
 
 impl AicutApp {
@@ -164,6 +168,7 @@ impl AicutApp {
             up: Default::default(),
             follow_system: false,
             moving_location: false,
+            np: Default::default(),
             ed: Default::default(),
             xp: Default::default(),
             rf: Default::default(),
@@ -280,6 +285,8 @@ impl AicutApp {
                     .text_size(px(13.))
                     .text_color(color)
                     .cursor_pointer()
+                    .occlude() // a click here, not a title bar drag
+                    .hover_anim(move |d, p| if on { d } else { d.text_color(crate::ui::mix(color, t.text, p)).border_color(gpui::Rgba { a: 0.45 * p, ..t.accent }) })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if step == Step::Export {
                             this.open_export(cx)
@@ -307,6 +314,7 @@ impl AicutApp {
         if self.page == Page::Workflow(Step::Editor) {
             right = right.child(
                 crate::ui::button("tb-export", "导出", Some("download"), crate::ui::BtnKind::Primary, crate::ui::BtnSize::Sm, t)
+                    .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, _, cx| this.open_export(cx))),
             );
@@ -324,8 +332,11 @@ impl AicutApp {
             .border_b_1()
             .border_color(t.line)
             .window_control_area(WindowControlArea::Drag)
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                if cfg!(not(target_os = "windows")) {
+            .on_mouse_down(MouseButton::Left, |e, window, cx| {
+                if e.click_count >= 2 {
+                    // no double-click maximize: Windows only toggles it when nobody handled the press
+                    cx.stop_propagation();
+                } else if cfg!(not(target_os = "windows")) {
                     window.start_window_move();
                 }
             })
@@ -337,7 +348,7 @@ impl AicutApp {
 
 fn window_controls(t: &Theme) -> Div {
     let btn = |id: &'static str, name: &'static str, area: WindowControlArea, close: bool| {
-        let hover = if close { gpui::rgb(0xe81123) } else { t.raised };
+        let (tint, fg) = (t.hover_tint, t.text3);
         div()
             .id(id)
             .w(px(46.))
@@ -345,24 +356,25 @@ fn window_controls(t: &Theme) -> Div {
             .flex()
             .items_center()
             .justify_center()
-            .text_color(t.text3)
-            .when(close, move |d| d.hover(move |s| s.bg(hover)))
-            .when(!close, |d| d.hover_fx(0., t.hover_tint))
+            // The title bar under it is the drag area: without this GPUI would report the title bar to Windows
+            // (it checks parents first) and the button would act like the title bar.
+            .occlude()
             .window_control_area(area)
-            // On Windows the system runs these buttons (GPUI hit-tests them as HTMINBUTTON / HTMAXBUTTON /
-            // HTCLOSE) and only sees the press if the mouse-down is not swallowed here; elsewhere we run them.
-            .when(cfg!(not(target_os = "windows")), |d| d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
-            .on_click(move |_, window, cx| {
-                if cfg!(not(target_os = "windows")) {
-                    match area {
-                        WindowControlArea::Min => window.minimize_window(),
-                        WindowControlArea::Max => window.zoom_window(),
-                        WindowControlArea::Close => cx.quit(),
-                        _ => {}
-                    }
-                }
+            .hover_anim(move |d, p| {
+                let colour = if close { crate::ui::mix(fg, gpui::rgb(0xffffff), p) } else { crate::ui::mix(fg, t.text, p) };
+                let d = if close { d.bg(gpui::Rgba { a: p, ..gpui::rgb(0xe81123) }) } else { d.hover_overlay(0., tint, p) };
+                d.child(icon(name, if name == "square" { 13. } else { 15. }, colour))
             })
-            .child(icon(name, if name == "square" { 13. } else { 15. }, t.text3))
+            // On Windows the system runs these (GPUI hit-tests them as HTMINBUTTON / HTMAXBUTTON / HTCLOSE and
+            // acts on the release); elsewhere we do.
+            .when(cfg!(not(target_os = "windows")), |d| {
+                d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(move |_, window, cx| match area {
+                    WindowControlArea::Min => window.minimize_window(),
+                    WindowControlArea::Max => window.zoom_window(),
+                    WindowControlArea::Close => cx.quit(),
+                    _ => {}
+                })
+            })
     };
     div()
         .h_full()
@@ -376,6 +388,10 @@ impl Render for AicutApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::of(self.mode);
         // In the editor the keyboard belongs to it (Space, Delete, arrows) unless an input has it.
+        if self.overlay == Overlay::NewProject && std::mem::take(&mut self.np.focus) {
+            let h = gpui::Focusable::focus_handle(self.inputs().new_name.read(cx), cx);
+            window.focus(&h);
+        }
         let keyboard_page = matches!(self.page, Page::Workflow(Step::Editor | Step::Reference));
         if keyboard_page && self.project.is_some() && self.overlay == Overlay::None && window.focused(cx).is_none() {
             window.focus(&self.editor_focus);
@@ -393,6 +409,7 @@ impl Render for AicutApp {
             Overlay::Find => Some(crate::screens::online::find_dialog(self, window, &t, cx).into_any_element()),
             Overlay::Analyze => Some(crate::screens::online::analyze_dialog(self, &t, cx).into_any_element()),
             Overlay::PromptCut => Some(crate::screens::prompt_cut::render(self, window, &t, cx).into_any_element()),
+            Overlay::NewProject => Some(home::new_project_dialog(self, window, &t, cx).into_any_element()),
         };
         let notice = self.notice.clone().map(|n| {
             div()
@@ -423,7 +440,7 @@ impl Render for AicutApp {
                                 div()
                                     .id("notice-tasks")
                                     .ml(px(6.))
-                                    .cursor_pointer()
+                                    .cursor_pointer().hover_fx(6., t.hover_tint)
                                     .text_color(t.accent)
                                     .child("查看")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -437,7 +454,7 @@ impl Render for AicutApp {
                                 div()
                                     .id("notice-install")
                                     .ml(px(6.))
-                                    .cursor_pointer()
+                                    .cursor_pointer().hover_fx(6., t.hover_tint)
                                     .text_color(t.accent)
                                     .child("重启安装")
                                     .on_click(cx.listener(|this, _, _, cx| {

@@ -69,7 +69,7 @@ fn folder_controls(app: &AicutApp, loc: crate::core::store::Location, t: &Theme,
         .flex()
         .gap(px(8.))
         .child(
-            button(cid, if busy { "正在移动…" } else { "更改" }, None, BtnKind::Secondary, BtnSize::Sm, t)
+            button(cid, if busy && loc != crate::core::store::Location::Projects { "正在移动…" } else { "更改" }, None, BtnKind::Secondary, BtnSize::Sm, t)
                 .when(!busy, |b| b.on_click(cx.listener(move |this, _, _, cx| this.change_location(loc, cx)))),
         )
         .child(open_folder(oid, app.store.dir(loc).to_path_buf(), t))
@@ -146,7 +146,7 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             .flex_col()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
+            .cursor_pointer().hover_fx(6., t.hover_tint)
             .child(
                 div()
                     .w_full()
@@ -174,8 +174,8 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .flex()
                 .flex_col()
                 .child(row(
-                    "项目文件位置",
-                    Some(&format!("配音、AI 补镜等项目里生成的文件：{}", app.store.projects_dir.display())),
+                    "新项目默认位置",
+                    Some(&format!("每个项目是一个文件夹，新建时默认放在这里（新建时也可以另选）：{}", app.store.projects_dir.display())),
                     folder_controls(app, crate::core::store::Location::Projects, t, cx),
                     false,
                     t,
@@ -187,7 +187,7 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                     false,
                     t,
                 ))
-                .child(row("自动保存", Some("每次改动马上保存在本机数据库里，不用手动保存"), div().text_size(px(12.)).text_color(t.text3).child("已开启"), true, t)),
+                .child(row("自动保存", Some("每次改动马上存进项目文件夹里的 .aicut 文件，不用手动保存"), div().text_size(px(12.)).text_color(t.text3).child("已开启"), true, t)),
         )
 }
 
@@ -264,7 +264,7 @@ fn library(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let mut auto = div().flex().flex_col().child(row(
         "导入后自动 AI 分析",
         Some(&auto_desc),
-        div().id("s-auto").cursor_pointer().child(switch(ls.auto_analyze, t)).on_click(cx.listener(|this, _, _, cx| this.update_settings(|s| s.library.auto_analyze = !s.library.auto_analyze, cx))),
+        div().id("s-auto").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(switch(ls.auto_analyze, t)).on_click(cx.listener(|this, _, _, cx| this.update_settings(|s| s.library.auto_analyze = !s.library.auto_analyze, cx))),
         !ls.auto_analyze,
         t,
     ));
@@ -302,7 +302,7 @@ fn library(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
 
 /// A switch that flips one setting.
 fn toggle(id: &'static str, on: bool, f: fn(&mut crate::core::store::Settings), t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
-    div().id(id).cursor_pointer().child(switch(on, t)).on_click(cx.listener(move |this, _, _, cx| this.update_settings(f, cx)))
+    div().id(id).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(switch(on, t)).on_click(cx.listener(move |this, _, _, cx| this.update_settings(f, cx)))
 }
 
 fn export(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
@@ -314,7 +314,10 @@ fn export(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .flex_col()
         .child(row(
             "导出位置",
-            Some(&dir.display().to_string()),
+            Some(&match &app.settings.export_dir {
+                Some(d) => d.display().to_string(),
+                None => "每个项目文件夹里的「导出」".to_string(),
+            }),
             div()
                 .flex()
                 .gap(px(8.))
@@ -424,7 +427,7 @@ fn about(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .child(row(
             "自动更新",
             Some(if up.auto { "启动后和每隔几小时检查一次，有新版本就在后台下好；装不装由你点" } else { "只在你点「检查更新」时检查" }),
-            div().id("s-up-auto").cursor_pointer().child(switch(up.auto, t)).on_click(cx.listener(|this, _, _, cx| this.update_settings(|s| s.update.auto = !s.update.auto, cx))),
+            div().id("s-up-auto").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(switch(up.auto, t)).on_click(cx.listener(|this, _, _, cx| this.update_settings(|s| s.update.auto = !s.update.auto, cx))),
             false,
             t,
         ))
@@ -519,7 +522,7 @@ pub fn render(app: &AicutApp, cat: SettingsCat, window: &Window, t: &Theme, cx: 
                 .child(
                     div()
                         .id("settings-close")
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx)))
                         .child(icon("x", 18., t.text3)),
                 ),

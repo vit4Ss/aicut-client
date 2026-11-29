@@ -121,7 +121,7 @@ fn header(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>
         search = search.child(
             div()
                 .id("lib-clear")
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .child(icon("x", 14., t.text3))
                 .on_click(cx.listener(|this, _, _, cx| this.lib_clear_search(cx))),
         );
@@ -261,7 +261,7 @@ fn filter_column(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                 div()
                     .id("folder-new")
                     .mt(px(8.))
-                    .cursor_pointer()
+                    .cursor_pointer().hover_fx(6., t.hover_tint)
                     .child(icon("plus", 15., t.text3))
                     .on_click(cx.listener(|this, _, window, cx| this.lib_new_folder(window, cx))),
             ),
@@ -279,7 +279,7 @@ fn filter_column(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
             r = r.child(
                 div()
                     .id(SharedString::from(format!("fr-{}", f.id)))
-                    .cursor_pointer()
+                    .cursor_pointer().hover_fx(6., t.hover_tint)
                     .child(icon("type", 13., t.text3))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -289,7 +289,7 @@ fn filter_column(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
             .child(
                 div()
                     .id(SharedString::from(format!("fd-{}", f.id)))
-                    .cursor_pointer()
+                    .cursor_pointer().hover_fx(6., t.hover_tint)
                     .child(icon("trash", 13., t.text3))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -331,7 +331,7 @@ fn filter_column(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
         .child(
             div()
                 .id("lib-open-dir")
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(12.))
                 .text_color(t.text3)
                 .child(format!("本地文件原地引用，不复制；下载的放在 {}", short_dir(&lib.root)))
@@ -400,7 +400,7 @@ fn grid_toolbar(app: &AicutApp, shown: usize, t: &Theme, cx: &mut Context<AicutA
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .child(checkbox(all_checked, 16., t))
                 .child(div().text_size(px(13.)).text_color(t.text2).child(format!("{} · {shown} 条", filter_name(app, &app.lib.filter))))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -459,7 +459,7 @@ fn card(app: &AicutApp, it: &LibItem, w: f32, used: usize, t: &Theme, cx: &mut C
         .top(px(6.))
         .right(px(6.))
         .p(px(2.))
-        .cursor_pointer()
+        .cursor_pointer().hover_fx(6., t.hover_tint)
         .child(checkbox(checked, 18., t))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
@@ -475,7 +475,7 @@ fn card(app: &AicutApp, it: &LibItem, w: f32, used: usize, t: &Theme, cx: &mut C
         .flex()
         .flex_col()
         .gap(px(6.))
-        .cursor_pointer()
+        .cursor_pointer().hover_fx(6., t.hover_tint)
         .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
             if e.modifiers().control || e.modifiers().platform {
                 this.lib_toggle_check(&sid, cx);
@@ -741,7 +741,7 @@ fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -
         .child(license_tag(&it.license, t))
         .child(div().flex_1())
         .when(!matches!(it.license, License::Commercial { .. }), |d| {
-            d.child(div().id("lic-edit").cursor_pointer().text_color(t.accent).child("修改").on_click(cx.listener(|this, _, _, cx| {
+            d.child(div().id("lic-edit").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("修改").on_click(cx.listener(|this, _, _, cx| {
                 this.lib.toggle_menu(LibMenu::License { bulk: false });
                 cx.notify();
             })))
@@ -769,7 +769,7 @@ fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -
                 .text_size(px(12.))
                 .child(icon("alert", 14., t.amber))
                 .child(div().flex_1().text_color(t.text2).child(format!("文件找不到了：{}", a.path.display())))
-                .child(div().id("relocate").cursor_pointer().text_color(t.accent).child("重新定位").on_click(cx.listener(move |this, _, _, cx| this.lib_relocate(&rid, cx)))),
+                .child(div().id("relocate").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("重新定位").on_click(cx.listener(move |this, _, _, cx| this.lib_relocate(&rid, cx)))),
         );
     } else if let AssetStatus::Error(e) = &a.status {
         let rid = it.id().to_string();
@@ -784,7 +784,7 @@ fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -
                 .text_size(px(12.))
                 .child(icon("alert", 14., t.amber))
                 .child(div().flex_1().text_color(t.text2).child(e.clone()))
-                .child(div().id("reread").cursor_pointer().text_color(t.accent).child("重新读取").on_click(cx.listener(move |this, _, _, cx| this.lib_retry(&rid, cx)))),
+                .child(div().id("reread").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("重新读取").on_click(cx.listener(move |this, _, _, cx| this.lib_retry(&rid, cx)))),
         );
     }
     if it.asset.kind != AssetKind::Audio && it.asset.is_ready() && !it.analyzed() {
@@ -846,7 +846,7 @@ fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -
                 .id(("lib-tab", i))
                 .pb(px(8.))
                 .text_size(px(13.))
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .border_b_2()
                 .border_color(if on { t.accent } else { gpui::transparent_black().into() })
                 .text_color(if on { t.text } else { t.text3 })
@@ -951,27 +951,18 @@ fn detail(app: &AicutApp, it: &LibItem, t: &Theme, cx: &mut Context<AicutApp>) -
 
 /// What picking a project in the menu does.
 #[derive(Clone)]
-enum ProjAction {
+pub enum ProjAction {
     /// 加入项目: these library items.
     Add(Vec<String>),
     /// 提取到项目: these search results.
     Extract(Vec<Hit>),
 }
 
-fn run_proj_action(this: &mut AicutApp, a: &ProjAction, project: Option<String>, new: bool, cx: &mut Context<AicutApp>) {
+pub fn run_proj_action(this: &mut AicutApp, a: &ProjAction, project: Option<String>, new: bool, cx: &mut Context<AicutApp>) {
     this.lib.menu = LibMenu::None;
     if new {
-        let name = this.store.next_untitled_name();
-        match this.store.create_project(&name) {
-            Ok(p) => {
-                this.refresh_projects();
-                match a {
-                    ProjAction::Add(ids) => this.add_to_other_project(&p.id, ids, cx),
-                    ProjAction::Extract(h) => this.extract_hits(h.clone(), Some(p.id.clone()), cx),
-                }
-            }
-            Err(e) => this.notify_user(format!("新建项目失败：{e:#}"), true, cx),
-        }
+        // asks for a name and a place first; the dialog runs this again with the new project
+        this.ask_new_project(crate::project_ops::AfterCreate::Lib(a.clone()), cx);
         return;
     }
     match (a, project) {
@@ -997,7 +988,7 @@ fn project_menu(app: &AicutApp, action: ProjAction, t: &Theme, cx: &mut Context<
         m = m.child(menu_item("proj-open", format!("当前项目：{}", p.name), false, t).on_click(cx.listener(move |this, _, _, cx| run_proj_action(this, &a, None, false, cx))));
     }
     let mut list = div().id("proj-list").max_h(px(240.)).overflow_y_scroll().flex().flex_col();
-    for s in app.projects.iter().filter(|s| app.project.as_ref().is_none_or(|p| p.id != s.id)).take(20) {
+    for s in app.projects.iter().filter(|s| !s.missing && app.project.as_ref().is_none_or(|p| p.id != s.id)).take(20) {
         let (pid, a) = (s.id.clone(), action.clone());
         list = list.child(menu_item(SharedString::from(format!("proj-{}", s.id)), s.name.clone(), false, t).on_click(cx.listener(move |this, _, _, cx| run_proj_action(this, &a, Some(pid.clone()), false, cx))));
     }
@@ -1063,7 +1054,7 @@ fn bulk_bar(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .border_color(t.pop_line)
         .shadow_lg()
         .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(format!("已选 {n} 条")))
-        .child(div().id("bulk-clear").cursor_pointer().text_size(px(12.)).text_color(t.text3).child("取消选择").on_click(cx.listener(|this, _, _, cx| {
+        .child(div().id("bulk-clear").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.text3).child("取消选择").on_click(cx.listener(|this, _, _, cx| {
             this.lib.checked.clear();
             cx.notify();
         })))
@@ -1269,7 +1260,7 @@ fn results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .shadow_lg()
                 .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(format!("已选 {} 段", picked.len())))
                 .child(hint(format!("共 {secs:.1} 秒"), t))
-                .child(div().id("hits-clear").cursor_pointer().text_size(px(12.)).text_color(t.text3).child("取消选择").on_click(cx.listener(|this, _, _, cx| {
+                .child(div().id("hits-clear").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.text3).child("取消选择").on_click(cx.listener(|this, _, _, cx| {
                     this.lib.hit_checked.clear();
                     cx.notify();
                 })))
@@ -1409,7 +1400,7 @@ fn hit_detail(app: &AicutApp, h: &Hit, t: &Theme, cx: &mut Context<AicutApp>) ->
                 .text_size(px(12.))
                 .child(div().text_color(t.text3).child("起止"))
                 .child(div().text_color(t.text).child(format!("{}–{} · {:.1} 秒", fmt_secs(h.start), fmt_secs(h.end), h.duration())))
-                .child(div().id("hit-reset").cursor_pointer().text_color(t.accent).child("恢复 AI 建议").on_click(cx.listener(|this, _, _, cx| this.reset_hit(cx)))),
+                .child(div().id("hit-reset").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("恢复 AI 建议").on_click(cx.listener(|this, _, _, cx| this.reset_hit(cx)))),
         )
         .child(trim_bar(app, h, seg.map(|s| (s.start, s.end)), t, cx))
         .child(

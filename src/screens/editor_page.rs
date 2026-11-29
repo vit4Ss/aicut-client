@@ -4,6 +4,7 @@
 use gpui::{div, prelude::*, px, relative, Context, Div, FontWeight, ObjectFit, Rgba};
 
 use crate::app::AicutApp;
+use crate::ui::HoverFx as _;
 use crate::assets::image;
 use crate::screens::panels::{material_tabs, pane_header, playhead, prop_tabs, ruler, tool_icon, TRACK_HEAD};
 use crate::screens::reference_page::GapChoice;
@@ -244,7 +245,7 @@ fn music_content(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .bg(t.raised)
                 .border_1()
                 .border_color(if on { t.accent } else { gpui::transparent_black().into() })
-                .cursor_pointer()
+                .cursor_pointer().hover_fx(6., t.hover_tint)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.editor.music_sel = i;
                     this.editor.props = 2;
@@ -330,7 +331,7 @@ fn material_pane(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     for i in 0..6usize {
         let mut hit = div().id(("mtab", i)).flex_1().h_full();
         if i <= 1 {
-            hit = hit.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+            hit = hit.cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).on_click(cx.listener(move |this, _, _, cx| {
                 this.editor.material = i;
                 this.editor.props = if i == 1 { 2 } else { 0 };
                 cx.notify();
@@ -740,7 +741,7 @@ fn props_pane(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let e = &app.editor;
     let mut tab_hits = div().absolute().left(px(16.)).top_0().h(px(40.)).flex().gap(px(22.));
     for (i, w) in [(0usize, 28.), (1, 28.), (2, 28.)] {
-        tab_hits = tab_hits.child(div().id(("ptab", i)).w(px(w)).h_full().cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+        tab_hits = tab_hits.child(div().id(("ptab", i)).w(px(w)).h_full().cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).on_click(cx.listener(move |this, _, _, cx| {
             this.editor.props = i;
             this.editor.material = if i == 2 { 1 } else { 0 };
             cx.notify();
@@ -858,7 +859,7 @@ fn timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
             .flex()
             .rounded(px(6.))
             .overflow_hidden()
-            .cursor_pointer()
+            .cursor_pointer().hover_fx(6., t.hover_tint)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.editor.shot = i;
                 this.editor.material = 0;
@@ -964,7 +965,7 @@ fn timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .child(
                     div()
                         .id("toggle-lock")
-                        .cursor_pointer()
+                        .cursor_pointer().hover_fx(6., t.hover_tint)
                         .on_click(cx.listener(|this, _, _, cx| {
                             let i = this.editor.shot;
                             this.editor.locked[i] = !this.editor.locked[i];

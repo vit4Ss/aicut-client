@@ -53,6 +53,9 @@ jobs:
       - name: Screenshots on the runner
         shell: pwsh
         run: ./scripts/screenshots.ps1
+      - name: Title bar buttons and hover, with the mouse
+        shell: pwsh
+        run: ./scripts/window_test.ps1
       - name: Build the installer (Inno Setup)
         shell: pwsh
         run: |

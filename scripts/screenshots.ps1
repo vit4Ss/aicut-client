@@ -20,6 +20,9 @@ function Grab($name) {
   $g.Dispose(); $bmp.Dispose()
 }
 
+# every project under AICUT_HOME (each a folder with a .aicut file), for the diagnostics below
+function Projects { (python scripts\project_dump.py $env:AICUT_HOME | ConvertFrom-Json) | ForEach-Object { $_ } }
+
 function Shot($name, [string[]]$argv, $wait) {
   # Quote every argument: Start-Process joins the array with spaces, which splits paths like "营地实拍 A.mp4".
   $line = ($argv | ForEach-Object { '"' + $_ + '"' }) -join ' '
@@ -55,8 +58,10 @@ $samples = @((Resolve-Path 'samples\营地实拍 A.mp4').Path, (Resolve-Path 'sa
 Shot 'real-assets-dark' (@('--theme', 'dark', '--import') + $samples) 30
 Shot 'real-home-dark' @('--theme', 'dark', '--screen', 'home') 8
 Shot 'real-projects-light' @('--theme', 'light', '--screen', 'projects') 8
-Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
-  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+Shot 'new-project-dialog-dark' @('--theme', 'dark', '--screen', 'projects', '--new-project-dialog') 8
+Get-ChildItem -Recurse $env:AICUT_HOME -Filter *.aicut | ForEach-Object { Write-Host "project file: $($_.FullName)" }
+Projects | ForEach-Object {
+  $p = $_
   Write-Host "project: $($p.name)"
   foreach ($a in $p.assets) { Write-Host "  asset $($a.name): $($a.status | ConvertTo-Json -Compress) segments=$($a.segments.Count) lib=$($a.lib)" }
 }
@@ -104,8 +109,8 @@ Get-ChildItem (Join-Path $env:AICUT_HOME '导出') -ErrorAction SilentlyContinue
 }
 Get-Content 'screenshots\real-export-dark.log' -ErrorAction SilentlyContinue | Select-String 'encoder' | ForEach-Object { Write-Host "log: $_" }
 
-Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
-  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+Projects | ForEach-Object {
+  $p = $_
   Write-Host "timeline: $($p.timeline.clips.Count) clips"
   foreach ($c in $p.timeline.clips) { Write-Host ("  clip {0:N2} -> {1:N2}" -f $c.src_in, $c.src_out) }
 }
@@ -124,16 +129,16 @@ Shot 'real-reference-import-dark' @('--theme', 'dark', '--open-latest', '--ref-p
 ShotApi 'real-reference-badlink-dark' @('--theme', 'dark', '--open-latest', '--ref-link', 'https://v.douyin.com/bad-link/') 8
 Shot 'real-reference-dark' @('--theme', 'dark', '--open-latest', '--reference', (Resolve-Path 'samples\参考 山野手冲.mp4').Path) 16
 Shot 'real-reference-light' @('--theme', 'light', '--open-latest', '--ref-page') 8
-Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
-  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+Projects | ForEach-Object {
+  $p = $_
   if ($p.reference) {
     Write-Host "reference: $($p.reference.title) $($p.reference.duration)s $($p.reference.width)x$($p.reference.height) shots=$($p.reference.shots.Count)"
     foreach ($s in $p.reference.shots) { Write-Host ("  shot {0:N2}-{1:N2} {2} fill={3}" -f $s.start, $s.end, $s.role, ($s.fill.segment_id)) }
   } else { Write-Host "reference: none" }
 }
 Shot 'real-ref-cut-dark' @('--theme', 'dark', '--open-latest', '--ref-generate') 10
-Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
-  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+Projects | ForEach-Object {
+  $p = $_
   Write-Host "timeline after reference: $($p.timeline.clips.Count) clips"
 }
 
@@ -142,8 +147,8 @@ ShotApi 'real-reference-link-dark' @('--theme', 'dark', '--open-latest', '--ref-
 ShotApi 'real-reference-ai-dark' @('--theme', 'dark', '--open-latest', '--ai-fill', '4') 20
 ShotApi 'real-reference-ai-light' @('--theme', 'light', '--open-latest', '--ref-page') 8
 Get-Content 'screenshots\mock.out.log' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
-Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
-  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+Projects | ForEach-Object {
+  $p = $_
   Write-Host "reference now: $($p.reference.title) ($($p.reference.platform)) described=$($p.reference.described) voice=$($p.reference.voice.Count)"
   foreach ($a in $p.assets) { if ($a.ai) { Write-Host "  AI asset: $($a.name) $($a.status | ConvertTo-Json -Compress) $($a.duration)s" } }
 }
@@ -171,8 +176,8 @@ Shot 'prompt-cut-go-light' @('--theme', 'light', '--open-latest', '--prompt-cut'
 Shot 'editor-search-dark' @('--theme', 'dark', '--open-latest', '--ed-search', '咖啡', '--ed-search-all') 10
 Shot 'project-cut-extracts-dark' @('--theme', 'dark', '--open-latest', '--generate') 12
 Shot 'export-check-dark' @('--theme', 'dark', '--open-latest', '--export') 10
-Get-ChildItem -Recurse $env:AICUT_HOME -Filter project.json | ForEach-Object {
-  $p = Get-Content $_.FullName -Raw | ConvertFrom-Json
+Projects | ForEach-Object {
+  $p = $_
   if ($p.extracts) { Write-Host "extracts in $($p.name): $($p.extracts.Count)"; foreach ($x in $p.extracts) { Write-Host ("  {0} {1:N1}-{2:N1}" -f $x.label, $x.start, $x.end) } }
 }
 python -c "import sqlite3,json,os,sys; sys.stdout.reconfigure(encoding='utf-8'); c=sqlite3.connect(os.path.join(os.environ['AICUT_HOME'],'素材库','library.db')); [print('task:', json.loads(d)['title'], json.dumps(json.loads(d)['state'], ensure_ascii=False), json.loads(d)['detail']) for (d,) in c.execute('select data from tasks')]; [print('item:', json.loads(d)['asset']['name'], json.loads(d)['source'], json.loads(d)['license']['kind'], json.loads(d)['asset']['path']) for (d,) in c.execute('select data from items')]"
