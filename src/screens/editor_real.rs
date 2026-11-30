@@ -68,22 +68,31 @@ fn fmt_tc(t: f64) -> String {
     let s = t.max(0.);
     let whole = s.floor() as u64;
     let frames = ((s - whole as f64) * 30.).floor() as u64;
+    if whole >= 3600 {
+        return format!("{}:{:02}:{:02}:{:02}", whole / 3600, whole / 60 % 60, whole % 60, frames.min(29));
+    }
     format!("{:02}:{:02}:{:02}", whole / 60, whole % 60, frames.min(29))
 }
 
-/// Frames of the asset's filmstrip that fall inside [src_in, src_out].
-fn strip_frames(a: &Asset, src_in: f64, src_out: f64, n: usize) -> Vec<std::path::PathBuf> {
+/// The filmstrip picture for tile `k` of `n` across [src_in, src_out] (the poster when there is none).
+fn strip_frame(a: &Asset, src_in: f64, src_out: f64, n: usize, k: usize) -> Option<std::path::PathBuf> {
     if a.filmstrip.is_empty() {
-        return a.poster.iter().cloned().collect();
+        return a.poster.clone();
     }
     let len = a.duration.max(0.1);
-    (0..n.max(1))
-        .map(|k| {
-            let t = src_in + (src_out - src_in) * (k as f64 + 0.5) / n.max(1) as f64;
-            let idx = ((t / len) * a.filmstrip.len() as f64).floor() as usize;
-            a.filmstrip[idx.min(a.filmstrip.len() - 1)].clone()
-        })
-        .collect()
+    let t = src_in + (src_out - src_in) * (k as f64 + 0.5) / n.max(1) as f64;
+    let idx = ((t / len) * a.filmstrip.len() as f64).floor() as usize;
+    Some(a.filmstrip[idx.min(a.filmstrip.len() - 1)].clone())
+}
+
+/// The tiles (index, x in the item) of an item `w` px wide starting at timeline x `x0`, `n` tiles across it,
+/// that fall inside the visible stretch `vis` (timeline px): a 2-hour clip zoomed in is tens of thousands of
+/// tiles, of which a few dozen show.
+fn visible_tiles(x0: f32, w: f32, n: usize, vis: (f32, f32)) -> impl Iterator<Item = (usize, f32)> {
+    let tw = w / n.max(1) as f32;
+    let first = (((vis.0 - x0) / tw).floor().max(0.)) as usize;
+    let last = ((((vis.1 - x0) / tw).ceil()).max(0.) as usize).min(n.saturating_sub(1));
+    (first..=last).filter(move |_| n > 0 && x0 + w >= vis.0 && x0 <= vis.1).map(move |j| (j, j as f32 * tw))
 }
 
 // ---------------------------------------------------------------- material panel
@@ -714,8 +723,8 @@ fn lane_h(l: Lane) -> f32 {
 
 /// Ruler steps (seconds) with ≥ 90 px between labels, and its small ticks.
 fn ruler_steps(z: f32) -> (f64, f64) {
-    let majors = [5. / 30., 10. / 30., 0.5, 1., 2., 5., 10., 15., 30., 60., 120., 300., 600.];
-    let major = majors.iter().copied().find(|s| s * z as f64 >= 90.).unwrap_or(1200.);
+    let majors = [5. / 30., 10. / 30., 0.5, 1., 2., 5., 10., 15., 30., 60., 120., 300., 600., 1200., 1800., 3600.];
+    let major = majors.iter().copied().find(|s| s * z as f64 >= 90.).unwrap_or(7200.);
     let minor = if major < 1. { 1. / 30. * (major * 30. / 5.).max(1.) } else { major / 5. };
     (major, minor)
 }
@@ -725,6 +734,9 @@ fn ruler_label(t: f64) -> String {
     let whole = (t - t.round()).abs() < 1e-6;
     if whole {
         let s = t.round() as u32;
+        if s >= 3600 {
+            return format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+        }
         format!("{:02}:{:02}", s / 60, s % 60)
     } else {
         format!("{}f", ((t - t.floor()) * 30.).round() as u32)
@@ -738,8 +750,12 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     // where the panel is: pointer x → time needs it
     app.ed.tl_x.set(area.x);
     let view_w = area.w - 32. - ED_HEAD;
+    app.ed.tl_view_w.set(view_w);
     let width = (total as f32 * z + 120.).max(view_w);
     let x = |s: f64| s as f32 * z;
+    // what is on screen (timeline px, with a margin): only that is drawn
+    let off = -f32::from(app.ed.scroll.offset().x);
+    let vis = (off - 400., off + view_w + 400.);
     let dragging = cx.has_active_drag();
     // a main clip or a 画中画 being moved: room for a new 画中画 track above
     let moving_video = matches!(app.ed.drag, Some(Drag::Move { moving: true, .. }) | Some(Drag::Placed { pip: true, moving: true, .. }));
@@ -843,7 +859,9 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
         this.set_playhead(t, cx);
     }));
     let n_minor = ((total.max(1.) + major) / minor).ceil() as usize;
-    for i in 0..=n_minor.min(4000) {
+    let first_tick = ((vis.0.max(0.) / z) as f64 / minor).floor() as usize;
+    let last_tick = (((vis.1 / z) as f64 / minor).ceil() as usize).min(n_minor);
+    for i in first_tick..=last_tick {
         let tt = i as f64 * minor;
         let is_major = ((tt / major) - (tt / major).round()).abs() < 1e-6;
         ruler = ruler.child(div().absolute().left(px(x(tt))).top(px(if is_major { RULER - 10. } else { RULER - 5. })).w(px(1.)).h(px(if is_major { 10. } else { 5. })).bg(if is_major { t.text3 } else { t.raised2 }));
@@ -1023,10 +1041,13 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                     this.start_drag(Drag::Move { clip: i, x0, y0, grab, moving: false }, cx);
                 }
             }));
-        let mut pics = div().w_full().h(px(pic_h)).flex().overflow_hidden();
+        let mut pics = div().relative().w_full().h(px(pic_h)).flex_none().overflow_hidden();
         if let Some(a) = a {
-            for f in strip_frames(a, c.src_in, c.src_out, n) {
-                pics = pics.child(img(f).flex_1().h(px(pic_h)).object_fit(ObjectFit::Cover));
+            let tw = cw / n as f32;
+            for (j, tx) in visible_tiles(x(starts[i]) + 1., cw, n, vis) {
+                if let Some(f) = strip_frame(a, c.src_in, c.src_out, n, j) {
+                    pics = pics.child(img(f).absolute().left(px(tx)).top_0().w(px(tw)).h(px(pic_h)).object_fit(ObjectFit::Cover));
+                }
             }
         }
         clip = clip.child(pics);
@@ -1225,13 +1246,14 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                     let sound = a.has_audio && a.kind == AssetKind::Video && o.look.volume > 0.001 && !st.muted;
                     let pic_h = if sound { ih - 16. } else { ih };
                     let n = ((ow / (pic_h * 16. / 9.)).ceil() as usize).max(1);
-                    let mut pics = div().w_full().h(px(pic_h)).flex().overflow_hidden();
-                    let frames = strip_frames(a, o.src_in, o.src_out, n);
-                    let last = frames.len().saturating_sub(1);
-                    for (j, f) in frames.into_iter().enumerate() {
-                        let pic = img(f).flex_1().h(px(pic_h)).object_fit(ObjectFit::Cover);
-                        let pic = if j == 0 { pic.rounded_tl(px(5.)) } else { pic };
-                        pics = pics.child(if j == last { pic.rounded_tr(px(5.)) } else { pic });
+                    let mut pics = div().relative().w_full().h(px(pic_h)).flex_none().overflow_hidden();
+                    let tw = ow / n as f32;
+                    for (j, tx) in visible_tiles(x(o.start) + 1., ow, n, vis) {
+                        if let Some(f) = strip_frame(a, o.src_in, o.src_out, n, j) {
+                            let pic = img(f).absolute().left(px(tx)).top_0().w(px(tw)).h(px(pic_h)).object_fit(ObjectFit::Cover);
+                            let pic = if j == 0 { pic.rounded_tl(px(5.)) } else { pic };
+                            pics = pics.child(if j + 1 == n { pic.rounded_tr(px(5.)) } else { pic });
+                        }
                     }
                     el = el.child(pics);
                     if sound {
@@ -1489,6 +1511,16 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
         .bg(t.panel)
         // keyboard shortcuts work once the timeline has been clicked
         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| window.focus(&this.editor_focus)))
+        // Ctrl + wheel zooms around the pointer — and only zooms: taken before the timeline's own scrolling sees
+        // it (capture phase), so at the zoom limit it does not turn into scrolling
+        .relative()
+        .child(ctrl_wheel(cx, |this, x, dy, cx| {
+            let t_at = x_to_time(this, x);
+            this.zoom(if dy > 0. { 1.2 } else { 1. / 1.2 }, cx);
+            let off = -(t_at as f32 * this.ed.zoom - (x - this.ed.tl_x.get() - AREA_X));
+            let cur = this.ed.scroll.offset();
+            this.ed.scroll.set_offset(gpui::point(px(off.min(0.)), cur.y));
+        }))
         .child(toolbar)
         .child({
             // more rows than fit: the wheel scrolls up and down, Shift + wheel along the timeline
@@ -1510,27 +1542,37 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 }));
             }
             rows_box.child(heads).child(
-                along
-                    // Ctrl + wheel zooms around the pointer
-                    .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
-                        if !(e.modifiers.secondary() || e.modifiers.control) {
-                            return;
-                        }
-                        cx.stop_propagation();
-                        let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
-                        if dy == 0. {
-                            return;
-                        }
-                        let x = f32::from(e.position.x);
-                        let t_at = x_to_time(this, x);
-                        this.zoom(if dy > 0. { 1.15 } else { 1. / 1.15 }, cx);
-                        let off = -(t_at as f32 * this.ed.zoom - (x - this.ed.tl_x.get() - AREA_X));
-                        let cur = this.ed.scroll.offset();
-                        this.ed.scroll.set_offset(gpui::point(px(off.min(0.)), cur.y));
-                    }))
-                    .child(content),
+                along.child(content),
             )
         })
+}
+
+/// An invisible layer over its parent that takes Ctrl + wheel there before anything inside it does (capture
+/// phase) and hands it to `zoom` (pointer x, wheel delta): scroll areas inside never see it, so zooming past its
+/// limit does not scroll them.
+pub(crate) fn ctrl_wheel(cx: &mut Context<AicutApp>, zoom: impl Fn(&mut AicutApp, f32, f32, &mut Context<AicutApp>) + 'static) -> impl IntoElement {
+    let me = cx.entity().downgrade();
+    let zoom = std::rc::Rc::new(zoom);
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (me, zoom) = (me.clone(), zoom.clone());
+            window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture || !(e.modifiers.secondary() || e.modifiers.control) || !bounds.contains(&e.position) {
+                    return;
+                }
+                cx.stop_propagation();
+                let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
+                if dy != 0. {
+                    me.update(cx, |this, cx| zoom(this, f32::from(e.position.x), dy, cx)).ok();
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// The timeline's zoom slider (logarithmic), like 剪映's.
@@ -1573,6 +1615,7 @@ fn ed_zoom_slider(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> gpui
             if tw > 0. {
                 this.zoom_to_fraction((f32::from(e.position.x) - tx) / tw, cx);
             }
+            log::info!("zoom slider: {:.2} px/s", this.ed.zoom);
             this.start_drag(Drag::Zoom, cx);
             cx.stop_propagation();
         }))

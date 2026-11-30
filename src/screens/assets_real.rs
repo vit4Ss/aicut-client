@@ -928,19 +928,16 @@ pub fn segment_bar(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect
         .h(px(end_y + 4.))
         .overflow_x_scroll()
         .track_scroll(&app.src.scroll)
-        // Ctrl + wheel zooms around the pointer; the plain wheel scrolls the file sideways
+        // the plain wheel scrolls the file sideways (Ctrl + wheel zooms: see ctrl_wheel below)
         .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
+            if e.modifiers.secondary() || e.modifiers.control {
+                return;
+            }
             let d = e.delta.pixel_delta(px(20.));
             let (dx, dy) = (f32::from(d.x), f32::from(d.y));
             cx.stop_propagation();
-            if e.modifiers.secondary() || e.modifiers.control {
-                if dy != 0. {
-                    this.src_zoom(if dy > 0. { 1.25 } else { 1. / 1.25 }, Some(f32::from(e.position.x)), cx);
-                }
-            } else {
-                let by = if dx.abs() > dy.abs() { dx } else { dy };
-                this.src_scroll_by(-by * 2., cx);
-            }
+            let by = if dx.abs() > dy.abs() { dx } else { dy };
+            this.src_scroll_by(-by * 2., cx);
         }))
         // press anywhere on the tracks: the playhead goes there; keep dragging to scrub
         .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
@@ -1010,7 +1007,9 @@ pub fn segment_bar(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect
             cx.notify();
         })));
 
-    Some((div().px(px(PAD)).flex().child(scroller), bar))
+    // Ctrl + wheel zooms around the pointer, and only zooms (taken before the strip scrolls)
+    let wheel = crate::screens::editor_real::ctrl_wheel(cx, |this, x, dy, cx| this.src_zoom(if dy > 0. { 1.25 } else { 1. / 1.25 }, Some(x), cx));
+    Some((div().relative().px(px(PAD)).flex().child(scroller).child(wheel), bar))
 }
 
 /// Follow the 片段条's drags (playhead, a cut, the zoom knob) over `el` — the whole player, so the pointer may

@@ -187,6 +187,10 @@ try {
   MouseDrag @{ X = [int]($c.X + 600 * $c.S); Y = [int]($c.Y + 714 * $c.S) } @{ X = [int]($c.X + 600 * $c.S); Y = [int]($c.Y + 774 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'pip-to-main'
+  # the timeline's zoom slider (toolbar, ~x 1246–1356, y 625): a press near its right end zooms right in
+  MouseClick @{ X = [int]($c.X + 1350 * $c.S); Y = [int]($c.Y + 625 * $c.S) }
+  Start-Sleep -Seconds 1
+  Grab 'timeline-zoomed'
   # default layout: left column 32 % (461 px), centre 467–1088, strips 30 px under the 44 px title bar; the left
   # strip is grabbed by its grip at the far left (its tabs — 素材 … 宣传任务 — fill most of the strip)
   MouseDrag @{ X = [int]($c.X + 16 * $c.S); Y = [int]($c.Y + 59 * $c.S) } @{ X = [int]($c.X + 800 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
@@ -248,6 +252,7 @@ if (-not ($log | Select-String -SimpleMatch 'project menu')) { $failures += 'cli
 $cuts = @($log | Select-String -Pattern 'segments of .*: (\d+) -> (\d+) \((\w+)\)' | ForEach-Object { , @([int]$_.Matches[0].Groups[1].Value, [int]$_.Matches[0].Groups[2].Value) })
 if (-not ($cuts | Where-Object { $_[1] -eq $_[0] + 1 })) { $failures += 'S on the 片段条 did not cut the segment' } else { Write-Host 'source cut (S): ok' }
 if (-not ($cuts | Where-Object { $_[1] -eq $_[0] })) { $failures += 'dragging a cut on the 片段条 did not move it' } else { Write-Host 'source cut drag: ok' }
+if (-not ($log | Select-String -Pattern 'zoom slider: (\d{3,})\.')) { $failures += 'the timeline zoom slider did not zoom in' } else { Write-Host 'timeline zoom slider: ok' }
 if (-not ($log | Select-String -SimpleMatch 'clip 0 → 画中画 track 1')) { $failures += 'dragging a main clip up did not make it a 画中画' } else { Write-Host 'main clip → 画中画: ok' }
 if (-not ($log | Select-String -SimpleMatch '画中画 0 → main at')) { $failures += 'dragging the 画中画 down did not put it on the main track' } else { Write-Host '画中画 → main track: ok' }
 if (-not ($log | Select-String -SimpleMatch 'source playback: first frame')) { $failures += 'Space did not play the 原片' } else { Write-Host 'source playback: ok' }

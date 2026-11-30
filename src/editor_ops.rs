@@ -117,8 +117,10 @@ pub const TEXT_PRESETS: [(&str, crate::core::model::TextStyle, Option<u32>, Opti
 };
 
 /// Timeline zoom range, pixels per second.
+/// Timeline zoom (pixels a second): the most zoomed in (40 px a frame at 30 fps); zoomed out it goes as far as
+/// the whole timeline in view (`zoom_range`), however long it is, but at least to this.
+pub const ZOOM_MAX: f32 = 1200.;
 pub const ZOOM_MIN: f32 = 8.;
-pub const ZOOM_MAX: f32 = 600.;
 
 /// Snap distance on the timeline, in pixels.
 const SNAP_PX: f32 = 8.;
@@ -143,6 +145,8 @@ pub struct EditState {
     /// Extra height the user gave the player row by dragging the splitter (pixels, may be negative).
     /// Where the timeline panel starts (x in the window), set while drawing it: pointer x → time.
     pub tl_x: std::cell::Cell<f32>,
+    /// The timeline's visible width (px), set while drawing: how far it can zoom out.
+    pub tl_view_w: std::cell::Cell<f32>,
     /// Properties pane tab: 0 镜头与旁白, 1 画面, 2 速度与声音.
     pub prop_tab: usize,
     /// The cut whose 转场 the properties pane shows (index of the clip after it).
@@ -154,7 +158,7 @@ pub struct EditState {
     /// 自动吸附: edges and the playhead snap to cuts, beats and other items.
     pub snap_on: bool,
     /// Where the zoom slider is in the window (x, width), set while drawing it.
-    pub zoom_track: std::cell::Cell<(f32, f32)>,
+    pub zoom_track: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     /// The 字幕 (caption) the properties pane shows.
     pub sel_caption: Option<usize>,
     /// The 画中画 (true) or sound (false) the properties pane shows.
@@ -257,6 +261,7 @@ impl Default for EditState {
             drag_t: 0.,
             snap_at: None,
             tl_x: Default::default(),
+            tl_view_w: std::cell::Cell::new(1000.),
             prop_tab: 0,
             sel_transition: None,
             sel_text: None,
@@ -1961,26 +1966,50 @@ impl AicutApp {
         }
     }
 
+    /// How far the timeline zooms: out to the whole of it in view (a 2-hour cut too), in to `ZOOM_MAX`.
+    pub fn zoom_range(&self) -> (f32, f32) {
+        let total = self.timeline().map(|t| t.duration()).unwrap_or(0.) as f32;
+        let fit = if total > 0. { (self.ed.tl_view_w.get() - 40.).max(100.) / total } else { ZOOM_MIN };
+        (fit.min(ZOOM_MIN).max(0.005), ZOOM_MAX)
+    }
+
     pub fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
-        self.ed.zoom = (self.ed.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        self.set_zoom(self.ed.zoom * factor, cx);
+    }
+
+    /// Zoom to `z` px/s (within `zoom_range`), keeping the playhead where it is on screen — or, when it is off
+    /// screen, the middle of the view (like 剪映). Ctrl + wheel then puts the pointer's time back under it.
+    pub fn set_zoom(&mut self, z: f32, cx: &mut Context<Self>) {
+        let (lo, hi) = self.zoom_range();
+        let old = self.ed.zoom.max(1e-6);
+        let z = z.clamp(lo, hi);
+        let off = -f32::from(self.ed.scroll.offset().x);
+        let view = self.ed.tl_view_w.get();
+        let ph = self.ed.playhead as f32 * old - off;
+        let (t, sx) = if (0.0..=view).contains(&ph) { (self.ed.playhead as f32, ph) } else { ((off + view / 2.) / old, view / 2.) };
+        self.ed.zoom = z;
+        let y = self.ed.scroll.offset().y;
+        self.ed.scroll.set_offset(point(px(-(t * z - sx).max(0.)), y));
         cx.notify();
     }
 
     /// The zoom as a share of the slider (logarithmic).
     pub fn zoom_fraction(&self) -> f32 {
-        ((self.ed.zoom / ZOOM_MIN).ln() / (ZOOM_MAX / ZOOM_MIN).ln()).clamp(0., 1.)
+        let (lo, hi) = self.zoom_range();
+        ((self.ed.zoom / lo).ln() / (hi / lo).ln()).clamp(0., 1.)
     }
 
     pub fn zoom_to_fraction(&mut self, f: f32, cx: &mut Context<Self>) {
-        self.ed.zoom = ZOOM_MIN * (ZOOM_MAX / ZOOM_MIN).powf(f.clamp(0., 1.));
-        cx.notify();
+        let (lo, hi) = self.zoom_range();
+        self.set_zoom(lo * (hi / lo).powf(f.clamp(0., 1.)), cx);
     }
 
     /// 适应: the whole cut fits the visible width.
     pub fn zoom_fit(&mut self, width: f32, cx: &mut Context<Self>) {
         let total = self.timeline().map(|t| t.duration()).unwrap_or(0.) as f32;
         if total > 0. {
-            self.ed.zoom = ((width - 40.) / total).clamp(ZOOM_MIN, ZOOM_MAX);
+            let (lo, hi) = self.zoom_range();
+            self.ed.zoom = ((width - 40.) / total).clamp(lo, hi);
             let y = self.ed.scroll.offset().y;
             self.ed.scroll.set_offset(point(px(0.), y));
         }
