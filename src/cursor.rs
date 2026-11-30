@@ -8,6 +8,7 @@
 
 /// The split cursor as straight-alpha BGRA, `size` × `size`, hot spot in the middle: two black bars with an
 /// arrow out of each side, outlined in white. `vertical`: the up-down one (bars between rows).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn split_cursor(size: u32, vertical: bool) -> Vec<u8> {
     let s = size as f32 / 32.;
     let c = (size / 2) as f32;
@@ -57,6 +58,7 @@ pub fn split_cursor(size: u32, vertical: bool) -> Vec<u8> {
 }
 
 /// How far (x, y) is outside the convex polygon `p` (0 inside).
+#[cfg_attr(not(windows), allow(dead_code))]
 fn distance(p: &[(f32, f32)], x: f32, y: f32) -> f32 {
     let n = p.len();
     let cross = |i: usize| {
