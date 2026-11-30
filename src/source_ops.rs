@@ -477,6 +477,7 @@ impl AicutApp {
         if let Some((serial, size, bgra)) = p.take_frame(self.src.mpv_seen) {
             self.src.mpv_seen = serial;
             if let Some(img) = crate::editor_ops::render_image(size, bgra) {
+                crate::perf::frame();
                 if self.src.play_frame.is_none() {
                     log::info!("source playback: first frame at {t:.2} (libmpv)");
                 }
@@ -540,6 +541,7 @@ impl AicutApp {
             Tick::Waiting => true,
             Tick::Frame { time, frame } => {
                 if let Some(img) = frame.and_then(|f| crate::editor_ops::render_image(size, f)) {
+                    crate::perf::frame();
                     if self.src.play_frame.is_none() {
                         log::info!("source playback: first frame at {:.2}", self.src.play_t0 + time);
                     }

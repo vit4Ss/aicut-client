@@ -11,6 +11,7 @@ mod editor_ops;
 mod analysis_ops;
 mod library_ops;
 mod online_ops;
+mod perf;
 mod project_ops;
 mod prompt_cut;
 mod reference_ops;
@@ -170,6 +171,65 @@ fn main() {
                     }
                     // `--open-latest [--generate]`: reopen the most recent project (and plan a first cut) — used by CI.
                     let flags: Vec<String> = std::env::args().collect();
+                    // `--perf-play` (with --open-latest and AICUT_PERF=1): play the first video's 原片 twice (12 s, a
+                    // pause, 12 s), make a first cut if there is none, play the 成片 twice, then quit — playback
+                    // cost measured on a real machine with nobody at the keyboard.
+                    if flags.iter().any(|f| f == "--perf-play") {
+                        cx.spawn(async move |this, cx| {
+                            let secs = |s: u64| std::time::Duration::from_secs(s);
+                            cx.background_executor().timer(secs(4)).await;
+                            for round in ["first", "second"] {
+                                this.update(cx, |app, cx| {
+                                    let seg = app.project.as_ref().and_then(|p| {
+                                        p.assets.iter().find(|a| a.kind == crate::core::model::AssetKind::Video && !a.segments.is_empty()).map(|a| a.segments[0].id.clone())
+                                    });
+                                    if let Some(id) = seg {
+                                        app.work(Focus::Source, cx);
+                                        app.src_select(&id, cx);
+                                    }
+                                    log::info!("perf-play: 原片 {round} play");
+                                    app.src_play(cx);
+                                })
+                                .ok();
+                                cx.background_executor().timer(secs(12)).await;
+                                this.update(cx, |app, cx| app.src_stop(cx)).ok();
+                                cx.background_executor().timer(secs(4)).await;
+                            }
+                            let empty = this.update(cx, |app, _| app.project.as_ref().is_none_or(|p| p.timeline.clips.is_empty())).unwrap_or(true);
+                            if empty {
+                                this.update(cx, |app, cx| app.generate_cut(cx)).ok();
+                                for _ in 0..40 {
+                                    cx.background_executor().timer(secs(1)).await;
+                                    if this.update(cx, |app, _| app.project.as_ref().is_some_and(|p| !p.timeline.clips.is_empty())).unwrap_or(false) {
+                                        break;
+                                    }
+                                }
+                                cx.background_executor().timer(secs(3)).await;
+                            }
+                            for round in ["first", "second"] {
+                                this.update(cx, |app, cx| {
+                                    app.work(Focus::Edit, cx);
+                                    app.set_playhead(0., cx);
+                                    log::info!("perf-play: 成片 {round} play ({} clips)", app.project.as_ref().map_or(0, |p| p.timeline.clips.len()));
+                                    if !app.is_playing() {
+                                        app.toggle_play(cx);
+                                    }
+                                })
+                                .ok();
+                                cx.background_executor().timer(secs(12)).await;
+                                this.update(cx, |app, cx| {
+                                    if app.is_playing() {
+                                        app.toggle_play(cx);
+                                    }
+                                })
+                                .ok();
+                                cx.background_executor().timer(secs(4)).await;
+                            }
+                            log::info!("perf-play: done");
+                            cx.update(|cx| cx.quit()).ok();
+                        })
+                        .detach();
+                    }
                     if flags.iter().any(|f| f == "--open-latest") {
                         if let Some(id) = app.projects.first().map(|p| p.id.clone()) {
                             app.open_project(&id, cx);

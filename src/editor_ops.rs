@@ -2340,6 +2340,7 @@ impl AicutApp {
             Tick::Waiting => true,
             Tick::Frame { time, frame } => {
                 if let Some(img) = frame.and_then(|f| render_image(size, f)) {
+                    crate::perf::frame();
                     if let Some(old) = self.ed.play_frame.replace(img) {
                         crate::ui::release_image(old, cx);
                     }

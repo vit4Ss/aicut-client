@@ -49,6 +49,7 @@ struct Api {
     set_option_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
     set_property_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
     get_property: unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int,
+    free: unsafe extern "C" fn(*mut c_void),
     command: unsafe extern "C" fn(Handle, *mut *const c_char) -> c_int,
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut Event,
     terminate_destroy: unsafe extern "C" fn(Handle),
@@ -101,6 +102,7 @@ fn load() -> Result<Api> {
             set_option_string: sym!("mpv_set_option_string"),
             set_property_string: sym!("mpv_set_property_string"),
             get_property: sym!("mpv_get_property"),
+            free: sym!("mpv_free"),
             command: sym!("mpv_command"),
             wait_event: sym!("mpv_wait_event"),
             terminate_destroy: sym!("mpv_terminate_destroy"),
@@ -352,6 +354,21 @@ fn run(api: &Api, path: &Path, start: f64, size: (u32, u32), rx: Receiver<Cmd>, 
                         px[3] = 255;
                     }
                     let serial = shared.serial.fetch_add(1, Ordering::Relaxed) + 1;
+                    if serial == 1 {
+                        // which decoder mpv ended up with ("no": the processor decodes every frame)
+                        let prop = |name: &str| {
+                            let n = c(name);
+                            let mut out: *mut c_char = std::ptr::null_mut();
+                            if (api.get_property)(mpv, n.as_ptr(), 1 /* STRING */, &mut out as *mut *mut c_char as *mut c_void) >= 0 && !out.is_null() {
+                                let v = std::ffi::CStr::from_ptr(out).to_string_lossy().into_owned();
+                                (api.free)(out as *mut c_void);
+                                v
+                            } else {
+                                "?".into()
+                            }
+                        };
+                        log::info!("libmpv: {} {}x{} decoded with hwdec={}, drawn at {w}x{h}", prop("video-codec"), prop("width"), prop("height"), prop("hwdec-current"));
+                    }
                     *shared.frame.lock().unwrap() = Some((serial, (w as u32, h as u32), bytes));
                 }
             }

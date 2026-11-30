@@ -570,6 +570,17 @@ fn window_controls(t: &Theme) -> Div {
 
 impl Render for AicutApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t0 = std::time::Instant::now();
+        let el = self.render_window(window, cx);
+        if crate::perf::on() {
+            crate::perf::render(t0.elapsed(), self.src_is_playing() || self.is_playing());
+        }
+        el
+    }
+}
+
+impl AicutApp {
+    fn render_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let t = Theme::of(self.mode);
         // In the editor the keyboard belongs to it (Space, Delete, arrows) unless an input has it.
         if self.overlay == Overlay::NewProject && std::mem::take(&mut self.np.focus) {
