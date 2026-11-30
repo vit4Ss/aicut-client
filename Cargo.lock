@@ -58,6 +58,7 @@ dependencies = [
  "image",
  "libloading",
  "log",
+ "raw-window-handle",
  "rodio",
  "rusqlite",
  "rust-embed",
@@ -68,6 +69,7 @@ dependencies = [
  "trash",
  "unicode-segmentation",
  "ureq",
+ "windows 0.61.3",
 ]
 
 [[package]]

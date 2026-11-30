@@ -5,6 +5,7 @@ mod ai;
 mod app;
 mod assets;
 mod core;
+mod cursor;
 mod dock;
 mod editor_ops;
 mod analysis_ops;
@@ -84,6 +85,7 @@ fn main() {
                 ..Default::default()
             },
             move |window, cx| {
+                cursor::install(window);
                 cx.new(|cx| {
                     let mut app = AicutApp::new(mode, page, overlay, cx.focus_handle());
                     // 「跟随系统」: start in Windows' mode and follow its changes. Decided before init(), which
