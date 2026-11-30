@@ -49,6 +49,8 @@ pub enum AfterCreate {
     Open(Focus),
     /// 素材库 「加入项目 / 提取到项目 → 新建项目」.
     Lib(crate::screens::library::ProjAction),
+    /// 首页 with no projects: footage dropped or picked there goes into the new project, which opens on it.
+    Import(Vec<PathBuf>),
 }
 
 /// The 新建宣传片 dialog: name (input `new_name`) and the folder the project folder goes in.
@@ -301,6 +303,28 @@ impl AicutApp {
         self.open(crate::app::Overlay::NewProject, cx);
     }
 
+    /// Footage dropped on (or picked from) the empty 最近项目: the 新建宣传片 dialog, then the project opens on
+    /// those files. Folders are walked on import; files that are not video, pictures or sound are left out.
+    pub fn new_project_with_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_dir() || crate::core::model::kind_for_path(p).is_some()).collect();
+        if paths.is_empty() {
+            self.notify_user("拖进来的不是视频、图片或声音".to_string(), true, cx);
+            return;
+        }
+        self.ask_new_project(AfterCreate::Import(paths), cx);
+    }
+
+    /// 「选择素材…」 on the empty 最近项目.
+    pub fn pick_files_for_new_project(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("选择素材".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                this.update(cx, |app, cx| app.new_project_with_files(paths, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
     /// 新建宣传片 · 位置 「更改」.
     pub fn choose_new_project_parent(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择放项目的位置".into()) });
@@ -341,6 +365,10 @@ impl AicutApp {
                     AfterCreate::Open(focus) => {
                         self.set_project(p, cx);
                         self.enter_workspace(focus, cx);
+                    }
+                    AfterCreate::Import(paths) => {
+                        self.set_project(p, cx);
+                        self.import_paths(paths, cx);
                     }
                 }
                 cx.notify();

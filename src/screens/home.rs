@@ -1,6 +1,6 @@
 //! 首页 shell: left navigation + main area (首页 content now; other tabs follow in later versions).
 
-use gpui::{div, img, prelude::*, px, Context, Div, FontWeight, MouseButton, ObjectFit, Rgba, SharedString, Window};
+use gpui::{div, img, prelude::*, px, Context, Div, ExternalPaths, FontWeight, MouseButton, ObjectFit, Rgba, SharedString, Window};
 
 use crate::core::model::{fmt_duration, friendly_time, ProjectSummary};
 
@@ -202,6 +202,8 @@ fn start_card(
     div()
         .id(id)
         .flex_1()
+        // narrow windows: the subtitle wraps instead of pushing the second card out of the window
+        .min_w_0()
         .h(px(148.))
         .rounded(px(14.))
         .p(px(24.))
@@ -312,22 +314,75 @@ pub fn project_card(app: &AicutApp, s: &ProjectSummary, width: Option<f32>, wind
     card
 }
 
-/// Where the project cards go while there are none.
-fn no_projects(t: &Theme) -> Div {
+/// Where the project cards go while there are none: fills the space below, takes footage dropped on it (or
+/// picked) for a new 宣传片, and shows the three steps of making one.
+fn no_projects(id: &'static str, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
+    let (accent, soft) = (t.accent, t.accent_soft);
+    let step = |n: &'static str, title: &'static str, sub: &'static str| {
+        div()
+            .w(px(188.))
+            .flex()
+            .items_start()
+            .gap(px(10.))
+            .child(
+                div()
+                    .size(px(22.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(t.raised)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text2)
+                    .child(n),
+            )
+            .child(div().min_w_0().flex().flex_col().gap(px(3.)).child(div().text_size(px(13.)).text_color(t.text).child(title)).child(hint(sub, t)))
+    };
+    let arrow = || div().pt(px(4.)).child(icon("chev_right", 14., t.text3));
     div()
-        .w(px(360.))
-        .h(px(160.))
-        .rounded(px(12.))
-        .border_1()
-        .border_color(t.line)
+        .id(id)
+        .flex_1()
+        .min_h(px(270.))
+        .w_full()
+        .px(px(24.))
+        .py(px(12.))
+        .rounded(px(14.))
+        .border_2()
+        .border_dashed()
+        .border_color(t.raised2)
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(8.))
-        .child(icon("folder_open", 24., t.text3))
-        .child(div().text_size(px(13.)).text_color(t.text2).child("还没有项目"))
-        .child(hint("点「新建宣传片」开始，或用「打开项目」打开别处的项目文件夹", t))
+        // footage dragged over it: the zone lights up; dropped, it becomes a new project
+        .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(soft))
+        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.new_project_with_files(paths.paths().to_vec(), cx)))
+        .child(div().size(px(52.)).rounded_full().bg(t.raised).flex().items_center().justify_center().child(icon("upload", 24., t.text2)))
+        .child(div().mt(px(14.)).text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("还没有项目，把素材拖到这里开始"))
+        .child(div().mt(px(6.)).child(hint("视频、图片、声音或整个文件夹都可以：新建一条宣传片，素材直接导入进去", t)))
+        .child(
+            div().mt(px(18.)).child(
+                button(SharedString::from(format!("{id}-pick")), "选择素材…", Some("folder_plus"), BtnKind::Outline, BtnSize::Md, t)
+                    .on_click(cx.listener(|this, _, _, cx| this.pick_files_for_new_project(cx))),
+            ),
+        )
+        .child(
+            div()
+                .mt(px(28.))
+                .pt(px(20.))
+                .border_t_1()
+                .border_color(t.line)
+                .flex()
+                .items_start()
+                .gap(px(14.))
+                .child(step("1", "导入素材", "拍的视频、产品图、录音"))
+                .child(arrow())
+                .child(step("2", "写下卖点，生成初剪", "AI 挑镜头，配上文案和音乐"))
+                .child(arrow())
+                .child(step("3", "细调后导出", "在时间线上改，导出成片")),
+        )
 }
 
 fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
@@ -336,9 +391,7 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
     for s in &shown {
         grid = grid.child(project_card(app, s, Some(173.), window, t, cx));
     }
-    if app.projects.is_empty() {
-        grid = grid.child(no_projects(t));
-    }
+    let empty = app.projects.is_empty();
     let count = app.projects.len();
     div()
         .flex_1()
@@ -412,7 +465,8 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
                             ),
                         ),
                 )
-                .child(grid),
+                .when(empty, |d| d.flex_1().min_h_0().child(no_projects("home-drop", t, cx)))
+                .when(!empty, |d| d.child(grid)),
         )
 }
 
@@ -437,9 +491,7 @@ fn projects_page(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
         let place = if s.missing { None } else { Some(hint(s.dir.display().to_string(), t).truncate()) };
         grid = grid.child(project_card(app, s, Some(184.), window, t, cx).children(place).child(actions));
     }
-    if app.projects.is_empty() {
-        grid = grid.child(no_projects(t));
-    }
+    let empty = app.projects.is_empty();
     let page = div()
         .id("projects-page")
         .size_full()
@@ -479,7 +531,8 @@ fn projects_page(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                         .child(button("new-proj", "新建宣传片", Some("plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.new_project(cx)))),
                 ),
         )
-        .child(grid);
+        .when(empty, |d| d.child(no_projects("projects-drop", t, cx)))
+        .when(!empty, |d| d.child(grid));
     div().flex_1().min_w_0().child(page)
 }
 
