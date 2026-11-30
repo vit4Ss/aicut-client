@@ -151,6 +151,8 @@ pub struct AicutApp {
     pub np: crate::project_ops::NewProject,
     /// A bar between workflow panels being dragged (dock.rs).
     pub dock_drag: Option<crate::dock::DockDrag>,
+    /// Dragging the 首页 side bar's edge: its width and the pointer's x when the drag began.
+    pub sidebar_drag: Option<(f32, f32)>,
     /// 素材页 原片回看 / 原片时间线 (source_ops.rs).
     pub src: crate::source_ops::SourceView,
     /// The file a right-click menu is open for, and where the click was (window coordinates).
@@ -182,6 +184,7 @@ impl AicutApp {
             moving_location: false,
             np: Default::default(),
             dock_drag: None,
+            sidebar_drag: None,
             src: Default::default(),
             asset_menu: None,
             ed: Default::default(),

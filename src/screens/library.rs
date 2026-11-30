@@ -19,7 +19,6 @@ use crate::ui::{badge, button, checkbox, hint, icon, menu_item, menu_panel, soft
 
 const FILTER_W: f32 = 184.;
 pub const DETAIL_W: f32 = 352.;
-const SIDEBAR_W: f32 = 232.;
 
 pub fn fmt_secs(s: f64) -> String {
     let m = (s / 60.).floor() as u64;
@@ -1482,7 +1481,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     let sel_item = app.lib.sel.as_deref().and_then(|id| app.lib.get(id));
     let sel_hit = app.lib.sel_hit.and_then(|i| app.lib.hits.get(i));
     let has_detail = if searching { sel_hit.is_some() } else { sel_item.is_some() };
-    let main_w = vw - SIDEBAR_W - FILTER_W - 40. - if has_detail { DETAIL_W } else { 0. };
+    let main_w = vw - crate::screens::home::sidebar_width(app) - FILTER_W - 40. - if has_detail { DETAIL_W } else { 0. };
 
     let mut row = div().flex_1().min_h_0().flex().relative();
     if empty {

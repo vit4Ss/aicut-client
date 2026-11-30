@@ -1,6 +1,6 @@
 //! 首页 shell: left navigation + main area (首页 content now; other tabs follow in later versions).
 
-use gpui::{div, img, prelude::*, px, Context, Div, ExternalPaths, FontWeight, MouseButton, ObjectFit, Rgba, SharedString, Window};
+use gpui::{div, img, prelude::*, px, Context, CursorStyle, Div, ExternalPaths, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Rgba, SharedString, Window};
 
 use crate::core::model::{fmt_duration, friendly_time, ProjectSummary};
 
@@ -81,10 +81,49 @@ fn nav_item(
 /// Width of the 首页 side bar, open and folded to icons.
 const SIDEBAR_W: f32 = 232.;
 const SIDEBAR_FOLDED: f32 = 66.;
+/// Dragging the side bar's edge: the narrowest and widest it opens to; let go narrower than `FOLD_AT` and it
+/// folds to icons.
+const SIDEBAR_MIN: f32 = 184.;
+const SIDEBAR_MAX: f32 = 360.;
+const FOLD_AT: f32 = 125.;
+
+/// The side bar's width when open: as dragged by its edge, or the default.
+fn open_width(app: &AicutApp) -> f32 {
+    app.settings.ui.sidebar_w.map_or(SIDEBAR_W, |w| w.clamp(SIDEBAR_MIN, SIDEBAR_MAX))
+}
+
+/// The side bar's width now (folded or open), for pages that lay out the rest of the window.
+pub fn sidebar_width(app: &AicutApp) -> f32 {
+    if app.settings.ui.sidebar_folded {
+        SIDEBAR_FOLDED
+    } else {
+        open_width(app)
+    }
+}
+
+fn drag_sidebar(app: &mut AicutApp, x: f32, cx: &mut Context<AicutApp>) {
+    let Some((start, origin)) = app.sidebar_drag else { return };
+    let raw = start + x - origin;
+    let ui = &mut app.settings.ui;
+    ui.sidebar_folded = raw < FOLD_AT;
+    if !ui.sidebar_folded {
+        ui.sidebar_w = Some(raw.clamp(SIDEBAR_MIN, SIDEBAR_MAX));
+    }
+    cx.notify();
+}
+
+fn end_sidebar_drag(app: &mut AicutApp, cx: &mut Context<AicutApp>) {
+    if app.sidebar_drag.take().is_some() {
+        log::info!("sidebar: width {:.0} folded {}", open_width(app), app.settings.ui.sidebar_folded);
+        app.persist_settings();
+        cx.notify();
+    }
+}
 
 fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let (fold, moving) = crate::ui::transition(&gpui::ElementId::Name("sidebar-fold".into()), app.settings.ui.sidebar_folded);
-    let width = SIDEBAR_W + (SIDEBAR_FOLDED - SIDEBAR_W) * fold;
+    let open = open_width(app);
+    let width = open + (SIDEBAR_FOLDED - open) * fold;
     let account = div()
         .id("account")
         .flex()
@@ -143,10 +182,8 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
             this.persist_settings();
             cx.notify();
         }));
-    div()
-        .w(px(width))
-        .h_full()
-        .flex_none()
+    let bar = div()
+        .size_full()
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -164,7 +201,43 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
         .child(
             nav_item("nav-settings", "cpu", "设置", matches!(app.overlay, Overlay::Settings(_)), fold, t)
                 .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::General), cx))),
+        );
+    // the line on its right: drag it to make the bar wider or narrower (far enough left, it folds to icons);
+    // a double-click puts it back to the default width
+    let dragging = app.sidebar_drag.is_some();
+    let (accent, idle) = (t.accent, t.line);
+    let edge = div()
+        .id("sidebar-edge")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(-3.))
+        .w(px(7.))
+        .flex()
+        .justify_center()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .tooltip(crate::ui::tip("拖动调整宽度，双击恢复"))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                if e.click_count >= 2 {
+                    this.sidebar_drag = None;
+                    this.settings.ui.sidebar_w = None;
+                    this.settings.ui.sidebar_folded = false;
+                    log::info!("sidebar: width reset");
+                    this.persist_settings();
+                } else {
+                    this.sidebar_drag = Some((width, f32::from(e.position.x)));
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }),
         )
+        .hover_anim(move |d, p| {
+            let p = if dragging { 1. } else { p };
+            d.when(p > 0.01, |d| d.child(div().w(px(1. + 2. * p)).h_full().bg(crate::ui::mix(idle, accent, p))))
+        });
+    div().relative().w(px(width)).h_full().flex_none().child(bar).child(edge)
 }
 
 /// Name shown for the account: the backend's, or a note that there is none.
@@ -601,7 +674,32 @@ pub fn render(app: &AicutApp, tab: HomeTab, window: &Window, t: &Theme, cx: &mut
         HomeTab::Projects => projects_page(app, window, t, cx),
         HomeTab::Library => crate::screens::library::render(app, window, t, cx),
     };
-    div().size_full().flex().child(sidebar(app, tab, t, cx)).child(main)
+    div()
+        .size_full()
+        .relative()
+        .flex()
+        .child(sidebar(app, tab, t, cx))
+        .child(main)
+        // while the side bar's edge is dragged: a cover over the page follows the pointer (and keeps the cursor)
+        .when(app.sidebar_drag.is_some(), |d| {
+            d.child(
+                div()
+                    .id("sidebar-drag")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                        if e.pressed_button == Some(MouseButton::Left) {
+                            drag_sidebar(this, f32::from(e.position.x), cx)
+                        } else {
+                            end_sidebar_drag(this, cx)
+                        }
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| end_sidebar_drag(this, cx)))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| end_sidebar_drag(this, cx))),
+            )
+        })
 }
 
 /// The menu under the project name in the title bar: rename, its folder, other recent projects, new / open.

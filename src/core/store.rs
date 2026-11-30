@@ -82,6 +82,8 @@ pub struct Settings {
 pub struct UiSettings {
     /// 首页 side bar folded to icons.
     pub sidebar_folded: bool,
+    /// 首页 side bar width when open, dragged by its edge (none: the default).
+    pub sidebar_w: Option<f32>,
     /// Panel layouts by page ("assets", "reference", "editor"); a page not listed uses its default.
     pub layouts: std::collections::BTreeMap<String, super::layout::Layout>,
 }
