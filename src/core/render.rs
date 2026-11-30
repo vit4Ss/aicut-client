@@ -556,7 +556,7 @@ fn pip_video(k: usize, i: usize, x: &Placed, still: bool, w: u32, fps: u32, len:
     let look = &x.look;
     let sp = look.speed();
     let speed = if still || (sp - 1.).abs() < 1e-6 { "setpts=PTS-STARTPTS".to_string() } else { format!("setpts=(PTS-STARTPTS)/{sp:.4}") };
-    let ow = ((w as f64 * x.scale.clamp(0.05, 2.)) / 2.).round().max(1.) as u32 * 2;
+    let ow = ((w as f64 * x.scale.clamp(0.05, 4.)) / 2.).round().max(1.) as u32 * 2;
     let mut chain = format!("[{k}:v]{speed}{},scale={ow}:-2,fps={fps},", geometry(look));
     if let Some((b, c, s)) = look.eq() {
         if b.abs() > 1e-6 || (c - 1.).abs() > 1e-6 {
@@ -1418,6 +1418,17 @@ mod tests {
         assert!(!(r2 > 180 && g2 < 80 && b2 < 80), "not there before it starts");
         let (r3, g3, b3) = px(&during, 180, 960);
         assert!(!(r3 > 180 && g3 < 80 && b3 < 80), "only in its corner");
+        // a clip moved up from the main track keeps filling the frame: a 16:9 picture over the 9:16 frame at
+        // 3.2× the frame's width covers it, top to bottom and side to side
+        let mut q = p.clone();
+        (q.timeline.overlays[0].x, q.timeline.overlays[0].y, q.timeline.overlays[0].scale) = (0.5, 0.5, 3.2);
+        let of = ExportOptions { out: dir.path().join("fill.mp4"), ..opts.clone() };
+        let rf = export(&tools, &q, &of, &dir.path().join("wf"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
+        let ff = command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-ss", "2.0"]).arg("-i").arg(&rf.path).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap().stdout;
+        for (x, y) in [(10, 10), (710, 10), (360, 640), (10, 1270), (710, 1270)] {
+            let (r_, g_, b_) = px(&ff, x, y);
+            assert!(r_ > 180 && g_ < 80 && b_ < 80, "filled at ({x}, {y}): {:?}", (r_, g_, b_));
+        }
         // the beep is in the sound: louder than the clips' own sound around 1 s
         let pcm = |muted: bool| {
             let mut q = p.clone();

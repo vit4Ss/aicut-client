@@ -699,7 +699,7 @@ impl AicutApp {
                 }
                 PlayerDrag::PipScale { cx: c0, cy: c1, d0, orig } => {
                     if let Some(o) = pip.and_then(|k| tl.overlays.get_mut(k)) {
-                        o.scale = (orig * (dist(c0, c1) / d0.max(1.)) as f64).clamp(0.05, 2.);
+                        o.scale = (orig * (dist(c0, c1) / d0.max(1.)) as f64).clamp(0.05, 4.);
                     }
                 }
                 PlayerDrag::MainPan { x0, y0, orig, over } => {
@@ -1865,6 +1865,21 @@ impl AicutApp {
             return self.notify_user("主轨至少要留一个镜头", true, cx);
         }
         let len = c.duration();
+        // the same picture as on the main track: filling the frame (cut off at the sides) or all of it
+        let scale = self
+            .project
+            .as_ref()
+            .and_then(|p| {
+                let a = p.assets.iter().find(|a| a.id == c.asset_id).filter(|a| a.width > 0 && a.height > 0)?;
+                let (fw, fh) = p.brief.aspect.size_1080();
+                let k = (a.width as f64 / a.height as f64) / (fw as f64 / fh as f64);
+                Some(match c.look.fit {
+                    crate::core::model::Fit::Fill => k.max(1.),
+                    crate::core::model::Fit::Fit => k.min(1.),
+                })
+            })
+            .unwrap_or(1.)
+            .clamp(0.05, 4.);
         let mut idx = 0;
         self.edit_timeline("移到画中画轨", cx, |tl| {
             tl.clips.remove(clip);
@@ -1872,7 +1887,7 @@ impl AicutApp {
             let start = start.clamp(0., (total - 0.1).max(0.));
             // the asked track when it is free there, else the nearest free one above it
             let track = (track..=250).find(|&tr| tlops::fits(&tl.overlays, "", tr, start, len)).unwrap_or(track);
-            tl.overlays.push(Placed { id: new_id("o"), asset_id: c.asset_id.clone(), track, start, src_in: c.src_in, src_out: c.src_out, look: c.look.clone(), x: 0.5, y: 0.5, scale: 1. });
+            tl.overlays.push(Placed { id: new_id("o"), asset_id: c.asset_id.clone(), track, start, src_in: c.src_in, src_out: c.src_out, look: c.look.clone(), x: 0.5, y: 0.5, scale });
             idx = tl.overlays.len() - 1;
         });
         log::info!("clip {clip} → 画中画 track {track} at {start:.2}");

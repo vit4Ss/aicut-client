@@ -245,7 +245,7 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
             let Some((_, pic)) = app.ed.scrub_pips.iter().find(|(id, _)| id == &o.id) else { continue };
             let sz = pic.size(0);
             let (iw, ih) = (sz.width.0.max(1) as f32, sz.height.0.max(1) as f32);
-            let pw = fw * o.scale.clamp(0.05, 2.) as f32;
+            let pw = fw * o.scale.clamp(0.05, 4.) as f32;
             let ph = pw * ih / iw;
             let (l, tp) = (fw * o.x as f32 - pw / 2., fh * o.y as f32 - ph / 2.);
             let sel = pip_sel == Some(idx);
