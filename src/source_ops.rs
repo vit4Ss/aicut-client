@@ -51,6 +51,11 @@ pub struct SourceView {
     pub mpv: Option<(String, crate::core::mpv::Mpv)>,
     pub mpv_playing: bool,
     mpv_seen: u64,
+    /// The asset a libmpv player is being opened for (in the background), whether to play as soon as it is
+    /// there (or as soon as libmpv itself has loaded), and assets libmpv could not open (FFmpeg plays those).
+    pub mpv_opening: Option<String>,
+    mpv_play_when_open: bool,
+    mpv_failed: std::collections::HashSet<String>,
     pub play_frame: Option<Arc<RenderImage>>,
     play_gen: u64,
     play_t0: f64,
@@ -86,6 +91,9 @@ impl Default for SourceView {
             mpv: None,
             mpv_playing: false,
             mpv_seen: 0,
+            mpv_opening: None,
+            mpv_play_when_open: false,
+            mpv_failed: Default::default(),
             play_frame: None,
             play_gen: 0,
             play_t0: 0.,
@@ -135,7 +143,7 @@ impl AicutApp {
         let aid = self.src_asset().map(|a| a.id.clone());
         if self.src.asset != aid {
             self.src_stop(cx);
-            self.src.mpv = None;
+            self.drop_mpv();
             self.src.asset = aid;
             self.src.zoom = 0.;
         }
@@ -164,6 +172,7 @@ impl AicutApp {
         } else {
             self.src.want = Some((a.path.clone(), a.kind, t));
             self.src_pump(cx);
+            self.src_prepare_mpv(false, cx);
         }
         cx.notify();
     }
@@ -346,18 +355,101 @@ impl AicutApp {
     }
 
     /// Playing now (libmpv or the FFmpeg pipes).
+    /// Playing, or about to (the player is starting).
     pub fn src_is_playing(&self) -> bool {
-        self.src.mpv_playing || self.src.playing.is_some()
+        self.src.mpv_playing || self.src.playing.is_some() || self.src.mpv_play_when_open
     }
 
     pub fn src_toggle_play(&mut self, cx: &mut Context<Self>) {
         if self.src_is_playing() {
+            let last = self.src.play_frame.take();
+            let mpv = self.src.mpv_playing;
             self.src_stop(cx);
             let t = self.src.playhead;
-            self.src_seek(t, cx);
+            match last.filter(|_| mpv) {
+                // the frame on screen is the one at the playhead: it stays, instead of decoding it again
+                Some(img) => {
+                    if let Some(old) = self.src.still.replace(img) {
+                        crate::ui::release_image(old, cx);
+                    }
+                    self.src.still_file = None;
+                    self.src.want = None;
+                    if let Some(id) = self.src_asset().and_then(|a| segops::index_at(&a.segments, t).map(|i| a.segments[i].id.clone())) {
+                        self.sel_segment = Some(id);
+                    }
+                    cx.notify();
+                }
+                None => self.src_seek(t, cx),
+            }
         } else {
             self.src_play(cx);
         }
+    }
+
+    /// The size libmpv draws `a` at: its own shape, long side 1280.
+    fn mpv_size(a: &Asset) -> (u32, u32) {
+        let (w, h) = if a.width > 0 && a.height > 0 { (a.width as f32, a.height as f32) } else { (16., 9.) };
+        let k = 1280. / w.max(h);
+        (((w * k) as u32 / 2 * 2).max(2), ((h * k) as u32 / 2 * 2).max(2))
+    }
+
+    /// A libmpv player goes away on a thread of its own (closing it waits for its decoder).
+    fn drop_mpv(&mut self) {
+        if let Some(old) = self.src.mpv.take() {
+            std::thread::spawn(move || drop(old));
+        }
+    }
+
+    /// Have a paused libmpv player ready for the 原片 on screen, opened in the background, so that play starts
+    /// at once. `now`: also when the 原片 is not on screen (play was pressed).
+    pub fn src_prepare_mpv(&mut self, now: bool, cx: &mut Context<Self>) {
+        if crate::core::mpv::loaded() != Some(true) {
+            return;
+        }
+        if !now && !(self.page == Page::Workspace && self.focus == crate::app::Focus::Source) {
+            return;
+        }
+        let Some(a) = self.src_asset().cloned() else { return };
+        if a.kind != AssetKind::Video || self.src.mpv_failed.contains(&a.id) {
+            return;
+        }
+        if self.src.mpv.as_ref().is_some_and(|(id, p)| *id == a.id && p.failed().is_none()) || self.src.mpv_opening.as_deref() == Some(a.id.as_str()) {
+            return;
+        }
+        self.drop_mpv();
+        self.src.mpv_opening = Some(a.id.clone());
+        let (id, path, t0, size) = (a.id.clone(), a.path.clone(), self.src.playhead, Self::mpv_size(&a));
+        let job = cx.background_executor().spawn(async move {
+            let t = std::time::Instant::now();
+            let r = crate::core::mpv::Mpv::open(&path, t0, size, true);
+            crate::perf::took(format_args!("opening libmpv"), t);
+            r
+        });
+        cx.spawn(async move |this, cx| {
+            let r = job.await;
+            this.update(cx, |app, cx| {
+                let wanted = app.src.mpv_opening.as_deref() == Some(id.as_str()) && app.src_asset().is_some_and(|a| a.id == id);
+                if app.src.mpv_opening.as_deref() == Some(id.as_str()) {
+                    app.src.mpv_opening = None;
+                }
+                match r {
+                    Ok(p) if wanted => app.src.mpv = Some((id, p)),
+                    Ok(p) => {
+                        std::thread::spawn(move || drop(p));
+                        return;
+                    }
+                    Err(e) => {
+                        log::warn!("libmpv: {e:#}; playing with FFmpeg");
+                        app.src.mpv_failed.insert(id);
+                    }
+                }
+                if std::mem::take(&mut app.src.mpv_play_when_open) {
+                    app.src_play(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Play the file from the playhead to its end, with sound.
@@ -373,8 +465,39 @@ impl AicutApp {
         if t0 >= a.duration - 0.05 {
             t0 = 0.;
         }
-        if crate::core::mpv::available() && self.src_play_mpv(&a, t0, cx) {
-            return;
+        match crate::core::mpv::loaded() {
+            // libmpv is still loading: play once it is there (the window does not wait for it)
+            None => {
+                if !self.src.mpv_play_when_open {
+                    self.src.mpv_play_when_open = true;
+                    cx.spawn(async move |this, cx| {
+                        while crate::core::mpv::loaded().is_none() {
+                            cx.background_executor().timer(Duration::from_millis(50)).await;
+                        }
+                        this.update(cx, |app, cx| {
+                            if std::mem::take(&mut app.src.mpv_play_when_open) {
+                                app.src_play(cx);
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+                cx.notify();
+                return;
+            }
+            Some(true) if !self.src.mpv_failed.contains(&a.id) => {
+                if self.src.mpv.as_ref().is_some_and(|(id, p)| *id == a.id && p.failed().is_none()) {
+                    self.src_play_mpv(t0, cx);
+                } else {
+                    // the player opens in the background and plays when it is there
+                    self.src.mpv_play_when_open = true;
+                    self.src_prepare_mpv(true, cx);
+                    cx.notify();
+                }
+                return;
+            }
+            _ => {}
         }
         let mut p = self.preview_project(&a);
         p.timeline.clips = vec![crate::core::model::Clip { id: "c".into(), asset_id: a.id.clone(), src_in: t0, src_out: a.duration, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None }];
@@ -400,7 +523,7 @@ impl AicutApp {
     /// Let go of the asset on screen (it is being removed): stop playing, drop its pictures and decoder.
     pub fn src_forget(&mut self, cx: &mut Context<Self>) {
         self.src_stop(cx);
-        self.src.mpv = None;
+        self.drop_mpv();
         if let Some(old) = self.src.still.take() {
             crate::ui::release_image(old, cx);
         }
@@ -414,30 +537,14 @@ impl AicutApp {
         self.src.decoders = Default::default();
     }
 
-    /// Play with libmpv (reusing the paused player of this asset). False when it could not start.
-    fn src_play_mpv(&mut self, a: &Asset, t0: f64, cx: &mut Context<Self>) -> bool {
-        let reuse = self.src.mpv.as_ref().is_some_and(|(id, p)| *id == a.id && p.failed().is_none());
-        if reuse {
-            if let Some((_, p)) = &self.src.mpv {
-                p.seek(t0);
-                p.set_pause(false);
-            }
-        } else {
-            self.src.mpv = None;
-            // frames in the picture's own shape, long side 1280
-            let (w, h) = if a.width > 0 && a.height > 0 { (a.width as f32, a.height as f32) } else { (16., 9.) };
-            let k = 1280. / w.max(h);
-            let size = (((w * k) as u32 / 2 * 2).max(2), ((h * k) as u32 / 2 * 2).max(2));
-            match crate::core::mpv::Mpv::open(&a.path, t0, size) {
-                Ok(p) => self.src.mpv = Some((a.id.clone(), p)),
-                Err(e) => {
-                    log::warn!("libmpv: {e:#}; playing with FFmpeg");
-                    return false;
-                }
-            }
-        }
+    /// Play with the libmpv player of the asset on screen (open and paused) from `t0`.
+    fn src_play_mpv(&mut self, t0: f64, cx: &mut Context<Self>) {
+        let Some((_, p)) = &self.src.mpv else { return };
+        // frames it drew before (paused somewhere else) are not shown
+        self.src.mpv_seen = p.serial();
+        p.seek(t0);
+        p.set_pause(false);
         self.src.mpv_playing = true;
-        self.src.mpv_seen = 0;
         self.src.play_t0 = t0;
         self.src.play_gen += 1;
         let gen = self.src.play_gen;
@@ -449,7 +556,6 @@ impl AicutApp {
         })
         .detach();
         cx.notify();
-        true
     }
 
     fn src_tick_mpv(&mut self, gen: u64, cx: &mut Context<Self>) -> bool {
@@ -468,7 +574,7 @@ impl AicutApp {
         };
         if let Some(e) = p.failed() {
             self.src_stop(cx);
-            self.src.mpv = None;
+            self.drop_mpv();
             self.notify_user(format!("播放出错：{e}"), true, cx);
             return false;
         }
@@ -509,6 +615,7 @@ impl AicutApp {
     }
 
     pub fn src_stop(&mut self, cx: &mut Context<Self>) {
+        self.src.mpv_play_when_open = false;
         if self.src.mpv_playing {
             self.src.mpv_playing = false;
             self.src.play_gen += 1;

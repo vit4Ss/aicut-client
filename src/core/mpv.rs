@@ -120,8 +120,9 @@ fn load() -> Result<Api> {
     Err(last)
 }
 
+static API: OnceLock<Option<Api>> = OnceLock::new();
+
 fn api() -> Option<&'static Api> {
-    static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| match load() {
         Ok(a) => Some(a),
         Err(e) => {
@@ -132,9 +133,31 @@ fn api() -> Option<&'static Api> {
     .as_ref()
 }
 
-/// libmpv can be used on this computer.
-pub fn available() -> bool {
+/// libmpv can be used on this computer (waits for it to load; tests).
+#[cfg(test)]
+fn available() -> bool {
     std::env::var_os("AICUT_NO_MPV").is_none() && api().is_some()
+}
+
+/// Load libmpv on a thread of its own, at start: the library is large and loading it the first time after the
+/// computer started (and the virus scan of it) took seconds — long enough to freeze the window when it
+/// happened on the first click on play.
+pub fn preload() {
+    if std::env::var_os("AICUT_NO_MPV").is_none() {
+        std::thread::Builder::new().name("mpv-load".into()).spawn(|| {
+            let t0 = std::time::Instant::now();
+            api();
+            crate::perf::took(format_args!("loading libmpv"), t0);
+        }).ok();
+    }
+}
+
+/// Whether libmpv can be used, without waiting: None while it is still loading.
+pub fn loaded() -> Option<bool> {
+    if std::env::var_os("AICUT_NO_MPV").is_some() {
+        return Some(false);
+    }
+    API.get().map(|a| a.is_some())
 }
 
 fn err(api: &Api, code: c_int) -> String {
@@ -185,7 +208,9 @@ pub struct Mpv {
 
 impl Mpv {
     /// Start playing `path` from `start` seconds; frames come at `size` (the picture's own shape).
-    pub fn open(path: &Path, start: f64, size: (u32, u32)) -> Result<Mpv> {
+    /// Open `path` at `start` (paused: ready to play at once, its first frame rendered). Waits for libmpv to
+    /// start up — call it off the UI thread.
+    pub fn open(path: &Path, start: f64, size: (u32, u32), paused: bool) -> Result<Mpv> {
         let api = api().ok_or_else(|| anyhow!("libmpv 不可用"))?;
         let (tx, rx) = channel();
         let wake = Arc::new(Wake::default());
@@ -197,7 +222,7 @@ impl Mpv {
         let thread = std::thread::Builder::new()
             .name("mpv".into())
             .spawn(move || {
-                if let Err(e) = run(api, &path, start, size, rx, &w2, &s2, &ready_tx) {
+                if let Err(e) = run(api, &path, start, size, paused, rx, &w2, &s2, &ready_tx) {
                     log::warn!("mpv: {e:#}");
                     *s2.failed.lock().unwrap() = Some(format!("{e:#}"));
                     ready_tx.send(Err(e)).ok();
@@ -236,6 +261,11 @@ impl Mpv {
         }
     }
 
+    /// The serial of the newest frame rendered so far (frames after it are new).
+    pub fn serial(&self) -> u64 {
+        self.shared.serial.load(Ordering::Relaxed)
+    }
+
     pub fn time(&self) -> f64 {
         f64::from_bits(self.shared.time.load(Ordering::Relaxed))
     }
@@ -259,7 +289,7 @@ impl Drop for Mpv {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(api: &Api, path: &Path, start: f64, size: (u32, u32), rx: Receiver<Cmd>, wake: &Arc<Wake>, shared: &Shared, ready: &Sender<Result<()>>) -> Result<()> {
+fn run(api: &Api, path: &Path, start: f64, size: (u32, u32), paused: bool, rx: Receiver<Cmd>, wake: &Arc<Wake>, shared: &Shared, ready: &Sender<Result<()>>) -> Result<()> {
     let c = |s: &str| CString::new(s).unwrap();
     // SAFETY: plain libmpv calls on a handle this thread owns; everything is freed below in order
     unsafe {
@@ -280,6 +310,7 @@ fn run(api: &Api, path: &Path, start: f64, size: (u32, u32), rx: Receiver<Cmd>, 
             ("audio-display", "no"),
             ("hr-seek", "yes"),
             ("start", &format!("{start:.3}")),
+            ("pause", if paused { "yes" } else { "no" }),
         ] {
             opt(k, v);
         }
@@ -422,7 +453,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(st.success());
-        let p = Mpv::open(&src, 0.5, (320, 180)).unwrap();
+        let p = Mpv::open(&src, 0.5, (320, 180), false).unwrap();
         let mut seen = 0;
         let mut frames = 0;
         let t0 = std::time::Instant::now();

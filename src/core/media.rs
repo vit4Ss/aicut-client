@@ -82,6 +82,21 @@ pub fn command(program: &Path) -> Command {
     c
 }
 
+/// `command` for long passes over a whole file in the background (analysis): below normal priority, so
+/// playback and the window keep the processor they need while it runs.
+pub fn background_command(program: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut c = command(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        c.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    c
+}
+
 /// Runs FFmpeg with `-progress pipe:1` (put it before the input), reporting how far it got as a share of
 /// `duration`. Returns FFmpeg's log (stderr).
 fn run_with_progress(mut c: Command, duration: f64, progress: &dyn Fn(f32)) -> Result<String> {
@@ -229,7 +244,7 @@ pub fn detect_scenes(tools: &Tools, input: &Path) -> Result<Vec<f64>> {
 
 /// `detect_scenes`, reporting progress over a video of `duration` seconds.
 pub fn detect_scenes_with(tools: &Tools, input: &Path, duration: f64, progress: &dyn Fn(f32)) -> Result<Vec<f64>> {
-    let mut c = command(&tools.ffmpeg);
+    let mut c = background_command(&tools.ffmpeg);
     c.args(["-hide_banner", "-nostats", "-progress", "pipe:1", "-i"])
         .arg(input)
         .args(["-an", "-sn", "-dn", "-vf", &format!("scale=240:-2,select='gt(scene,{SCENE_THRESHOLD})',showinfo"), "-f", "null", "-"]);
@@ -289,7 +304,7 @@ pub fn keyframe_pass(tools: &Tools, input: &Path, dir: &Path, duration: f64, pro
             std::fs::remove_file(e.path()).ok();
         }
     }
-    let mut c = command(&tools.ffmpeg);
+    let mut c = background_command(&tools.ffmpeg);
     c.args(["-hide_banner", "-nostats", "-progress", "pipe:1", "-skip_frame", "nokey", "-i"])
         .arg(input)
         .args(["-an", "-sn", "-dn", "-vf", &format!("scale=320:-2,scdet=threshold={KEYFRAME_SCENE_THRESHOLD},showinfo"), "-fps_mode", "passthrough", "-q:v", "5"])
@@ -581,7 +596,7 @@ fn speech_audio(tools: &Tools, asset: &Asset, work: &Path) -> Result<Option<Stri
         return Ok(None);
     }
     let out = work.join("audio.m4a");
-    let mut c = command(&tools.ffmpeg);
+    let mut c = background_command(&tools.ffmpeg);
     c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(&asset.path).args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "24k"]).arg(&out);
     if run(c).is_ok() && out.is_file() {
         return Ok(Some(base64::engine::general_purpose::STANDARD.encode(std::fs::read(&out)?)));
@@ -727,7 +742,7 @@ pub fn waveform(tools: &Tools, input: &Path, out: &Path) -> Result<()> {
 
 /// The sound as a 1600×60 picture, reporting progress over `duration` seconds (it reads the whole track).
 pub fn waveform_with(tools: &Tools, input: &Path, out: &Path, duration: f64, progress: &dyn Fn(f32)) -> Result<()> {
-    let mut c = command(&tools.ffmpeg);
+    let mut c = background_command(&tools.ffmpeg);
     c.args(["-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-y", "-i"])
         .arg(input)
         .args(["-sn", "-dn", "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=1600x60:colors=0x8C8C8C", "-frames:v", "1"])

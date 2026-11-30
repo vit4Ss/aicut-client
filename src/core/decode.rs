@@ -86,7 +86,10 @@ impl Decoder {
         let step = if rate.numerator() > 0 && rate.denominator() > 0 { rate.denominator() as f64 / rate.numerator() as f64 } else { 1. / 30. };
         let rotation = rotation(&st);
         let mut ctx = ff::codec::context::Context::from_parameters(st.parameters())?;
-        ctx.set_threading(ff::codec::threading::Config { kind: ff::codec::threading::Type::Frame, count: 0 });
+        // a few threads, not one per core: a still is one frame, and each frame thread makes the decoder run
+        // that many frames past it — with 16 that was every core busy on each seek, stop and cut
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4);
+        ctx.set_threading(ff::codec::threading::Config { kind: ff::codec::threading::Type::Frame, count: threads });
         let decoder = ctx.decoder().video()?;
         Ok(Self { path: path.to_path_buf(), input, stream, time_base, decoder, rotation, scaler: None, held: None, ahead: None, step, eof: false })
     }

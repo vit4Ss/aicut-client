@@ -78,6 +78,15 @@ pub struct Notice {
 impl AicutApp {
     /// Second-stage setup that needs the entity context (inputs + their subscriptions).
     pub fn init(&mut self, cx: &mut Context<Self>) {
+        // libmpv loads in the background from the start; the 原片 on screen gets its player once it is there
+        crate::core::mpv::preload();
+        cx.spawn(async move |this, cx| {
+            while crate::core::mpv::loaded().is_none() {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+            }
+            this.update(cx, |app, cx| app.src_prepare_mpv(false, cx)).ok();
+        })
+        .detach();
         let t = Theme::of(self.mode);
         let mk = |cx: &mut Context<Self>, ph: &'static str| cx.new(|cx| TextInput::new(cx, "", ph, &t));
         let inputs = Inputs {

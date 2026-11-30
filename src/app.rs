@@ -236,7 +236,9 @@ impl AicutApp {
         self.stop_play(cx);
         self.stop_ref_play(cx);
         self.src_stop(cx);
+        // closed here and now (not on a thread): the caller may be about to move or delete the file
         self.src.mpv = None;
+        self.src.mpv_opening = None;
     }
 
     /// The open project has a reference taken apart into shots.
