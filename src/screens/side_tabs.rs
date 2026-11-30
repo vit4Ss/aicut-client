@@ -194,7 +194,7 @@ pub fn text_pane(p: &Project, t: &Theme, cx: &mut Context<AicutApp>) -> gpui::St
     // 字幕 of what is said in the footage
     let n = p.timeline.captions.len();
     body.child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(format!("字幕 {n}")))
-        .child(hint("原声里说的话做成字幕：素材做过「AI 分析并切分」后可以识别；也可以导入 .srt。样式在右边「字幕」标签里和旁白字幕一起设置", t))
+        .child(hint("原声里说的话做成字幕：素材做过「AI 切分」后可以识别；也可以导入 .srt。样式在右边「字幕」标签里和旁白字幕一起设置", t))
         .child(
             div()
                 .flex()

@@ -704,7 +704,7 @@ enum Lane {
 
 fn lane_h(l: Lane) -> f32 {
     match l {
-        Lane::Main => 62.,
+        Lane::Main => crate::editor_ops::PIP_ROW - ROW_GAP,
         Lane::Pip(_) | Lane::NewPip => crate::editor_ops::PIP_ROW - ROW_GAP,
         Lane::Audio(_) | Lane::NewAudio | Lane::Music => crate::editor_ops::AUDIO_ROW - ROW_GAP,
         Lane::Voice => 28.,
@@ -741,6 +741,8 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     let width = (total as f32 * z + 120.).max(view_w);
     let x = |s: f64| s as f32 * z;
     let dragging = cx.has_active_drag();
+    // a main clip or a 画中画 being moved: room for a new 画中画 track above
+    let moving_video = matches!(app.ed.drag, Some(Drag::Move { moving: true, .. }) | Some(Drag::Placed { pip: true, moving: true, .. }));
     let starts = tlops::starts(tl);
     let main_locked = tl.track("main").locked;
     let sel_ring = t.text;
@@ -784,7 +786,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     let avail = (area.h - crate::dock::STRIP - 42. - RULER).max(60.);
     let mut top = RULER + if stack + 16. < avail { (avail * 0.42 - lane_h(Lane::Main) / 2. - main_off).max(10.) } else { 10. };
     // a new 画中画 row above while dragging: in the free space when there is some
-    if dragging && top - RULER < crate::editor_ops::PIP_ROW + 6. {
+    if (dragging || moving_video) && top - RULER < crate::editor_ops::PIP_ROW + 6. {
         top = RULER + crate::editor_ops::PIP_ROW + 6.;
     }
     let mut rows: Vec<(Lane, f32)> = Vec::new();
@@ -793,8 +795,10 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
         rows.push((*l, y));
         y += lane_h(*l) + ROW_GAP;
     }
-    if dragging {
+    if dragging || moving_video {
         rows.insert(0, (Lane::NewPip, top - crate::editor_ops::PIP_ROW));
+    }
+    if dragging {
         rows.push((Lane::NewAudio, y));
         y += lane_h(Lane::NewAudio) + ROW_GAP;
     }
@@ -1014,7 +1018,9 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 let how = if e.modifiers.shift { Pick::Range } else if e.modifiers.secondary() { Pick::Toggle } else { Pick::One };
                 this.pick_clip(i, how, cx);
                 if how == Pick::One && !this.timeline().is_some_and(|t| t.track("main").locked) {
-                    this.start_drag(Drag::Move { clip: i, x0: f32::from(e.position.x), moving: false }, cx);
+                    let (x0, y0) = (f32::from(e.position.x), f32::from(e.position.y));
+                    let grab = this.timeline().map(|tl| x_to_time(this, x0) - tlops::starts(tl)[i]).unwrap_or(0.);
+                    this.start_drag(Drag::Move { clip: i, x0, y0, grab, moving: false }, cx);
                 }
             }));
         let mut pics = div().w_full().h(px(pic_h)).flex().overflow_hidden();
@@ -1183,7 +1189,9 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             let a = asset(p, &o.asset_id);
             let ow = (o.duration() as f32 * z - 2.).max(4.);
             let sel = app.ed.sel_placed == Some((pip, k));
-            let (tint, line) = if pip { (gpui::rgba(0x7c5cff33), gpui::rgba(0x8b6cffcc)) } else { (gpui::rgba(0x22c55e33), gpui::rgba(0x22a85acc)) };
+            // 画中画 looks like a main clip (pictures, its sound under them), like 剪映's video tracks
+            let (tint, line) = if pip { (gpui::rgb(0x1c3b3b).into(), gpui::rgba(0x00000000)) } else { (gpui::rgba(0x22c55e33), gpui::rgba(0x22a85acc)) };
+            let going_main = pip && app.ed.drop_main && matches!(app.ed.drag, Some(Drag::Placed { pip: true, idx, moving: true, .. }) if idx == k);
             let mut el = div()
                 .id(gpui::SharedString::from(format!("placed-{}-{k}", if pip { "pip" } else { "snd" })))
                 .absolute()
@@ -1192,14 +1200,13 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .w(px(ow))
                 .h(px(ih))
                 .flex()
-                .rounded(px(4.))
+                .when(pip, |d| d.flex_col())
+                .rounded(px(if pip { 5. } else { 4. }))
                 .overflow_hidden()
                 .bg(tint)
-                .border_1()
-                .border_color(if sel { sel_ring } else { line })
-                .when(sel, |d| d.border_2())
+                .when(!pip, |d| d.border_1().border_color(if sel { sel_ring } else { line }).when(sel, |d| d.border_2()))
                 .cursor_pointer()
-                .when(st.hidden || st.muted, |d| d.opacity(0.45))
+                .when(st.hidden || st.muted || going_main, |d| d.opacity(0.45))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.pick_placed(pip, k, cx);
@@ -1215,20 +1222,42 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 }));
             if let Some(a) = a {
                 if pip {
-                    let n = ((ow / (ih * 16. / 9.)).ceil() as usize).max(1);
+                    let sound = a.has_audio && a.kind == AssetKind::Video && o.look.volume > 0.001 && !st.muted;
+                    let pic_h = if sound { ih - 16. } else { ih };
+                    let n = ((ow / (pic_h * 16. / 9.)).ceil() as usize).max(1);
+                    let mut pics = div().w_full().h(px(pic_h)).flex().overflow_hidden();
                     let frames = strip_frames(a, o.src_in, o.src_out, n);
                     let last = frames.len().saturating_sub(1);
                     for (j, f) in frames.into_iter().enumerate() {
-                        let pic = img(f).flex_1().h(px(ih)).object_fit(ObjectFit::Cover).opacity(0.9);
-                        let pic = if j == 0 { pic.rounded_l(px(4.)) } else { pic };
-                        el = el.child(if j == last { pic.rounded_r(px(4.)) } else { pic });
+                        let pic = img(f).flex_1().h(px(pic_h)).object_fit(ObjectFit::Cover);
+                        let pic = if j == 0 { pic.rounded_tl(px(5.)) } else { pic };
+                        pics = pics.child(if j == last { pic.rounded_tr(px(5.)) } else { pic });
                     }
-                } else if let Some(wf) = a.waveform.clone() {
-                    let len = (o.src_out - o.src_in).max(0.01);
-                    let full = ow * (a.duration.max(len) / len) as f32;
-                    el = el.child(img(wf).absolute().top(px(6.)).left(px(-(o.src_in / a.duration.max(len)) as f32 * full)).w(px(full)).h(px(ih - 10.)).opacity(0.8));
+                    el = el.child(pics);
+                    if sound {
+                        let mut wave = div().relative().w_full().h(px(16.)).bg(gpui::rgb(0x163232)).overflow_hidden();
+                        if let Some(wf) = a.waveform.clone() {
+                            let len = (o.src_out - o.src_in).max(0.01);
+                            let full = ow * (a.duration.max(len) / len) as f32;
+                            wave = wave.child(img(wf).absolute().top(px(1.)).left(px(-(o.src_in / a.duration.max(len)) as f32 * full)).w(px(full)).h(px(14.)).opacity(0.85));
+                        }
+                        el = el.child(wave);
+                    }
+                    el = el.child(badge(if ow > 110. { a.name.clone() } else { String::new() }).absolute().left(px(4.)).top(px(3.)));
+                    if ow > 60. {
+                        el = el.child(badge(format!("{:.1}s", o.duration())).absolute().right(px(4.)).top(px(3.)));
+                    }
+                    if sel {
+                        el = el.child(div().absolute().inset_0().rounded(px(5.)).border_2().border_color(sel_ring));
+                    }
+                } else {
+                    if let Some(wf) = a.waveform.clone() {
+                        let len = (o.src_out - o.src_in).max(0.01);
+                        let full = ow * (a.duration.max(len) / len) as f32;
+                        el = el.child(img(wf).absolute().top(px(6.)).left(px(-(o.src_in / a.duration.max(len)) as f32 * full)).w(px(full)).h(px(ih - 10.)).opacity(0.8));
+                    }
+                    el = el.child(badge(a.name.clone()).absolute().left(px(4.)).top(px(2.)));
                 }
-                el = el.child(badge(a.name.clone()).absolute().left(px(4.)).top(px(2.)));
             }
             content = content.child(el);
             if sel && !st.locked {
@@ -1286,6 +1315,25 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             );
         }
     }
+    // a clip or 画中画 being moved between the main track and the 画中画 tracks: the new track's row, and where
+    // it will land
+    if moving_video {
+        if let Some((_, ny)) = rows.iter().find(|(l, _)| *l == Lane::NewPip) {
+            content = content.child(
+                div().absolute().left_0().top(px(*ny)).w(px(width)).h(px(lane_h(Lane::NewPip))).rounded(px(4.)).border_1().border_dashed().border_color(t.line).flex().items_center().pl(px(10.)).text_size(px(11.)).text_color(t.text3).child("拖到这里：新的画中画轨道"),
+            );
+        }
+        if let (Some(Drag::Move { clip, grab, moving: true, .. }), Some(tr)) = (app.ed.drag, app.ed.drop_track) {
+            let row = if tr > tl.pip_tracks() { rows.iter().find(|(l, _)| *l == Lane::NewPip).map(|r| r.1) } else { lane_y(Lane::Pip(tr)) };
+            if let (Some(ry), Some(c)) = (row, tl.clips.get(clip)) {
+                let gw = (c.duration() as f32 * z - 2.).max(4.);
+                content = content.child(div().absolute().top(px(ry)).left(px(x((app.ed.drag_t - grab).max(0.)) + 1.)).w(px(gw)).h(px(lane_h(Lane::Pip(1)))).rounded(px(5.)).bg(t.accent_soft).border_2().border_color(t.accent).opacity(0.9));
+            }
+        }
+        if let (Some(Drag::Placed { pip: true, moving: true, .. }), true, Some(at)) = (app.ed.drag, app.ed.drop_main, app.ed.drop_at) {
+            content = content.child(div().absolute().top(px(yv - 6.)).left(px(x(starts[at.min(starts.len() - 1)]) - 2.)).w(px(4.)).h(px(hv + 12.)).rounded(px(2.)).bg(t.accent));
+        }
+    }
     // where a dragged clip will land, and the line something snapped to
     if let (Some(Drag::Move { clip, moving: true, .. }), Some(at)) = (app.ed.drag, app.ed.drop_at) {
         content = content.child(div().absolute().top(px(yv - 6.)).left(px(x(starts[at.min(starts.len() - 1)]) - 2.)).w(px(4.)).h(px(hv + 12.)).rounded(px(2.)).bg(t.accent));
@@ -1308,14 +1356,14 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     for (l, ly) in &rows {
         let h = lane_h(*l);
         let head = match *l {
-            Lane::Text(0) => track_head("text".into(), "type", None, *ly, h, &[1, 2], tl, t, cx),
+            Lane::Text(0) => track_head("text".into(), "type", None, *ly, h, &[2, 1], tl, t, cx),
             Lane::Text(_) => track_head(String::new(), "type", None, *ly, h, &[], tl, t, cx),
             Lane::Sub => track_head(String::new(), "captions", None, *ly, h, &[], tl, t, cx),
-            Lane::Pip(tr) => track_head(crate::core::model::pip_key(tr), "pip", Some(tr), *ly, h, &[1, 0, 2], tl, t, cx),
+            Lane::Pip(tr) => track_head(crate::core::model::pip_key(tr), "pip", Some(tr), *ly, h, &[2, 1, 0], tl, t, cx),
             Lane::Main => main_head(tl, *ly, h, t, cx),
-            Lane::Voice => track_head("voice".into(), "mic", None, *ly, h, &[0, 2], tl, t, cx),
-            Lane::Music => track_head("music".into(), "music", None, *ly, h, &[0, 2], tl, t, cx),
-            Lane::Audio(tr) => track_head(crate::core::model::audio_key(tr), "headphones", Some(tr), *ly, h, &[0, 2], tl, t, cx),
+            Lane::Voice => track_head("voice".into(), "mic", None, *ly, h, &[2, 0], tl, t, cx),
+            Lane::Music => track_head("music".into(), "music", None, *ly, h, &[2, 0], tl, t, cx),
+            Lane::Audio(tr) => track_head(crate::core::model::audio_key(tr), "headphones", Some(tr), *ly, h, &[2, 0], tl, t, cx),
             Lane::NewPip | Lane::NewAudio => continue,
         };
         heads = heads.child(head);
@@ -1537,7 +1585,7 @@ fn main_head(tl: &crate::core::model::Timeline, top: f32, h: f32, t: &Theme, cx:
         Some(crate::core::model::Cover::Frame(at)) => div().size_full().flex().items_center().justify_center().text_size(px(10.)).text_color(gpui::rgb(0xffffff)).child(format!("{at:.0}s")).into_any_element(),
         None => div().size_full().flex().flex_col().items_center().justify_center().text_size(px(10.)).text_color(t.text2).child(icon("image", 12., t.text2)).child("封面").into_any_element(),
     };
-    let mut head = track_head("main".into(), "film", None, top, h, &[0, 2], tl, t, cx);
+    let mut head = track_head("main".into(), "film", None, top, h, &[2, 0], tl, t, cx);
     head = head.child(
         div()
             .id("main-cover")

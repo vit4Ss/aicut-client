@@ -122,9 +122,10 @@ try {
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 }
 # The project's one page, in a project made here: a 24 s sample (three pictures, with sound) is imported and opens
-# as 原片 (player) with its 原片时间线. Then: drag the left panel's strip onto the player — they swap —, drag the bar
-# right of the left column 100 px, open the project menu, click the middle of the timeline, cut there with S, drag
-# that cut 100 px, play with Space, switch the player to 成片 with its tab, go home with the logo.
+# as 原片 (player) with the 片段条 under its picture. Then: click the middle of the strip, cut there with S, drag that
+# cut 100 px, play with Space; add the segment to the timeline twice, drag the first clip up into a 画中画 track and
+# back down; drag the left panel's strip onto the player — they swap —, drag the bar right of the left column
+# 100 px, open the project menu, switch the player to 原片 and 成片 with its tabs, go home with the logo.
 function MouseDrag($from, $to) {
   MouseTo $from
   Start-Sleep -Milliseconds 300
@@ -155,8 +156,39 @@ try {
   Start-Sleep -Seconds 15   # import + local analysis of the sample
   $c = Client $h
   Grab 'dock-default'
-  # default layout at 1440×900: left column 32 % (461 px), centre 467–1088, strips 30 px under the 44 px title bar;
-  # the left strip is grabbed by its grip at the far left (its tabs — 素材 … 宣传任务 — fill most of the strip)
+  # The 原片 player (centre, x 467–1088) with its 片段条 under the picture (default layout at 1440×900): the strip
+  # spans x 481–1074 for the whole 24 s file — segment row ~y 436, picture row ~y 470 —, its tools ~y 552 (加入剪辑
+  # ~x 657). Middle of the file (12 s): cut there with S, drag that cut 100 px, play with Space, stop.
+  MouseClick @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 470 * $c.S) }
+  Start-Sleep -Seconds 1
+  [System.Windows.Forms.SendKeys]::SendWait('s')
+  Start-Sleep -Seconds 2
+  Grab 'source-cut'
+  MouseDrag @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 436 * $c.S) } @{ X = [int]($c.X + 878 * $c.S); Y = [int]($c.Y + 436 * $c.S) }
+  Start-Sleep -Seconds 2
+  [System.Windows.Forms.SendKeys]::SendWait(' ')
+  Start-Sleep -Seconds 3
+  Grab 'source-playing'
+  [System.Windows.Forms.SendKeys]::SendWait(' ')
+  Start-Sleep -Seconds 1
+  # 加入剪辑 twice: two clips on the one timeline (main track ~y 744–794, from x 117 at 80 px a second); a press on
+  # an empty spot of the timeline brings the player back to 成片
+  MouseClick @{ X = [int]($c.X + 657 * $c.S); Y = [int]($c.Y + 552 * $c.S) }
+  Start-Sleep -Seconds 1
+  MouseClick @{ X = [int]($c.X + 657 * $c.S); Y = [int]($c.Y + 552 * $c.S) }
+  Start-Sleep -Seconds 2
+  MouseClick @{ X = [int]($c.X + 1300 * $c.S); Y = [int]($c.Y + 700 * $c.S) }
+  Start-Sleep -Seconds 1
+  # like 剪映: the first clip dragged up a row becomes a 画中画 on a new track (~y 690–740) …
+  MouseDrag @{ X = [int]($c.X + 600 * $c.S); Y = [int]($c.Y + 768 * $c.S) } @{ X = [int]($c.X + 600 * $c.S); Y = [int]($c.Y + 708 * $c.S) }
+  Start-Sleep -Seconds 2
+  Grab 'clip-to-pip'
+  # … and dragged back down it goes into the main track
+  MouseDrag @{ X = [int]($c.X + 600 * $c.S); Y = [int]($c.Y + 714 * $c.S) } @{ X = [int]($c.X + 600 * $c.S); Y = [int]($c.Y + 774 * $c.S) }
+  Start-Sleep -Seconds 2
+  Grab 'pip-to-main'
+  # default layout: left column 32 % (461 px), centre 467–1088, strips 30 px under the 44 px title bar; the left
+  # strip is grabbed by its grip at the far left (its tabs — 素材 … 宣传任务 — fill most of the strip)
   MouseDrag @{ X = [int]($c.X + 16 * $c.S); Y = [int]($c.Y + 59 * $c.S) } @{ X = [int]($c.X + 800 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'dock-swapped'
@@ -169,18 +201,9 @@ try {
   Grab 'project-menu'
   MouseClick @{ X = [int]($c.X + 420 * $c.S); Y = [int]($c.Y + 400 * $c.S) }   # closes the menu: right of it (x 104–404), on the player (now on the left, 0–563)
   Start-Sleep -Seconds 1
-  # 原片时间线 at the bottom (38 %; tracks x 132–1424; segment row ~y 694, picture row ~y 750): middle of the file = 12 s
-  MouseClick @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 750 * $c.S) }
+  # the player's 原片 tab, then 成片 (the player is on the left now: 原片 ~x 48, 成片 ~x 92 in its strip)
+  MouseClick @{ X = [int]($c.X + 48 * $c.S); Y = [int]($c.Y + 58 * $c.S) }
   Start-Sleep -Seconds 1
-  [System.Windows.Forms.SendKeys]::SendWait('s')
-  Start-Sleep -Seconds 2
-  Grab 'source-cut'
-  MouseDrag @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 694 * $c.S) } @{ X = [int]($c.X + 878 * $c.S); Y = [int]($c.Y + 694 * $c.S) }
-  Start-Sleep -Seconds 2
-  [System.Windows.Forms.SendKeys]::SendWait(' ')
-  Start-Sleep -Seconds 3
-  Grab 'source-playing'
-  # the player's 成片 tab (the player is on the left now: 原片 ~x 48, 成片 ~x 92 in its strip)
   MouseClick @{ X = [int]($c.X + 92 * $c.S); Y = [int]($c.Y + 58 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'workspace-edit'
@@ -223,12 +246,14 @@ if (-not ($log | Select-String -SimpleMatch 'layout workspace: ["player", "side"
 if (-not ($log | Select-String -Pattern 'layout workspace resized: left 0\.3[89]')) { $failures += 'dragging the bar did not widen the left column' } else { Write-Host 'bar drag: ok' }
 if (-not ($log | Select-String -SimpleMatch 'project menu')) { $failures += 'clicking the project name did not open the project menu' } else { Write-Host 'project menu: ok' }
 $cuts = @($log | Select-String -Pattern 'segments of .*: (\d+) -> (\d+) \((\w+)\)' | ForEach-Object { , @([int]$_.Matches[0].Groups[1].Value, [int]$_.Matches[0].Groups[2].Value) })
-if (-not ($cuts | Where-Object { $_[1] -eq $_[0] + 1 })) { $failures += 'S on the 原片时间线 did not cut the segment' } else { Write-Host 'source cut (S): ok' }
-if (-not ($cuts | Where-Object { $_[1] -eq $_[0] })) { $failures += 'dragging a cut on the 原片时间线 did not move it' } else { Write-Host 'source cut drag: ok' }
+if (-not ($cuts | Where-Object { $_[1] -eq $_[0] + 1 })) { $failures += 'S on the 片段条 did not cut the segment' } else { Write-Host 'source cut (S): ok' }
+if (-not ($cuts | Where-Object { $_[1] -eq $_[0] })) { $failures += 'dragging a cut on the 片段条 did not move it' } else { Write-Host 'source cut drag: ok' }
+if (-not ($log | Select-String -SimpleMatch 'clip 0 → 画中画 track 1')) { $failures += 'dragging a main clip up did not make it a 画中画' } else { Write-Host 'main clip → 画中画: ok' }
+if (-not ($log | Select-String -SimpleMatch '画中画 0 → main at')) { $failures += 'dragging the 画中画 down did not put it on the main track' } else { Write-Host '画中画 → main track: ok' }
 if (-not ($log | Select-String -SimpleMatch 'source playback: first frame')) { $failures += 'Space did not play the 原片' } else { Write-Host 'source playback: ok' }
 if (-not ($log | Select-String -Pattern 'source playback: first frame.*\(libmpv\)')) { $failures += 'the 原片 did not play with libmpv (libmpv-2.dll next to aicut.exe)' } else { Write-Host 'source playback with libmpv: ok' }
 if (-not ($log | Select-String -SimpleMatch 'asset menu: sample.mp4')) { $failures += 'right-clicking the file did not open its menu' } else { Write-Host 'file right-click menu: ok' }
-if (-not ($log | Select-String -SimpleMatch 'workspace: Edit')) { $failures += 'the player''s 成片 tab did not switch to the cut' } else { Write-Host '成片 tab: ok' }
+if (-not ($log | Select-String -SimpleMatch 'workspace: Edit')) { $failures += 'the timeline / the player''s 成片 tab did not switch to the cut' } else { Write-Host '成片 tab: ok' }
 if (-not ($log | Select-String -Pattern 'sidebar: width 3[01]\d folded false')) { $failures += 'dragging the side bar''s edge did not widen it' } else { Write-Host 'side bar edge drag: ok' }
 if (-not ($log | Select-String -Pattern 'split cursor shown \(\d+ px\)')) { $failures += 'the side bar''s edge did not show the split cursor' } else { Write-Host 'split cursor: ok' }
 if (-not ($log | Select-String -Pattern 'sidebar: width \d+ folded true')) { $failures += 'dragging the side bar''s edge far left did not fold it' } else { Write-Host 'side bar edge fold: ok' }

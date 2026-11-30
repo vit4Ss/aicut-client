@@ -1,7 +1,8 @@
 //! The open project on one page. Left: 素材 / 参考片 / 宣传任务 tabs. Centre: the player, which shows 原片
-//! (the selected footage), 成片 (the cut) or 参考片. Right: what is selected (segment, clip or reference shot).
-//! Bottom: the 原片时间线, the 剪辑时间线 or 分镜对照, following the player. Clicking footage on the left shows
-//! it as 原片; clicking 成片 or the 剪辑时间线 tab goes back to the cut. 导出 is a dialog over this page.
+//! (the selected footage, with its 片段条 to cut it into segments), 成片 (the cut) or 参考片. Right: what is
+//! selected (segment, clip or reference shot). Bottom: the one timeline, like 剪映 (分镜对照 beside it when
+//! there is a reference). Clicking footage on the left shows it as 原片; pressing on the timeline or 成片 goes
+//! back to the cut. 导出 is a dialog over this page.
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, MouseButton, SharedString, Window};
 
@@ -129,22 +130,31 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     // ---- bottom: the timeline that goes with the player
     let tl_area = app.panel_rect(page, "timeline", window);
     let (timeline, tl_note): (AnyElement, String) = match (focus, &reference) {
-        (Focus::Source, _) => {
-            let (d, n) = crate::screens::assets_real::timeline(app, &p, tl_area, t, cx);
-            (d.into_any_element(), n)
-        }
         (Focus::Reference, Some(r)) => (crate::screens::reference_real::compare_timeline(app, &p, r, tl_area, t, cx).into_any_element(), String::new()),
-        _ if p.timeline.clips.is_empty() => (crate::screens::editor_real::empty_timeline(app, t, cx).into_any_element(), String::new()),
-        _ => (crate::screens::editor_real::timeline_pane(app, &p, tl_area, t, cx).into_any_element(), String::new()),
+        _ => {
+            let tl = if p.timeline.clips.is_empty() {
+                crate::screens::editor_real::empty_timeline(app, t, cx).into_any_element()
+            } else {
+                crate::screens::editor_real::timeline_pane(app, &p, tl_area, t, cx).into_any_element()
+            };
+            // pressing on the timeline while the player shows 原片 brings the cut back (剪映's player follows
+            // what was last touched); the press then does what it does on the timeline
+            let tl = div()
+                .size_full()
+                .when(focus == Focus::Source, |d| d.capture_any_mouse_down(cx.listener(|this, _, _, cx| this.work(Focus::Edit, cx))))
+                .child(tl)
+                .into_any_element();
+            (tl, String::new())
+        }
     };
-    let mut tl_tabs: Vec<(&'static str, SharedString, bool, TabAction)> = vec![
-        ("tl-edit", "剪辑时间线".into(), focus == Focus::Edit, |a, cx| a.work(Focus::Edit, cx)),
-        ("tl-source", "原片时间线".into(), focus == Focus::Source, |a, cx| a.work(Focus::Source, cx)),
-    ];
+    let mut bottom = Panel::new("timeline", "时间线", "scissors", timeline).note(tl_note);
     if reference.is_some() {
-        tl_tabs.push(("tl-ref", "分镜对照".into(), focus == Focus::Reference, |a, cx| a.work(Focus::Reference, cx)));
+        let tl_tabs: Vec<(&'static str, SharedString, bool, TabAction)> = vec![
+            ("tl-edit", "时间线".into(), focus != Focus::Reference, |a, cx| a.work(Focus::Edit, cx)),
+            ("tl-ref", "分镜对照".into(), focus == Focus::Reference, |a, cx| a.work(Focus::Reference, cx)),
+        ];
+        bottom = bottom.tabs(tab_row(tl_tabs, t, cx));
     }
-    let bottom = Panel::new("timeline", "时间线", "scissors", timeline).note(tl_note).tabs(tab_row(tl_tabs, t, cx));
 
     // the keys go to what the player shows: Space plays it, S cuts it, arrows step through it
     let el = crate::dock::render(app, page, vec![side, center, inspect, bottom], window, t, cx)

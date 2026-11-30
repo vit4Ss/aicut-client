@@ -5,7 +5,7 @@ use gpui::{div, img, prelude::*, px, relative, Context, Div, Entity, FontWeight,
 
 use crate::app::{AicutApp, Focus};
 use crate::core::model::{fmt_duration, Aspect, Asset, AssetKind, AssetStatus, Project, Segment};
-use crate::screens::panels::{playhead, TRACK_HEAD};
+use crate::screens::panels::playhead;
 use crate::theme::Theme;
 use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
@@ -222,7 +222,7 @@ fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .gap(px(12.))
         .child(icon("upload", 32., t.text3))
         .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("把视频、图片拖进窗口"))
-        .child(hint("支持 MP4、MOV、MKV、JPG、PNG、MP3 等。导入后读取信息、生成缩略图；切分用「AI 分析并切分」，或在下面的原片时间线上自己切", t))
+        .child(hint("支持 MP4、MOV、MKV、JPG、PNG、MP3 等。导入后读取信息、生成缩略图；切分用「AI 切分」，或在播放器下方的片段条上自己切", t))
         .child(button("import-big", "选择文件导入", Some("folder_plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
         .when_some(tools_msg, |d, m| d.child(div().max_w(px(420.)).text_center().text_size(px(12.)).text_color(t.amber).child(m)))
 }
@@ -415,7 +415,7 @@ pub fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx
                 .justify_center()
                 .bg(gpui::rgba(0x000000a0))
                 .cursor_pointer()
-                .tooltip(crate::ui::tip(if editing { "加到选中镜头后面" } else { "加入剪辑时间线" }))
+                .tooltip(crate::ui::tip(if editing { "加到选中镜头后面" } else { "加入时间线" }))
                 .hover_anim(|d, p| d.bg(crate::ui::mix(gpui::rgba(0x000000a0), t.accent, p)).child(icon("plus", 14. + 2. * p, gpui::rgb(0xffffff))))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -525,17 +525,30 @@ fn fmt_tc(t: f64) -> String {
 
 /// 原片回看 and the note for its strip: the picture at the playhead from the file itself (not a thumbnail),
 /// played with sound. `area` is the panel's place on the page.
+/// The 原片 player (剪映's 素材预览): the picture, the 片段条 of the whole file, play controls, the segment tools.
 pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
     let sel = selected(app, p);
-    let note = sel.map(|(a, _)| format!("{} · {}", a.name, fmt_duration(a.duration))).unwrap_or_default();
+    // the file, its picture and sound, and how it is cut, in the panel's title
+    let note = sel
+        .map(|(a, _)| {
+            let spec = match a.kind {
+                AssetKind::Video if a.fps > 0. => format!("{}×{} · {:.0} fps", a.width, a.height, a.fps),
+                AssetKind::Image => format!("{}×{} · 图片", a.width, a.height),
+                AssetKind::Audio => "音频".into(),
+                _ => format!("{}×{}", a.width, a.height),
+            };
+            let cut = if a.kind == AssetKind::Video && a.cut_by == crate::core::model::CutBy::Whole { "整条，还没切分".to_string() } else { format!("{} · {} 段", a.cut_by.label(), a.segments.len()) };
+            format!("{} · {} · {spec}{} · {cut}", a.name, fmt_duration(a.duration), if a.has_audio { " · 有声音" } else { "" })
+        })
+        .unwrap_or_default();
     let mut stage = div().flex_1().mx(px(14.)).mt(px(12.)).rounded(px(8.)).bg(t.stage).flex().items_center().justify_center().overflow_hidden();
-    let mut info = div().flex().flex_col().gap(px(4.)).px(px(16.)).pt(px(8.));
-    let mut controls = div().h(px(46.)).flex_none().px(px(16.)).flex().items_center().justify_between();
+    let mut controls = div().h(px(44.)).flex_none().px(px(16.)).flex().items_center().justify_between();
+    let bar = segment_bar(app, p, area, t, cx);
     match sel {
         Some((a, s)) => {
             let (w, h) = if a.width > 0 && a.height > 0 { (a.width as f32, a.height as f32) } else { (16., 9.) };
-            // the picture fills the stage: panel minus strip, margins, the info lines and the controls
-            let (bw, bh) = ((area.w - 44.).max(120.), (area.h - crate::dock::STRIP - 12. - 50. - 46. - 12.).max(80.));
+            // the picture fills the stage: panel minus its strip, margins, the 片段条 with its tools and the controls
+            let (bw, bh) = ((area.w - 44.).max(120.), (area.h - crate::dock::STRIP - 12. - 8. - SEG_BAR_H - 44. - 4.).max(80.));
             let k = (bw / w).min(bh / h);
             let mut frame = div().relative().w(px(w * k)).h(px(h * k)).overflow_hidden().bg(gpui::rgb(0x000000));
             let picture: gpui::AnyElement = if let Some(f) = app.src.play_frame.clone().filter(|_| app.src_is_playing()) {
@@ -552,18 +565,6 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
             frame = frame.child(picture);
             frame = frame.child(badge(format!("{} · {} – {}", s.label, fmt_sec(s.start), fmt_sec(s.end))).absolute().left(px(8.)).top(px(8.)));
             stage = stage.child(frame);
-            let spec = format!(
-                "{}×{} · {} · {}",
-                a.width,
-                a.height,
-                if a.kind == AssetKind::Video && a.fps > 0. { format!("{:.0} fps", a.fps) } else if a.kind == AssetKind::Image { "图片".into() } else { "音频".into() },
-                if a.has_audio { "有声音" } else { "无声音" }
-            );
-            let mut line = format!("{} · 时长 {:.1} 秒", s.label, s.duration());
-            if !s.description.is_empty() {
-                line = format!("{line} · {}", s.description);
-            }
-            info = info.child(div().text_size(px(12.)).text_color(t.text2).truncate().child(line)).child(hint(spec, t));
             let path = a.path.clone();
             let sid = s.id.clone();
             let pinned = p.pinned.contains(&s.id);
@@ -622,8 +623,16 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
             stage = stage.child(hint("选一个素材或片段在这里查看", t));
         }
     }
-    (div().size_full().flex().flex_col().bg(t.bg).child(stage).child(info).child(controls), note)
+    let mut pane = div().size_full().flex().flex_col().bg(t.bg).child(stage);
+    match bar {
+        Some((strip, tools)) => pane = pane.child(div().h(px(8.))).child(strip).child(controls).child(tools),
+        None => pane = pane.child(controls),
+    }
+    (follow_src_drag(pane, cx), note)
 }
+
+/// The 片段条 under the 原片 picture with its tools row (see [`segment_bar`]).
+const SEG_BAR_H: f32 = 85. + 32.;
 
 fn chip_toggle(id: String, text: &str, on: bool, t: &Theme) -> gpui::Stateful<Div> {
     div()
@@ -756,19 +765,21 @@ pub fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
         )
 }
 
-/// 原片时间线: the whole file of the selected segment. Click or drag anywhere to move the playhead, drag the
-/// bars between segments to move a cut (they snap to picture changes and the playhead), Ctrl + wheel zooms.
-pub fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> (Div, String) {
-    use crate::core::model::CutBy;
+/// The 片段条 under the 原片 player (like 剪映's one timeline, the file being looked at is not a second
+/// timeline): the whole file of the selected segment with its segments and pictures. Click or drag anywhere to
+/// move the playhead, drag the bars between segments to move a cut (they snap to picture changes and the
+/// playhead), Ctrl + wheel zooms. `area`: the player panel (the strip is as wide).
+/// Returns the strip and its tools row (cut, merge, …, zoom); the drags on the strip are followed by
+/// [`follow_src_drag`] on the whole player.
+pub fn segment_bar(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t: &Theme, cx: &mut Context<AicutApp>) -> Option<(Div, Div)> {
     use crate::source_ops::SrcDrag;
-    let Some((a, sel)) = selected(app, p) else {
-        return (div().size_full().flex().items_center().justify_center().child(hint("选一个素材后，这里显示整条原片，可以在上面切分", t)), String::new());
-    };
+    let (a, sel) = selected(app, p)?;
     let len = a.duration.max(0.1);
-    let view_w = (panel.w - 32. - TRACK_HEAD).max(120.);
+    const PAD: f32 = 14.;
+    let view_w = (panel.w - 2. * PAD).max(120.);
     let fit = view_w as f64 / len;
     let k = if app.src.zoom > 0. { app.src.zoom as f64 } else { fit };
-    app.src.tl_x.set(panel.x + 16. + TRACK_HEAD);
+    app.src.tl_x.set(panel.x + PAD);
     app.src.tl_w.set(panel.w);
     app.src.tl_k.set(k);
     let width = (len * k) as f32;
@@ -776,9 +787,10 @@ pub fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t
     // only what is on screen is drawn (long files at high zoom are hundreds of thousands of pixels wide)
     let off = -f32::from(app.src.scroll.offset().x);
     let (vis0, vis1) = (((off - 200.) as f64 / k).max(0.), ((off + view_w + 200.) as f64 / k).min(len));
-    let (yr, ys, yf, ya) = (0., 30., 70., 142.);
-    let (hs, hf, ha) = (32., 64., 34.);
-    let end_y = ya + ha + 6.;
+    // rows: the ruler, the segments, the pictures
+    let (yr, ys, yf) = (0., 17., 41.);
+    let (hs, hf) = (22., 38.);
+    let end_y = yf + hf + 2.;
 
     // segments as drawn: a boundary being dragged shows where it would go
     let mut bounds: Vec<(f64, f64)> = a.segments.iter().map(|s| (s.start, s.end)).collect();
@@ -795,13 +807,13 @@ pub fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t
     let mut sec = ((vis0 / step).floor() * step).max(0.);
     while sec <= vis1 {
         content = content
-            .child(div().absolute().top(px(yr + 3.)).left(px(x(sec) + 4.)).text_size(px(11.)).text_color(t.text3).child(fmt_ruler(sec, step)))
-            .child(div().absolute().top(px(yr + 18.)).left(px(x(sec))).w(px(1.)).h(px(7.)).bg(t.raised2));
+            .child(div().absolute().top(px(yr)).left(px(x(sec) + 4.)).text_size(px(10.)).text_color(t.text3).child(fmt_ruler(sec, step)))
+            .child(div().absolute().top(px(yr + 10.)).left(px(x(sec))).w(px(1.)).h(px(5.)).bg(t.raised2));
         sec += step;
     }
     // picture changes found on import: where cuts snap
     for c in a.cuts.iter().filter(|c| **c >= vis0 && **c <= vis1) {
-        content = content.child(div().absolute().top(px(yr + 20.)).left(px(x(*c) - 2.)).w(px(4.)).h(px(6.)).rounded(px(1.)).bg(t.amber));
+        content = content.child(div().absolute().top(px(yr + 11.)).left(px(x(*c) - 2.)).w(px(4.)).h(px(5.)).rounded(px(1.)).bg(t.amber));
     }
     // segments
     for (i, seg) in a.segments.iter().enumerate() {
@@ -823,7 +835,7 @@ pub fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t
                 .items_center()
                 .rounded(px(5.))
                 .overflow_hidden()
-                .text_size(px(12.))
+                .text_size(px(11.))
                 .bg(if on { t.accent } else { t.raised })
                 .text_color(if on { gpui::rgb(0xffffff) } else { t.text2 })
                 .when(seg.thumb.is_none() && a.segments.len() > 1, |d| d.opacity(0.8))
@@ -892,28 +904,15 @@ pub fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t
     content = content.child(strip).child(
         div().absolute().left(px(x(bounds.get(a.segments.iter().position(|s| s.id == sel.id).unwrap_or(0)).map(|b| b.0).unwrap_or(sel.start)))).top(px(yf)).w(px(((sel.end - sel.start) * k) as f32)).h(px(hf)).rounded(px(4.)).border_2().border_color(t.accent),
     );
-    // sound
-    let mut sound = div().absolute().left_0().top(px(ya)).w(px(width)).h(px(ha)).flex().items_center().rounded(px(5.)).overflow_hidden().bg(t.raised);
-    sound = match &a.waveform {
-        Some(w) => sound.child(img(w.clone()).w(px(width)).h(px(ha - 6.)).object_fit(ObjectFit::Fill)),
-        None => sound.child(div().px(px(8.)).child(hint(if a.kind == AssetKind::Image { "图片没有声音" } else { "这段原片没有声音" }, t))),
-    };
-    content = content.child(sound);
     for d in playhead(x(app.src.playhead), end_y, t) {
         content = content.child(d);
     }
 
-    let heads = {
-        let head = |ic: &str, name: &str, top: f32, h: f32| {
-            div().absolute().left_0().top(px(top)).w(px(TRACK_HEAD - 8.)).h(px(h)).px(px(8.)).flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(t.text3).child(icon(ic, 14., t.text3)).child(name.to_string())
-        };
-        div().relative().w(px(TRACK_HEAD)).flex_none().h(px(end_y)).child(head("scissors", "片段", ys, hs)).child(head("film", "画面", yf, hf)).child(head("mic", "声音", ya, ha))
-    };
     let scroller = div()
         .id("src-tl")
         .flex_1()
         .min_w_0()
-        .h(px(end_y + 8.))
+        .h(px(end_y + 4.))
         .overflow_x_scroll()
         .track_scroll(&app.src.scroll)
         // Ctrl + wheel zooms around the pointer; the plain wheel scrolls the file sideways
@@ -939,7 +938,7 @@ pub fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t
         .child(content);
 
     // toolbar
-    let tool = |id: &'static str, ic: &'static str, label: String, tip: &'static str, enabled: bool| {
+    let tool = |id: &'static str, ic: &'static str, label: String, tip: gpui::SharedString, enabled: bool| {
         div()
             .id(id)
             .h(px(28.))
@@ -956,55 +955,56 @@ pub fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t
             .tooltip(crate::ui::tip(tip))
             .hover_fx(6., t.hover_tint)
             .child(icon(ic, 14., if enabled { t.text2 } else { t.text3 }))
-            .child(label)
+            .when(!label.is_empty(), |d| d.child(label))
     };
     let cut_ok = a.kind == AssetKind::Video && segops_can_split(a, app.src.playhead);
     let sel_i = a.segments.iter().position(|s| s.id == sel.id).unwrap_or(0);
     let can_merge = sel_i + 1 < a.segments.len();
     let remote = app.ai().is_remote();
     let lib_id = a.lib.clone();
-    let mut bar = div().h(px(38.)).flex_none().px(px(12.)).flex().items_center().gap(px(4.)).border_b_1().border_color(t.line).overflow_hidden();
+    let mut bar = div().h(px(32.)).flex_none().px(px(PAD - 6.)).flex().items_center().gap(px(2.)).overflow_hidden();
+    let auto_tip: gpui::SharedString = format!("按画面变化自动切：在导入时找到的 {} 个画面变化处切开", a.cuts.len()).into();
+    let video = a.kind == AssetKind::Video;
     bar = bar
-        .child(tool("src-split", "scissors", "在播放头处切开".into(), "在播放头处切开（S）", cut_ok).when(cut_ok, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_split(cx)))))
-        .child(tool("src-merge", "minus", "和下一段合并".into(), "选中的片段和后面一段合成一段", can_merge).when(can_merge, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_merge_next(cx)))))
-        .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(t.line))
-        .child(
-            tool("src-auto", "wand", format!("按画面变化自动切（{} 处）", a.cuts.len()), "在导入时找到的每个画面变化处切开", a.kind == AssetKind::Video)
-                .when(a.kind == AssetKind::Video, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_auto_split(cx)))),
-        )
-        .child(tool("src-whole", "refresh", "恢复整条".into(), "去掉所有切分，回到一整条", a.segments.len() > 1).when(a.segments.len() > 1, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_reset_whole(cx)))))
+        .child(tool("src-split", "scissors", String::new(), "在播放头处切开（S）".into(), cut_ok).when(cut_ok, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_split(cx)))))
+        .child(tool("src-merge", "minus", String::new(), "和下一段合并：选中的片段和后面一段合成一段".into(), can_merge).when(can_merge, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_merge_next(cx)))))
+        .child(tool("src-auto", "wand", String::new(), auto_tip, video).when(video, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_auto_split(cx)))))
+        .child(tool("src-whole", "refresh", String::new(), "恢复整条：去掉所有切分".into(), a.segments.len() > 1).when(a.segments.len() > 1, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_reset_whole(cx)))))
         .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(t.line));
     let (sel_aid, sel_s, sel_e) = (a.id.clone(), sel.start, sel.end);
     bar = bar
         .child(
-            tool("src-to-edit", "plus", "加入剪辑".into(), "把选中的片段放到剪辑时间线的最后", true)
+            tool("src-to-edit", "plus", "加入剪辑".into(), "把选中的片段放到时间线的最后".into(), true)
                 .text_color(t.accent)
                 .on_click(cx.listener(move |this, _, _, cx| this.send_to_edit(sel_aid.clone(), sel_s, sel_e, cx))),
         )
         .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(t.line));
     let ai_tip = if remote { "AI 看完整条素材，决定在哪里切、每段是什么（会扣积分，先报价）" } else { "要先连接 AICut 后端（设置 · AI 与云端）" };
-    let ai_btn = tool("src-ai", "sparkles", "AI 分析并切分".into(), ai_tip, remote && lib_id.is_some());
+    let ai_btn = tool("src-ai", "sparkles", "AI 切分".into(), ai_tip.into(), remote && lib_id.is_some());
     bar = bar.child(match lib_id.filter(|_| remote) {
         Some(id) => ai_btn.text_color(t.accent).on_click(cx.listener(move |this, _, _, cx| this.ask_analyze(vec![id.clone()], cx))),
         None => ai_btn,
     });
     bar = bar
         .child(div().flex_1())
-        .child(tool("src-zoom-out", "zoom_out", String::new(), "缩小（- 或 Ctrl + 滚轮）", true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(0.5, None, cx))))
-        .child(zoom_slider(app, t, cx))
-        .child(tool("src-zoom-in", "zoom_in", String::new(), "放大（= 或 Ctrl + 滚轮）", true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(2., None, cx))))
-        .child(tool("src-fit", "fullscreen", "整条".into(), "整条原片放进时间线", app.src.zoom > 0.).on_click(cx.listener(|this, _, _, cx| {
+        .child(tool("src-zoom-out", "zoom_out", String::new(), "缩小（- 或 Ctrl + 滚轮）".into(), true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(0.5, None, cx))))
+        .when(panel.w > 560., |d| d.child(zoom_slider(app, t, cx)))
+        .child(tool("src-zoom-in", "zoom_in", String::new(), "放大（= 或 Ctrl + 滚轮）".into(), true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(2., None, cx))))
+        .child(tool("src-fit", "fullscreen", String::new(), "整条：整条原片放进片段条".into(), app.src.zoom > 0.).on_click(cx.listener(|this, _, _, cx| {
             this.src.zoom = 0.;
             let y = this.src.scroll.offset().y;
             this.src.scroll.set_offset(gpui::point(px(0.), y));
             cx.notify();
         })));
 
-    let body = div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+    Some((div().px(px(PAD)).flex().child(scroller), bar))
+}
+
+/// Follow the 片段条's drags (playhead, a cut, the zoom knob) over `el` — the whole player, so the pointer may
+/// leave the strip while dragging.
+pub fn follow_src_drag(el: Div, cx: &mut Context<AicutApp>) -> Div {
+    use crate::source_ops::SrcDrag;
+    el        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
             let Some(d) = this.src.drag else { return };
             let x = f32::from(e.position.x);
             match d {
@@ -1036,10 +1036,7 @@ pub fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t
         }))
         .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| end_src_drag(this, cx)))
         .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| end_src_drag(this, cx)))
-        .child(bar)
-        .child(div().flex_1().min_h_0().pt(px(6.)).px(px(16.)).flex().child(heads).child(scroller));
-    let state = if a.kind == AssetKind::Video && a.cut_by == CutBy::Whole { "整条，还没切分".to_string() } else { format!("{} · {} 段", a.cut_by.label(), a.segments.len()) };
-    (body, format!("{} · {state}", a.name))
+
 }
 
 /// The zoom slider between 缩小 and 放大: 「整条」 at the left, the closest (a few px per frame) at the right.
@@ -1235,7 +1232,7 @@ pub fn segment_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<Aic
         }
     }
     if s.description.is_empty() && a.kind == AssetKind::Video {
-        col = col.child(hint("还没有 AI 描述。下面原片时间线的「AI 分析并切分」会看完整条素材，切好片段并写上每段是什么", t));
+        col = col.child(hint("还没有 AI 描述。播放器下方的「AI 切分」会看完整条素材，切好片段并写上每段是什么", t));
     }
     let (aid, st, en, sid) = (a.id.clone(), s.start, s.end, s.id.clone());
     let pinned = p.pinned.contains(&s.id);

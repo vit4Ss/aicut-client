@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{point, px, Context, PathPromptOptions, RenderImage, ScrollHandle};
 
 use crate::app::AicutApp;
-use crate::core::model::{kind_for_path, new_id, AssetKind, MusicTrack, Timeline, VoiceLine};
+use crate::core::model::{kind_for_path, new_id, AssetKind, Clip, MusicTrack, Placed, Timeline, VoiceLine};
 use crate::core::preview::{Playback, Tick};
 use crate::core::{media, timeline as tlops};
 
@@ -22,8 +22,10 @@ pub enum Drag {
     /// Dragging clip `clip`'s left / right edge from window x `x0`; `orig` = its (src_in, src_out) then.
     TrimIn { clip: usize, x0: f32, orig: (f64, f64) },
     TrimOut { clip: usize, x0: f32, orig: (f64, f64) },
-    /// Pressing on a clip body: becomes a move once the pointer travels a few pixels.
-    Move { clip: usize, x0: f32, moving: bool },
+    /// Pressing on a clip body: becomes a move once the pointer travels a few pixels. `y0` is where the pointer
+    /// started (dragged up onto a 画中画 track it leaves the main track, like 剪映) and `grab` how far into the
+    /// clip it was pressed (seconds).
+    Move { clip: usize, x0: f32, y0: f32, grab: f64, moving: bool },
     /// Dragging narration line `line` along the timeline; `orig` = its start then.
     Line { line: usize, x0: f32, orig: f64, moving: bool },
     /// The bar between the player and the timeline; `orig` = the player row's height then.
@@ -41,7 +43,8 @@ pub enum Drag {
 }
 
 /// Rows of the timeline (with the gap under each): moving a 画中画 / sound up or down by one changes its track.
-pub const PIP_ROW: f32 = 44.;
+/// Video tracks are all as tall as the main one, like 剪映.
+pub const PIP_ROW: f32 = 54.;
 pub const AUDIO_ROW: f32 = 36.;
 
 /// A segment dragged from the 素材 panel onto the timeline.
@@ -130,6 +133,10 @@ pub struct EditState {
     pub clipboard: Vec<crate::core::model::Clip>,
     /// While a clip is dragged: the boundary it would drop at, and the pointer's timeline x.
     pub drop_at: Option<usize>,
+    /// A main clip dragged up onto 画中画 track N (N past the last: a new track); a 画中画 dragged down onto the
+    /// main track.
+    pub drop_track: Option<u8>,
+    pub drop_main: bool,
     pub drag_t: f64,
     /// A snap line shown while dragging (timeline seconds).
     pub snap_at: Option<f64>,
@@ -245,6 +252,8 @@ impl Default for EditState {
             sel_more: Default::default(),
             clipboard: Vec::new(),
             drop_at: None,
+            drop_track: None,
+            drop_main: false,
             drag_t: 0.,
             snap_at: None,
             tl_x: Default::default(),
@@ -1313,7 +1322,7 @@ impl AicutApp {
             }
         }
         if caps.is_empty() {
-            return self.notify_user("没有找到原声里的话：素材要先做过「AI 分析并切分」（需要连接后端），才知道里面说了什么", true, cx);
+            return self.notify_user("没有找到原声里的话：素材要先做过「AI 切分」（需要连接后端），才知道里面说了什么", true, cx);
         }
         let n = caps.len();
         self.edit_timeline("识别原声字幕", cx, |tl| tl.captions = caps);
@@ -1613,12 +1622,21 @@ impl AicutApp {
                 self.ed.playhead = if is_in { s } else { s + (d - 1. / 30.).max(0.) };
                 self.clamp_editor(cx);
             }
-            Drag::Move { clip, x0, moving } => {
-                if !moving && (x - x0).abs() < 5. {
+            Drag::Move { clip, x0, y0, grab, .. } => {
+                if !matches!(drag, Drag::Move { moving: true, .. }) && (x - x0).abs() < 5. && (y - y0).abs() < 10. {
                     return;
                 }
-                self.ed.drag = Some(Drag::Move { clip, x0, moving: true });
-                self.ed.drop_at = self.timeline().map(|tl| tlops::drop_index(tl, time));
+                self.ed.drag = Some(Drag::Move { clip, x0, y0, grab, moving: true });
+                // up by a row or more: onto a 画中画 track (the main track keeps at least one clip)
+                let up = ((y0 - y) / PIP_ROW).round() as i32;
+                let (n, pips) = self.timeline().map(|tl| (tl.clips.len(), tl.pip_tracks())).unwrap_or((0, 0));
+                if up >= 1 && n > 1 {
+                    self.ed.drop_track = Some((up as u8).min(pips + 1));
+                    self.ed.drop_at = None;
+                } else {
+                    self.ed.drop_track = None;
+                    self.ed.drop_at = self.timeline().map(|tl| tlops::drop_index(tl, time));
+                }
                 cx.notify();
             }
             Drag::Text { idx, x0, orig, moving } | Drag::TextEnd { idx, x0, orig, moving } => {
@@ -1707,6 +1725,15 @@ impl AicutApp {
                 let len = item.duration();
                 // rows: 画中画 tracks count up above the main track, 音频 tracks count down below it
                 let rows = ((y - y0) / if pip { PIP_ROW } else { AUDIO_ROW }).round() as i32;
+                // a 画中画 dragged down past track 1: onto the main track, between two clips (like 剪映)
+                if pip && orig.1 as i32 - rows < 1 && !tl.track("main").locked {
+                    self.ed.drop_main = true;
+                    self.ed.drop_at = Some(tlops::drop_index(tl, time));
+                    cx.notify();
+                    return;
+                }
+                self.ed.drop_main = false;
+                self.ed.drop_at = None;
                 let max = if pip { tl.pip_tracks() } else { tl.audio_tracks() } as i32;
                 let tr = (orig.1 as i32 + if pip { -rows } else { rows }).clamp(1, max + 1) as u8;
                 // time: snaps (both ends) to cuts, the playhead and the other items on these tracks
@@ -1804,7 +1831,16 @@ impl AicutApp {
         if matches!(d, Drag::Placed { .. } | Drag::PlacedIn { .. } | Drag::PlacedOut { .. }) {
             self.request_preview(cx);
         }
-        if let Drag::Move { clip, moving: true, .. } = d {
+        if let Drag::Placed { pip: true, idx, moving: true, .. } = d {
+            if std::mem::take(&mut self.ed.drop_main) {
+                let at = self.ed.drop_at.unwrap_or(0);
+                self.pip_to_main(idx, at, cx);
+            }
+        }
+        if let (Drag::Move { clip, grab, moving: true, .. }, Some(track)) = (d, self.ed.drop_track.take()) {
+            let start = (self.ed.drag_t - grab).max(0.);
+            self.main_to_pip(clip, start, track, cx);
+        } else if let Drag::Move { clip, moving: true, .. } = d {
             let to = self.ed.drop_at.take().unwrap_or(clip);
             if to != clip && to != clip + 1 {
                 let mut at = clip;
@@ -1814,8 +1850,47 @@ impl AicutApp {
             }
         }
         self.ed.drop_at = None;
+        self.ed.drop_track = None;
+        self.ed.drop_main = false;
         self.refresh_projects();
         cx.notify();
+    }
+
+    /// A main clip dragged up onto 画中画 track `track` (a new one past the last): it leaves the main track (the
+    /// clips after it close up) and lies over the picture at `start`, full frame, with its look and sound.
+    pub fn main_to_pip(&mut self, clip: usize, start: f64, track: u8, cx: &mut Context<Self>) {
+        let Some(tl) = self.timeline() else { return };
+        let Some(c) = tl.clips.get(clip).cloned() else { return };
+        if tl.clips.len() < 2 || c.locked || tl.track("main").locked {
+            return self.notify_user("主轨至少要留一个镜头", true, cx);
+        }
+        let len = c.duration();
+        let mut idx = 0;
+        self.edit_timeline("移到画中画轨", cx, |tl| {
+            tl.clips.remove(clip);
+            let total = tl.duration();
+            let start = start.clamp(0., (total - 0.1).max(0.));
+            // the asked track when it is free there, else the nearest free one above it
+            let track = (track..=250).find(|&tr| tlops::fits(&tl.overlays, "", tr, start, len)).unwrap_or(track);
+            tl.overlays.push(Placed { id: new_id("o"), asset_id: c.asset_id.clone(), track, start, src_in: c.src_in, src_out: c.src_out, look: c.look.clone(), x: 0.5, y: 0.5, scale: 1. });
+            idx = tl.overlays.len() - 1;
+        });
+        log::info!("clip {clip} → 画中画 track {track} at {start:.2}");
+        self.pick_placed(true, idx, cx);
+    }
+
+    /// A 画中画 dragged down onto the main track: it goes in at boundary `at`, with its look and sound.
+    pub fn pip_to_main(&mut self, idx: usize, at: usize, cx: &mut Context<Self>) {
+        let Some(o) = self.timeline().and_then(|tl| tl.overlays.get(idx)).cloned() else { return };
+        let mut i = at;
+        self.edit_timeline("移到主轨", cx, |tl| {
+            tl.overlays.remove(idx);
+            i = at.min(tl.clips.len());
+            tl.clips.insert(i, Clip { id: new_id("c"), asset_id: o.asset_id.clone(), src_in: o.src_in, src_out: o.src_out, locked: false, ai: false, by_ai: false, look: o.look.clone(), transition: None, reversed_from: None });
+        });
+        log::info!("画中画 {idx} → main at {i}");
+        self.ed.sel_placed = None;
+        self.select_after_edit(i, cx);
     }
 
     /// Add a segment after the selected clip (or at the end of the timeline): the whole segment — the user
@@ -1835,7 +1910,7 @@ impl AicutApp {
         self.ed.sel_clip = n.checked_sub(1);
         self.add_segment(asset_id, start, end, cx);
         let n = self.timeline().map(|tl| tl.clips.len()).unwrap_or(0);
-        self.notify_user(format!("已加入剪辑时间线（共 {n} 个镜头），点下面的「剪辑时间线」查看"), false, cx);
+        self.notify_user(format!("已加入时间线（共 {n} 个镜头）"), false, cx);
     }
 
     pub fn replace_selected(&mut self, asset_id: String, start: f64, end: f64, cx: &mut Context<Self>) {

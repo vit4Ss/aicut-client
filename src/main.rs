@@ -420,6 +420,16 @@ fn main() {
                                     app.set_playhead(v, cx);
                                 }
                             }
+                            // `--ed-pip`: the first clip's picture on two 画中画 tracks and its sound on an audio track (CI)
+                            if flags.iter().any(|f| f == "--ed-pip") {
+                                app.work(Focus::Edit, cx);
+                                if let Some(c) = app.project.as_ref().and_then(|p| p.timeline.clips.first().cloned()) {
+                                    let len = (c.src_out - c.src_in).min(4.);
+                                    app.add_placed(true, c.asset_id.clone(), c.src_in, c.src_in + len, 0.5, Some(1), cx);
+                                    app.add_placed(true, c.asset_id.clone(), c.src_in, c.src_in + len * 0.6, 2.0, Some(2), cx);
+                                    app.add_placed(false, c.asset_id.clone(), c.src_in, c.src_in + len, 1.0, Some(1), cx);
+                                }
+                            }
                             if flags.iter().any(|f| f == "--ed-select-all") {
                                 app.work(Focus::Edit, cx);
                                 app.select_all(cx);

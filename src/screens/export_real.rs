@@ -501,7 +501,7 @@ fn progress_body(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
 pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let p = app.project.as_ref().expect("real project");
     let body = if p.timeline.clips.is_empty() {
-        div().w(px(480.)).p(px(24.)).flex().flex_col().gap(px(12.)).child(hint("剪辑时间线是空的：先生成初剪，或者把素材里的片段「+」加进来", t)).child(
+        div().w(px(480.)).p(px(24.)).flex().flex_col().gap(px(12.)).child(hint("时间线是空的：先生成初剪，或者把素材里的片段「+」加进来", t)).child(
             button("to-editor", "回到剪辑", Some("arrow_left"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.work(crate::app::Focus::Edit, cx))),
         )
     } else {
