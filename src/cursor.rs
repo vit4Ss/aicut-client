@@ -102,6 +102,8 @@ mod imp {
 
     /// GPUI's window procedure, called first for every message.
     static GPUI_PROC: AtomicIsize = AtomicIsize::new(0);
+    /// Whether one has been shown yet (logged once, for the window test).
+    static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Ours by size: (size, left-right, up-down) as raw cursor handles, made on first use.
     static MADE: Mutex<Vec<(u32, isize, isize)>> = Mutex::new(Vec::new());
 
@@ -149,6 +151,9 @@ mod imp {
         let size = unsafe { GetSystemMetricsForDpi(SM_CXCURSOR, GetDpiForWindow(hwnd)) }.clamp(16, 256) as u32;
         if let Some(c) = ours(size, vertical) {
             unsafe { SetCursor(Some(HCURSOR(c as *mut _))) };
+            if !SHOWN.swap(true, Ordering::Relaxed) {
+                log::info!("split cursor shown ({size} px)");
+            }
         }
     }
 

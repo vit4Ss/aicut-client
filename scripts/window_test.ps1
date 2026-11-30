@@ -222,6 +222,7 @@ if (-not ($log | Select-String -Pattern 'source playback: first frame.*\(libmpv\
 if (-not ($log | Select-String -SimpleMatch 'asset menu: sample.mp4')) { $failures += 'right-clicking the file did not open its menu' } else { Write-Host 'file right-click menu: ok' }
 if (-not ($log | Select-String -SimpleMatch 'workspace: Edit')) { $failures += 'the player''s 成片 tab did not switch to the cut' } else { Write-Host '成片 tab: ok' }
 if (-not ($log | Select-String -Pattern 'sidebar: width 3[01]\d folded false')) { $failures += 'dragging the side bar''s edge did not widen it' } else { Write-Host 'side bar edge drag: ok' }
+if (-not ($log | Select-String -Pattern 'split cursor shown \(\d+ px\)')) { $failures += 'the side bar''s edge did not show the split cursor' } else { Write-Host 'split cursor: ok' }
 if (-not ($log | Select-String -Pattern 'sidebar: width \d+ folded true')) { $failures += 'dragging the side bar''s edge far left did not fold it' } else { Write-Host 'side bar edge fold: ok' }
 if (-not ($log | Select-String -SimpleMatch 'home from the title bar')) { $failures += 'clicking the AICut logo did not go back to 首页' } else { Write-Host 'logo → 首页: ok' }
 
