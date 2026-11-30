@@ -709,9 +709,10 @@ pub fn brief_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
     for d in [15u32, 30, 60] {
         durations = durations.child(chip_toggle(format!("dur-{d}"), &t!("{d} 秒", d = d), b.duration == d, t).on_click(cx.listener(move |this, _, _, cx| this.edit_project(cx, |p| p.brief.duration = d))));
     }
-    let mut aspects = div().flex().gap(px(6.));
+    // 原始 = the shape of the first clip on the main track (the same choice as 比例 under the player)
+    let mut aspects = div().flex().gap(px(6.)).child(chip_toggle("asp-auto".into(), t!("原始"), b.aspect_auto, t).on_click(cx.listener(|this, _, _, cx| this.set_aspect(None, cx))));
     for a in Aspect::ALL {
-        aspects = aspects.child(chip_toggle(format!("asp-{}", a.label()), a.label(), b.aspect == a, t).on_click(cx.listener(move |this, _, _, cx| this.edit_project(cx, |p| p.brief.aspect = a))));
+        aspects = aspects.child(chip_toggle(format!("asp-{}", a.label()), a.label(), !b.aspect_auto && b.aspect == a, t).on_click(cx.listener(move |this, _, _, cx| this.set_aspect(Some(a), cx))));
     }
     let ready = p.assets.iter().any(|a| a.is_ready());
     let n_segs: usize = p.assets.iter().map(|a| a.segments.len()).sum();

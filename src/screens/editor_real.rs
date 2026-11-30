@@ -4,7 +4,7 @@
 use gpui::{actions, div, img, prelude::*, px, Context, Div, FontWeight, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollWheelEvent, Window};
 
 use crate::app::AicutApp;
-use crate::core::model::{Anim, Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project, SubtitleLook, SubtitleStyle, TextItem, TextStyle, Transition, TransitionKind};
+use crate::core::model::{Anim, Aspect, Asset, AssetKind, Clip, ClipLook, Filter, Fit, Motion, Project, SubtitleLook, SubtitleStyle, TextItem, TextStyle, Transition, TransitionKind};
 use crate::core::preview::AudioStatus;
 use crate::core::timeline as tlops;
 use crate::editor_ops::{Drag, Pick};
@@ -347,11 +347,40 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
     }
     let playing = app.is_playing();
     let play_hint = match app.ed.playing.as_ref() {
-        Some(pb) if !pb.is_started() => t!("准备播放…"),
-        Some(pb) if pb.audio_status() == AudioStatus::Unavailable => t!("没有可用的声音输出，静音播放"),
-        Some(_) => t!("空格 暂停"),
-        None => t!("空格 播放 / 暂停"),
+        Some(pb) if !pb.is_started() => Some(t!("准备播放…")),
+        Some(pb) if pb.audio_status() == AudioStatus::Unavailable => Some(t!("没有可用的声音输出，静音播放")),
+        _ => None,
     };
+    // 比例 (like 剪映): 原始 follows the first clip on the main track, or a fixed ratio
+    let mut ratio_menu = crate::ui::menu_panel(t).on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_aspect_menu(cx)));
+    ratio_menu = ratio_menu.child(crate::ui::menu_item("ratio-auto", t!("原始"), p.brief.aspect_auto, t).on_click(cx.listener(|this, _, _, cx| this.set_aspect(None, cx))));
+    for (a, word) in [(Aspect::Portrait, t!("竖屏")), (Aspect::Landscape, t!("横屏")), (Aspect::Square, t!("方形"))] {
+        ratio_menu = ratio_menu.child(
+            crate::ui::menu_item(gpui::SharedString::from(format!("ratio-{}", a.label())), format!("{} {word}", a.label()), !p.brief.aspect_auto && p.brief.aspect == a, t)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_aspect(Some(a), cx))),
+        );
+    }
+    let ratio = div()
+        .relative()
+        .child(
+            div()
+                .id("ratio")
+                .px(px(8.))
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .cursor_pointer()
+                .hover_fx(6., t.hover_tint)
+                .bg(if app.ed.aspect_menu { t.accent_soft } else { t.raised })
+                .child(div().text_color(t.text3).child(t!("比例")))
+                .child(div().text_color(t.text).child(if p.brief.aspect_auto { t!("原始 {r}", r = p.brief.aspect.label()) } else { p.brief.aspect.label().to_string() }))
+                .child(icon("chev_down", 12., t.text3))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_aspect_menu(cx))),
+        )
+        .when(app.ed.aspect_menu, |d| d.child(gpui::deferred(div().absolute().bottom(px(30.)).right_0().child(ratio_menu))));
     let note = match app.ed.sel_clip.and_then(|i| tl.clips.get(i).map(|c| (i, c))) {
         Some((i, c)) => t!("镜头 {i} / {n} · {name}", i = i + 1, n = tl.clips.len(), name = asset(p, &c.asset_id).map(|a| a.name.as_str()).unwrap_or(t!("素材已移除"))),
         None => String::new(),
@@ -379,7 +408,8 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
                 .justify_between()
                 .child(
                     div()
-                        .w(px(170.))
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .text_size(px(12.))
                         .child(div().text_color(t.accent).font_weight(FontWeight::MEDIUM).child(fmt_tc(app.ed.playhead)))
@@ -387,6 +417,7 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .items_center()
                         .gap(px(14.))
@@ -406,6 +437,7 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
                                 .items_center()
                                 .justify_center()
                                 .child(icon(if playing { "pause" } else { "play" }, 15., gpui::rgb(0xffffff)))
+                                .tooltip(crate::ui::tip(t!("播放 / 暂停（空格）")))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     window.focus(&this.editor_focus);
                                     this.toggle_play(cx)
@@ -419,11 +451,14 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
                 )
                 .child(
                     div()
-                        .w(px(170.))
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .justify_end()
-                        .gap(px(10.))
+                        .gap(px(8.))
+                        .when_some(play_hint, |d, h| d.child(div().min_w_0().overflow_hidden().child(hint(h, t))))
+                        .child(ratio)
                         .child(
                             div()
                                 .id("safe-area")
@@ -441,8 +476,7 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
                                     this.ed.safe_area = !this.ed.safe_area;
                                     cx.notify();
                                 })),
-                        )
-                        .child(hint(play_hint, t)),
+                        ),
                 ),
         );
     (body, note)

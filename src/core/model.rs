@@ -35,6 +35,26 @@ pub struct Project {
     pub extracts: Vec<Extract>,
 }
 
+impl Project {
+    /// 比例「原始」: give the frame the shape of the first main-track clip's picture (as turned). True when it
+    /// changed.
+    pub fn follow_aspect(&mut self) -> bool {
+        if !self.brief.aspect_auto {
+            return false;
+        }
+        let Some(c) = self.timeline.clips.first() else { return false };
+        let Some(a) = self.assets.iter().find(|a| a.id == c.asset_id) else { return false };
+        let (w, h) = if c.look.turns % 2 == 1 { (a.height, a.width) } else { (a.width, a.height) };
+        match Aspect::of(w, h) {
+            Some(x) if x != self.brief.aspect => {
+                self.brief.aspect = x;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 /// A range of one asset the user extracted into the project. Nothing is copied or re-encoded.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Extract {
@@ -158,6 +178,10 @@ pub struct Brief {
     /// Target length in seconds.
     pub duration: u32,
     pub aspect: Aspect,
+    /// 比例「原始」(new projects, like 剪映): the frame takes the shape of the first clip on the main track.
+    /// Choosing a ratio turns it off. Projects from before keep the ratio they had.
+    #[serde(default)]
+    pub aspect_auto: bool,
 }
 
 impl Default for Brief {
@@ -169,6 +193,7 @@ impl Default for Brief {
             platforms: vec!["抖音".into(), "TikTok".into()],
             duration: 15,
             aspect: Aspect::Portrait,
+            aspect_auto: true,
         }
     }
 }
@@ -188,6 +213,20 @@ impl Aspect {
             Aspect::Square => "1:1",
             Aspect::Landscape => "16:9",
         }
+    }
+    /// The ratio nearest to a picture of `w`×`h` (none when the size is not known yet).
+    pub fn of(w: u32, h: u32) -> Option<Aspect> {
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let r = w as f64 / h as f64;
+        Some(if r < 0.8 {
+            Aspect::Portrait
+        } else if r > 1.25 {
+            Aspect::Landscape
+        } else {
+            Aspect::Square
+        })
     }
     /// Output size at 1080p.
     #[allow(dead_code)] // used by the exporter (next version)
@@ -1096,4 +1135,40 @@ pub fn friendly_time(t: &DateTime<Local>) -> String {
 pub fn fmt_duration(secs: f64) -> String {
     let s = secs.round() as u64;
     format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 比例「原始」: a new project takes the first main clip's shape (turned clips too); a chosen ratio stays,
+    /// and so does the ratio of a project saved before 原始 existed.
+    #[test]
+    fn the_frame_follows_the_first_main_clip_until_a_ratio_is_chosen() {
+        let mut p: Project = serde_json::from_str(r#"{"version":1,"id":"p","name":"x","created":"2026-01-01T00:00:00+08:00","modified":"2026-01-01T00:00:00+08:00"}"#).unwrap();
+        assert!(p.brief.aspect_auto && p.brief.aspect == Aspect::Portrait);
+        let mut wide = super::super::media::new_asset(std::path::Path::new("wide.mp4")).unwrap();
+        (wide.width, wide.height) = (1920, 1080);
+        let mut unknown = super::super::media::new_asset(std::path::Path::new("later.mp4")).unwrap();
+        (unknown.width, unknown.height) = (0, 0);
+        let clip = |a: &Asset| Clip { id: new_id("c"), asset_id: a.id.clone(), src_in: 0., src_out: 2., locked: false, ai: false, by_ai: false, look: ClipLook::default(), transition: None, reversed_from: None };
+        p.assets = vec![wide.clone(), unknown.clone()];
+        assert!(!p.follow_aspect(), "nothing on the main track yet");
+        p.timeline.clips = vec![clip(&unknown), clip(&wide)];
+        assert!(!p.follow_aspect(), "size not read yet");
+        p.timeline.clips.remove(0);
+        assert!(p.follow_aspect());
+        assert_eq!(p.brief.aspect, Aspect::Landscape);
+        p.timeline.clips[0].look.turns = 1;
+        assert!(p.follow_aspect());
+        assert_eq!(p.brief.aspect, Aspect::Portrait);
+        p.brief.aspect_auto = false;
+        p.timeline.clips[0].look.turns = 0;
+        assert!(!p.follow_aspect());
+        assert_eq!(p.brief.aspect, Aspect::Portrait);
+        // a project from before: its brief has no aspect_auto
+        let old: Brief = serde_json::from_str(r#"{"product":"","selling_points":[],"audience":"","platforms":[],"duration":15,"aspect":"Portrait"}"#).unwrap();
+        assert!(!old.aspect_auto);
+        assert_eq!((Aspect::of(1440, 1080), Aspect::of(1080, 1080), Aspect::of(720, 1280)), (Some(Aspect::Landscape), Some(Aspect::Square), Some(Aspect::Portrait)));
+    }
 }

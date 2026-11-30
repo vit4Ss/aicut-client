@@ -12,8 +12,6 @@
   "按钮": "Buttons",
   "准备播放…": "Preparing playback...",
   "没有可用的声音输出，静音播放": "No audio output available, playing muted",
-  "空格 暂停": "Space: pause",
-  "空格 播放 / 暂停": "Space: play / pause",
   "镜头 {i} / {n} · {name}": "Clip {i} / {n} · {name}",
   "素材已移除": "Media removed",
   "安全区": "Safe area",
@@ -414,5 +412,7 @@
   "取消导出": "Cancel export",
   "关闭": "Close",
   "时间线是空的：先生成初剪，或者把素材里的片段「+」加进来": "The timeline is empty. Generate a first cut, or add segments from your media with \"+\".",
-  "回到剪辑": "Back to editing"
+  "回到剪辑": "Back to editing",
+  "比例": "Ratio",
+  "原始 {r}": "Original {r}"
 }

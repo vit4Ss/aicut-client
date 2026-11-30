@@ -79,7 +79,7 @@ pub enum SplitTarget {
 /// Split only the chosen item. The right half is selected afterwards. On auxiliary tracks it keeps
 /// the item's identity so its inspector follows it through undo and redo.
 pub fn split_item(tl: &mut Timeline, target: SplitTarget, at: f64) -> Result<usize, &'static str> {
-    let outside = t!("把播放头移到所选片段内，切点两侧各需至少 0.2 秒");
+    let outside = t!("切点需在所选片段内，且距两端 0.2 秒以上");
     let locked = t!("这条轨道已锁定，点轨道左边的锁解开");
     match target {
         SplitTarget::Main => {
@@ -151,17 +151,17 @@ pub fn split_item(tl: &mut Timeline, target: SplitTarget, at: f64) -> Result<usi
 
 /// Remove a through edit without discarding a transition, an effect, or a shot's AI provenance.
 pub fn join_at_cut(tl: &mut Timeline, right_index: usize) -> Result<usize, &'static str> {
-    let incompatible = t!("只能合并同一素材中首尾相接、画面和声音设置一致的镜头");
+    let incompatible = t!("两段不连续或设置不同，无法合并");
     let left_index = right_index.checked_sub(1).ok_or(incompatible)?;
     let right = tl.clips.get(right_index).ok_or(incompatible)?;
     let left = &tl.clips[left_index];
     if tl.track("main").locked || left.locked || right.locked {
-        return Err(t!("请先解锁主轨和切点两侧的镜头"));
+        return Err(t!("主轨或镜头已锁定，无法合并"));
     }
     if right.transition.is_some() || left.look.anim_out != Anim::None || right.look.anim_in != Anim::None
         || left.look.fade_out > 0. || right.look.fade_in > 0.
     {
-        return Err(t!("切点处有转场、动画或声音淡化，移除后可以合并"));
+        return Err(t!("切点有转场、动画或淡入淡出，无法合并"));
     }
     let mut look = left.look.clone();
     // The two outer edges may have different effects. Everything else must match.

@@ -533,9 +533,17 @@ impl AicutApp {
     pub fn edit_project(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Project)) {
         let Some(p) = self.project.as_mut() else { return };
         f(p);
+        // 比例「原始」: the frame keeps the shape of the first clip on the main track
+        let reshaped = p.follow_aspect();
+        if reshaped {
+            log::info!("frame follows the first clip: {}", p.brief.aspect.label());
+        }
         p.modified = Local::now();
         if let Err(e) = self.store.save_project(p) {
             self.notify_user(t!("保存失败：{e}", e = format!("{e:#}")), true, cx);
+        }
+        if reshaped {
+            self.request_preview(cx);
         }
         cx.notify();
     }

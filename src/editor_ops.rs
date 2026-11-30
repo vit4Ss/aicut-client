@@ -165,6 +165,9 @@ pub struct EditState {
     pub sel_placed: Option<(bool, usize)>,
     /// Show 抖音's text and button areas over the player.
     pub safe_area: bool,
+    /// The 比例 menu under the player is open; when it last closed (a press on its button then must not reopen it).
+    pub aspect_menu: bool,
+    pub aspect_menu_closed: Option<std::time::Instant>,
     /// Pixels per second on the timeline.
     pub zoom: f32,
     pub history: tlops::History,
@@ -275,6 +278,8 @@ impl Default for EditState {
             sel_caption: None,
             sel_placed: None,
             safe_area: false,
+            aspect_menu: false,
+            aspect_menu_closed: None,
             zoom: 80.,
             history: Default::default(),
             drag: None,
@@ -564,7 +569,7 @@ impl AicutApp {
         use tlops::SplitTarget::*;
         let at = self.ed.playhead;
         let Some(target) = self.ed.split_target() else {
-            return self.notify_user(t!("请选择要分割的镜头、画中画、音频片段、文字或原声字幕"), true, cx);
+            return self.notify_user(t!("所选内容不支持分割"), true, cx);
         };
         let Some(right) = self.try_edit_timeline(t!("分割"), cx, |tl| tlops::split_item(tl, target, at)) else { return };
         match target {
@@ -589,7 +594,7 @@ impl AicutApp {
         };
         match right {
             Some(i) if i > 0 => self.join_at_cut(i, cx),
-            _ => self.notify_user(t!("请选择主轨上的切点，或切点右侧的镜头"), true, cx),
+            _ => self.notify_user(t!("请先选中主轨上的切点"), true, cx),
         }
     }
 
@@ -2173,6 +2178,31 @@ impl AicutApp {
     pub fn toggle_snap(&mut self, cx: &mut Context<Self>) {
         self.ed.snap_on = !self.ed.snap_on;
         cx.notify();
+    }
+
+    /// 比例 under the player: a fixed ratio, or `None` for 原始 (the first clip on the main track decides).
+    pub fn set_aspect(&mut self, aspect: Option<crate::core::model::Aspect>, cx: &mut Context<Self>) {
+        self.ed.aspect_menu = false;
+        self.edit_project(cx, |p| {
+            p.brief.aspect_auto = aspect.is_none();
+            if let Some(a) = aspect {
+                p.brief.aspect = a;
+            }
+        });
+        self.request_preview(cx);
+    }
+
+    pub fn toggle_aspect_menu(&mut self, cx: &mut Context<Self>) {
+        let just_closed = self.ed.aspect_menu_closed.take().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(250));
+        self.ed.aspect_menu = !self.ed.aspect_menu && !just_closed;
+        cx.notify();
+    }
+
+    pub fn close_aspect_menu(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.ed.aspect_menu) {
+            self.ed.aspect_menu_closed = Some(std::time::Instant::now());
+            cx.notify();
+        }
     }
 
     /// The 配乐 picked on the timeline.
