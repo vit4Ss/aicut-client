@@ -259,6 +259,18 @@ impl HoverFx for Stateful<Div> {
 /// The window is marked for redrawing first: when nothing changed, GPUI presents the last drawn scene again
 /// (for a second after any input), and that scene must never point at a freed atlas texture — on Windows
 /// that is a panic in directx_atlas.rs. Marked dirty, the window draws a new scene before presenting.
+/// Rounded corners for a picture in a rounded box. GPUI clips children to the box's rectangle, not its rounded
+/// corners, and a picture filling a box of another shape is drawn larger than the box (cropped), so its own
+/// corners are not where the box's are: the square corners showed. This frame in the colour behind the box
+/// (`behind`) covers them — put it after the picture in the box, which must be `relative` and
+/// `overflow_hidden`, with corners of `radius` and a border of `border` px.
+pub fn corner_mask(radius: f32, border: f32, behind: gpui::Rgba) -> gpui::Div {
+    use gpui::{div, px, Styled};
+    let w = radius.max(1.);
+    let o = -(w + border);
+    div().absolute().top(px(o)).left(px(o)).right(px(o)).bottom(px(o)).rounded(px(radius + w)).border(px(w)).border_color(behind)
+}
+
 pub fn release_image<T: 'static>(old: std::sync::Arc<gpui::RenderImage>, cx: &mut gpui::Context<T>) {
     cx.notify();
     cx.defer(move |cx| cx.drop_image(old, None));

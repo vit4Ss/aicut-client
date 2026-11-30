@@ -250,7 +250,7 @@ fn cover(app: &AicutApp, w: f32, h: f32, t: &Theme) -> Div {
         p.assets.iter().find(|a| a.id == first.asset_id)?.poster.clone()
     });
     if let Some(f) = poster {
-        c = c.child(img(f).size_full().object_fit(ObjectFit::Cover));
+        c = c.child(img(f).size_full().rounded(px(8.)).object_fit(ObjectFit::Cover)).child(crate::ui::corner_mask(8., 0., t.pop_bg));
     }
     c
 }

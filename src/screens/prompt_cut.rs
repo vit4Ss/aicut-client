@@ -45,7 +45,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                 let label = seg.map(|s| if s.described() { s.description.clone() } else { s.label.clone() }).unwrap_or_default();
                 let title = it.map(|it| it.title().to_string()).unwrap_or_default();
                 let thumb = match pic {
-                    Some(p) => div().w(px(80.)).h(px(46.)).flex_none().rounded(px(5.)).overflow_hidden().bg(t.stage).child(img(p).size_full().object_fit(ObjectFit::Cover)),
+                    Some(p) => div().w(px(80.)).h(px(46.)).flex_none().rounded(px(5.)).overflow_hidden().bg(t.stage).child(img(p).size_full().rounded(px(5.)).object_fit(ObjectFit::Cover)),
                     None => div().w(px(80.)).h(px(46.)).flex_none().rounded(px(5.)).bg(t.stage).flex().items_center().justify_center().child(icon("film", 16., t.text3)),
                 };
                 let rank = pick.cands.iter().position(|c| c.id == h.id && c.seg == h.seg).unwrap_or(0) + 1;

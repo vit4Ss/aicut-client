@@ -66,9 +66,10 @@ fn status_text(it: &LibItem, used: usize, t: &Theme) -> Div {
 }
 
 fn poster(it: &LibItem, t: &Theme) -> Div {
-    let d = div().size_full().bg(t.raised2);
+    // inside the card's 2 px border (8 px corners): 6 px corners of its own, GPUI clips to rectangles
+    let d = div().size_full().rounded(px(6.)).bg(t.raised2);
     match it.asset.poster.clone().or_else(|| it.asset.filmstrip.first().cloned()) {
-        Some(p) => d.child(img(p).size_full().object_fit(ObjectFit::Cover)),
+        Some(p) => d.child(img(p).size_full().rounded(px(6.)).object_fit(ObjectFit::Cover)),
         None => d.flex().items_center().justify_center().child(icon(
             match it.asset.kind {
                 AssetKind::Audio => "music",
@@ -441,6 +442,8 @@ fn card(app: &AicutApp, it: &LibItem, w: f32, used: usize, t: &Theme, cx: &mut C
         .border_2()
         .border_color(if on { t.accent } else { gpui::transparent_black().into() })
         .child(poster(it, t))
+        .child(crate::ui::corner_mask(6., 0., if on { t.accent } else { t.bg }))
+        .child(crate::ui::corner_mask(8., 2., t.bg))
         .child(badge(it.source.badge()).absolute().top(px(6.)).left(px(6.)));
     if it.asset.duration > 0. && it.asset.kind != AssetKind::Image {
         cover = cover.child(badge(fmt_duration(it.asset.duration)).absolute().bottom(px(6.)).right(px(6.)));
@@ -641,7 +644,7 @@ fn seg_row(app: &AicutApp, it: &LibItem, s: &Segment, t: &Theme, cx: &mut Contex
     let on = app.lib.sel_seg.as_deref() == Some(s.id.as_str());
     let sid = s.id.clone();
     let thumb = match &s.thumb {
-        Some(p) => div().w(px(64.)).h(px(40.)).flex_none().rounded(px(5.)).overflow_hidden().child(img(p.clone()).size_full().object_fit(ObjectFit::Cover)),
+        Some(p) => div().w(px(64.)).h(px(40.)).flex_none().rounded(px(5.)).overflow_hidden().child(img(p.clone()).size_full().rounded(px(5.)).object_fit(ObjectFit::Cover)),
         None => div().w(px(64.)).h(px(40.)).flex_none().rounded(px(5.)).bg(t.raised2),
     };
     let title = if s.described() { s.description.clone() } else { s.label.clone() };
@@ -1151,8 +1154,13 @@ fn results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         let on = st.sel_hit == Some(i);
         let checked = st.hit_checked.iter().any(|(a, b)| *a == h.id && *b == h.seg);
         let mut frames = div().flex().gap(px(2.)).rounded(px(6.)).overflow_hidden().flex_none();
-        for f in hit_frames(it, h) {
-            frames = frames.child(div().w(px(52.)).h(px(44.)).child(img(f).size_full().object_fit(ObjectFit::Cover)));
+        let pics = hit_frames(it, h);
+        let last = pics.len().saturating_sub(1);
+        for (j, f) in pics.into_iter().enumerate() {
+            // the strip's rounded ends (GPUI clips to rectangles)
+            let pic = img(f).size_full().object_fit(ObjectFit::Cover);
+            let pic = if j == 0 { pic.rounded_l(px(6.)) } else { pic };
+            frames = frames.child(div().w(px(52.)).h(px(44.)).child(if j == last { pic.rounded_r(px(6.)) } else { pic }));
         }
         let mut why = div().flex().flex_wrap().gap(px(6.));
         for (k, v) in h.reasons.iter().take(3) {

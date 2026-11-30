@@ -323,7 +323,8 @@ pub fn project_card(app: &AicutApp, s: &ProjectSummary, width: Option<f32>, wind
     // explicit full width: the hover overlays added to the card must not shrink it to its content
     let mut cover = div().relative().w_full().h(px(300.)).rounded(px(10.)).overflow_hidden().bg(t.raised);
     if let Some(c) = &s.cover {
-        cover = cover.child(zoom(img(c.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element()));
+        // GPUI clips to rectangles: a mask in the page colour keeps the corners round (also while zoomed)
+        cover = cover.child(zoom(img(c.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element())).child(crate::ui::corner_mask(10., 0., t.bg));
     } else {
         cover = cover.child(div().size_full().flex().items_center().justify_center().child(icon("film", 28. + 4. * p, crate::ui::mix(t.text3, t.text2, p))));
     }

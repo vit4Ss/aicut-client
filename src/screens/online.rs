@@ -122,7 +122,7 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
             };
             let cover = r.video.as_ref().and_then(|v| app.online.find.covers.get(&v.cover_url).cloned());
             let thumb = match cover {
-                Some(p) => div().w(px(36.)).h(px(56.)).flex_none().rounded(px(5.)).overflow_hidden().child(img(p).size_full().object_fit(ObjectFit::Cover)),
+                Some(p) => div().w(px(36.)).h(px(56.)).flex_none().rounded(px(5.)).overflow_hidden().child(img(p).size_full().rounded(px(5.)).object_fit(ObjectFit::Cover)),
                 None => div().w(px(36.)).h(px(56.)).flex_none().rounded(px(5.)).bg(t.raised2).flex().items_center().justify_center().child(icon(if r.ok { "film" } else { "link" }, 14., t.text3)),
             };
             let state = match &block {
@@ -310,7 +310,7 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
         let have = app.find_have(v);
         let mut cover = div().relative().w_full().h(px(if f.stock { w * 0.75 } else { w * 1.33 })).rounded(px(8.)).overflow_hidden().bg(t.pop_ctl);
         if let Some(p) = f.covers.get(&v.cover_url) {
-            cover = cover.child(img(p.clone()).size_full().object_fit(ObjectFit::Cover));
+            cover = cover.child(img(p.clone()).size_full().rounded(px(8.)).object_fit(ObjectFit::Cover)).child(crate::ui::corner_mask(8., 0., t.pop_bg));
         }
         cover = cover.child(badge(crate::core::model::fmt_duration(v.duration)).absolute().bottom(px(6.)).right(px(6.)));
         if have {

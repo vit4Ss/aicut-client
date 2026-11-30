@@ -110,7 +110,7 @@ fn file_list(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>)
         let on = app.sel_asset.as_deref() == Some(&a.id);
         let id = a.id.clone();
         let thumb: Div = match thumb_of(a) {
-            Some(path) => div().size(px(28.)).flex_none().rounded(px(5.)).overflow_hidden().child(img(path).size_full().object_fit(ObjectFit::Cover)),
+            Some(path) => div().size(px(28.)).flex_none().rounded(px(5.)).overflow_hidden().child(img(path).size_full().rounded(px(5.)).object_fit(ObjectFit::Cover)),
             None => div()
                 .size(px(28.))
                 .flex_none()
@@ -301,7 +301,10 @@ fn extracts_body(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutA
             let sel = seg.is_some_and(|s| app.sel_segment.as_deref() == Some(s.id.as_str()));
             let mut cover = div().relative().w(px(172.)).h(px(100.)).rounded(px(6.)).overflow_hidden().bg(t.raised2).border_2().border_color(if sel { t.accent } else { gpui::transparent_black().into() });
             if let Some(th) = thumb {
-                cover = cover.child(img(th).size_full().object_fit(ObjectFit::Cover));
+                cover = cover
+                    .child(img(th).size_full().object_fit(ObjectFit::Cover))
+                    .child(crate::ui::corner_mask(4., 0., if sel { t.accent } else { t.raised2 }))
+                    .child(crate::ui::corner_mask(6., 2., t.panel));
             }
             cover = cover.child(badge(format!("{:.1} 秒", x.duration())).absolute().right(px(5.)).bottom(px(5.)));
             if unconfirmed {
@@ -366,7 +369,10 @@ pub fn material_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx
             gpui::transparent_black().into()
         });
         if let Some(th) = &s.thumb {
-            cover = cover.child(img(th.clone()).size_full().object_fit(ObjectFit::Cover));
+            cover = cover
+                .child(img(th.clone()).size_full().object_fit(ObjectFit::Cover))
+                .child(crate::ui::corner_mask(4., 0., if sel { t.accent } else { t.raised2 }))
+                .child(crate::ui::corner_mask(6., 2., t.panel));
         }
         cover = cover.child(badge(format!("{:.1}s", s.duration())).absolute().right(px(5.)).bottom(px(5.)));
         if pinned {
@@ -876,7 +882,11 @@ pub fn timeline(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect, t
             a.poster.clone()
         };
         if let Some(f) = pic {
-            strip = strip.child(img(f).absolute().left(px(tx)).top_0().w(px(tile.min(width - tx))).h(px(hf)).object_fit(ObjectFit::Cover));
+            let tile_img = img(f).absolute().left(px(tx)).top_0().w(px(tile.min(width - tx))).h(px(hf)).object_fit(ObjectFit::Cover);
+            // the strip's rounded ends (GPUI clips to rectangles)
+            let tile_img = if tx <= 0. { tile_img.rounded_l(px(6.)) } else { tile_img };
+            let tile_img = if tx + tile >= width { tile_img.rounded_r(px(6.)) } else { tile_img };
+            strip = strip.child(tile_img);
         }
     }
     content = content.child(strip).child(

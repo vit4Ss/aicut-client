@@ -104,7 +104,7 @@ pub fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
         let label = seg.map(|s| if s.described() { s.description.clone() } else { s.label.clone() }).unwrap_or_default();
         let mut cover = div().relative().w(px(112.)).h(px(64.)).flex_none().rounded(px(6.)).overflow_hidden().bg(t.raised2);
         if let Some(th) = pic {
-            cover = cover.child(img(th).size_full().object_fit(ObjectFit::Cover));
+            cover = cover.child(img(th).size_full().rounded(px(6.)).object_fit(ObjectFit::Cover)).child(crate::ui::corner_mask(6., 0., t.panel));
         }
         cover = cover.child(badge(format!("{:.1}s", h.duration())).absolute().right(px(4.)).bottom(px(4.)));
         let in_project = app.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| a.lib.as_deref() == Some(h.id.as_str())));
@@ -1216,8 +1216,12 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             if let Some(a) = a {
                 if pip {
                     let n = ((ow / (ih * 16. / 9.)).ceil() as usize).max(1);
-                    for f in strip_frames(a, o.src_in, o.src_out, n) {
-                        el = el.child(img(f).flex_1().h(px(ih)).object_fit(ObjectFit::Cover).opacity(0.9));
+                    let frames = strip_frames(a, o.src_in, o.src_out, n);
+                    let last = frames.len().saturating_sub(1);
+                    for (j, f) in frames.into_iter().enumerate() {
+                        let pic = img(f).flex_1().h(px(ih)).object_fit(ObjectFit::Cover).opacity(0.9);
+                        let pic = if j == 0 { pic.rounded_l(px(4.)) } else { pic };
+                        el = el.child(if j == last { pic.rounded_r(px(4.)) } else { pic });
                     }
                 } else if let Some(wf) = a.waveform.clone() {
                     let len = (o.src_out - o.src_in).max(0.01);

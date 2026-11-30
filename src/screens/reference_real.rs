@@ -257,7 +257,7 @@ fn cover(p: &Project, thumb: Option<std::path::PathBuf>, w: f32, t: &Theme) -> D
     let h = w * ah as f32 / aw as f32;
     let mut c = div().relative().w(px(w)).h(px(h)).flex_none().rounded(px(8.)).overflow_hidden().bg(t.raised2);
     if let Some(th) = thumb {
-        c = c.child(img(th).size_full().object_fit(ObjectFit::Cover));
+        c = c.child(img(th).size_full().rounded(px(8.)).object_fit(ObjectFit::Cover)).child(crate::ui::corner_mask(8., 0., t.panel));
     }
     c
 }
@@ -436,7 +436,7 @@ fn ai_card(app: &AicutApp, p: &Project, shot: usize, d: f64, w: f32, t: &Theme, 
             let ready = asset.is_some_and(|a| a.is_ready());
             let mut f = frame;
             if let Some(poster) = asset.and_then(|a| a.poster.clone()) {
-                f = f.child(img(poster).absolute().inset_0().size_full().object_fit(ObjectFit::Cover));
+                f = f.child(img(poster).absolute().inset_0().size_full().rounded(px(7.)).object_fit(ObjectFit::Cover));
             } else {
                 f = f.child(icon("loader", 18., t.text3)).child(hint("分析中…", t));
             }
@@ -640,8 +640,12 @@ pub fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, area: crate:
         let n = (w / tile).ceil().max(1.) as usize;
         let mut s = div().id(id).absolute().left(px(x(a) + 1.)).top(px(top)).w(px(w)).h(px(h)).flex().rounded(px(6.)).overflow_hidden().cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).bg(t.raised2);
         if let Some(th) = thumb {
-            for _ in 0..n {
-                s = s.child(img(th.clone()).w(px(tile)).h(px(h)).flex_none().object_fit(ObjectFit::Cover));
+            for j in 0..n {
+                // the strip's rounded ends (GPUI clips to rectangles): the last tile ends where the strip does
+                let tw = if j + 1 == n { (w - j as f32 * tile).max(1.) } else { tile };
+                let pic = img(th.clone()).w(px(tw)).h(px(h)).flex_none().object_fit(ObjectFit::Cover);
+                let pic = if j == 0 { pic.rounded_l(px(6.)) } else { pic };
+                s = s.child(if j + 1 == n { pic.rounded_r(px(6.)) } else { pic });
             }
         }
         let b = badge(tag).absolute().left(px(4.)).top(px(4.)).gap(px(3.)).max_w(px((w - 8.).max(10.))).overflow_hidden();
