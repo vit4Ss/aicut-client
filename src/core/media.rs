@@ -417,24 +417,35 @@ pub fn segments_from_cuts(duration: f64, cuts: &[f64]) -> Vec<(f64, f64)> {
     out
 }
 
-/// Full local analysis of one asset: file info, poster, filmstrip, shot segments with thumbnails.
-/// `progress` receives 0..=1. The returned asset has status Ready.
-pub fn analyze(tools: &Tools, mut asset: Asset, cache: &Path, progress: &dyn Fn(f32)) -> Result<Asset> {
+/// The whole import of a file in one go (tests, project-only files): [`analyze_quick`], then for a video
+/// [`analyze_details`].
+pub fn analyze(tools: &Tools, asset: Asset, cache: &Path, progress: &dyn Fn(f32)) -> Result<Asset> {
+    let mut a = analyze_quick(tools, asset, cache)?;
+    progress(0.2);
+    if a.details_pending {
+        let d = analyze_details(tools, &a, cache, &|p| progress(0.2 + 0.8 * p))?;
+        apply_details(&mut a, d);
+    }
+    progress(1.0);
+    Ok(a)
+}
+
+/// The quick part of an import (a second or two, like 剪映 the file can be used right after): file info, a
+/// poster and the whole file as one segment. For a video `details_pending` is set: [`analyze_details`] makes
+/// its pictures, waveform and picture changes in the background.
+pub fn analyze_quick(tools: &Tools, mut asset: Asset, cache: &Path) -> Result<Asset> {
     let path = asset.path.clone();
     if !path.is_file() {
         bail!("找不到文件：{}", path.display());
     }
     asset.size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     std::fs::create_dir_all(cache)?;
-    progress(0.05);
     let info = probe(tools, &path)?;
     let (w, h) = info.display_size();
     asset.width = w;
     asset.height = h;
     asset.fps = info.fps;
     asset.has_audio = info.has_audio;
-    progress(0.15);
-
     match asset.kind {
         AssetKind::Audio => {
             asset.duration = info.duration;
@@ -470,67 +481,91 @@ pub fn analyze(tools: &Tools, mut asset: Asset, cache: &Path, progress: &dyn Fn(
                 bail!("这个文件没有可用的画面");
             }
             asset.duration = info.duration;
-            let d = info.duration;
-            let long = d >= KEYFRAME_ANALYSIS_FROM;
             let poster = cache.join("poster.jpg");
-            extract_frame(tools, &path, (d * 0.1).min(1.0), 480, &poster)?;
+            extract_frame(tools, &path, (info.duration * 0.1).min(1.0), 480, &poster)?;
             asset.poster = Some(poster);
-            progress(0.2);
-
-            if !long {
-                let n = FILMSTRIP_FRAMES.min((d.ceil() as usize).max(2));
-                let mut strip = Vec::with_capacity(n);
-                for i in 0..n {
-                    let at = d * (i as f64 + 0.5) / n as f64;
-                    let f = cache.join(format!("strip_{i:02}.jpg"));
-                    extract_frame(tools, &path, at, 160, &f)?;
-                    strip.push(f);
-                    progress(0.2 + 0.2 * (i + 1) as f32 / n as f32);
-                }
-                asset.filmstrip = strip;
-            }
-            progress(0.4);
-            if info.has_audio {
-                let wave = cache.join("wave.png");
-                if waveform_with(tools, &path, &wave, d, &|p| progress(0.4 + 0.15 * p)).is_ok() {
-                    asset.waveform = Some(wave);
-                }
-            }
-            progress(0.55);
-            // shot changes: every frame for short videos, keyframes only for long ones (with their pictures)
-            let (cuts, keyframes) = if long {
-                keyframe_pass(tools, &path, &cache.join("keyframes"), d, &|p| progress(0.55 + 0.35 * p)).unwrap_or_default()
-            } else {
-                (detect_scenes_with(tools, &path, d, &|p| progress(0.55 + 0.35 * p)).unwrap_or_default(), Vec::new())
-            };
-            progress(0.9);
-            if long && !keyframes.is_empty() {
-                let n = FILMSTRIP_FRAMES.min(keyframes.len());
-                asset.filmstrip = (0..n).map(|i| keyframes[i * keyframes.len() / n].1.clone()).collect();
-            } else if long {
-                // no keyframe pictures (odd file): a filmstrip the slow way
-                asset.filmstrip = (0..FILMSTRIP_FRAMES)
-                    .filter_map(|i| {
-                        let f = cache.join(format!("strip_{i:02}.jpg"));
-                        extract_frame(tools, &path, d * (i as f64 + 0.5) / FILMSTRIP_FRAMES as f64, 160, &f).ok().map(|_| f)
-                    })
-                    .collect();
-            }
             // Nothing is cut here: the whole file is one segment until AI analysis (or the user) cuts it.
-            asset.cuts = cuts;
             asset.cut_by = CutBy::Whole;
             asset.segments = vec![whole_segment(&asset)];
-            if long {
-                // the keyframe pictures stay: thumbnails for the segments cut later, and the timeline's filmstrip
-                write_keyframe_index(&cache.join("keyframes"), &keyframes).ok();
-            }
-            progress(1.0);
+            asset.details_pending = true;
         }
     }
     asset.status = AssetStatus::Ready;
     asset.import_v = IMPORT_VERSION;
-    progress(1.0);
     Ok(asset)
+}
+
+/// What [`analyze_details`] makes for a video.
+pub struct Details {
+    pub filmstrip: Vec<PathBuf>,
+    pub waveform: Option<PathBuf>,
+    pub cuts: Vec<f64>,
+}
+
+/// The slow part of a video's import, which reads the whole file (in the background, below normal priority):
+/// the filmstrip (for long files a small picture of every keyframe, kept in the cache), the waveform and the
+/// picture changes (where 自动切 cuts and dragged cuts snap). Never touches the segments.
+pub fn analyze_details(tools: &Tools, asset: &Asset, cache: &Path, progress: &dyn Fn(f32)) -> Result<Details> {
+    let path = asset.path.clone();
+    if !path.is_file() {
+        bail!("找不到文件：{}", path.display());
+    }
+    let d = asset.duration;
+    let long = d >= KEYFRAME_ANALYSIS_FROM;
+    let mut filmstrip = Vec::new();
+    if !long {
+        let n = FILMSTRIP_FRAMES.min((d.ceil() as usize).max(2));
+        for i in 0..n {
+            let at = d * (i as f64 + 0.5) / n as f64;
+            let f = cache.join(format!("strip_{i:02}.jpg"));
+            extract_frame(tools, &path, at, 160, &f)?;
+            filmstrip.push(f);
+            progress(0.25 * (i + 1) as f32 / n as f32);
+        }
+    }
+    progress(0.25);
+    let mut waveform = None;
+    if asset.has_audio {
+        let wave = cache.join("wave.png");
+        if waveform_with(tools, &path, &wave, d, &|p| progress(0.25 + 0.2 * p)).is_ok() {
+            waveform = Some(wave);
+        }
+    }
+    progress(0.45);
+    // shot changes: every frame for short videos, keyframes only for long ones (with their pictures)
+    let (cuts, keyframes) = if long {
+        keyframe_pass(tools, &path, &cache.join("keyframes"), d, &|p| progress(0.45 + 0.5 * p)).unwrap_or_default()
+    } else {
+        (detect_scenes_with(tools, &path, d, &|p| progress(0.45 + 0.5 * p)).unwrap_or_default(), Vec::new())
+    };
+    if long && !keyframes.is_empty() {
+        let n = FILMSTRIP_FRAMES.min(keyframes.len());
+        filmstrip = (0..n).map(|i| keyframes[i * keyframes.len() / n].1.clone()).collect();
+    } else if long {
+        // no keyframe pictures (odd file): a filmstrip the slow way
+        filmstrip = (0..FILMSTRIP_FRAMES)
+            .filter_map(|i| {
+                let f = cache.join(format!("strip_{i:02}.jpg"));
+                extract_frame(tools, &path, d * (i as f64 + 0.5) / FILMSTRIP_FRAMES as f64, 160, &f).ok().map(|_| f)
+            })
+            .collect();
+    }
+    if long {
+        // the keyframe pictures stay: thumbnails for the segments cut later, and the timeline's filmstrip
+        write_keyframe_index(&cache.join("keyframes"), &keyframes).ok();
+    }
+    progress(1.0);
+    Ok(Details { filmstrip, waveform, cuts })
+}
+
+/// Put [`analyze_details`]' results on the asset (its segments stay as they are).
+pub fn apply_details(a: &mut Asset, d: Details) {
+    a.filmstrip = d.filmstrip;
+    if d.waveform.is_some() {
+        a.waveform = d.waveform;
+    }
+    a.cuts = d.cuts;
+    a.details_pending = false;
 }
 
 /// When to take frames of a segment for AI analysis: just after the start, the middle, just before the end,
@@ -724,6 +759,7 @@ pub fn new_asset(path: &Path) -> Result<Asset> {
         has_audio: false,
         poster: None,
         filmstrip: Vec::new(),
+        details_pending: false,
         waveform: None,
         segments: Vec::new(),
         ai: false,

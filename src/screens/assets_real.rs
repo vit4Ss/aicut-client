@@ -53,7 +53,8 @@ pub fn input_box(input: &Entity<TextInput>, h: f32, window: &Window, cx: &gpui::
         .child(input.clone())
 }
 
-fn status_line(a: &Asset, t: &Theme) -> Div {
+/// `preparing`: how far its pictures and waveform are when they are being made now (the file is usable).
+fn status_line(a: &Asset, preparing: Option<f32>, t: &Theme) -> Div {
     let row = div().flex().items_center().gap(px(4.)).text_size(px(12.)).text_color(t.text3);
     match &a.status {
         AssetStatus::Queued => row.child("等待分析"),
@@ -64,7 +65,12 @@ fn status_line(a: &Asset, t: &Theme) -> Div {
                 AssetKind::Image => "图片".into(),
                 AssetKind::Audio => format!("音频 · {}", fmt_duration(a.duration)),
             };
-            row.child(div().size(px(6.)).rounded_full().bg(t.green)).child(what)
+            let row = row.child(div().size(px(6.)).rounded_full().bg(t.green)).child(what);
+            match preparing {
+                Some(p) => row.child(format!("· 缩略图准备中 {}%", (p * 100.) as u32)),
+                None if a.details_pending => row.child("· 缩略图待准备"),
+                None => row,
+            }
         }
         AssetStatus::Error(_) => row.text_color(t.amber).child("分析失败"),
     }
@@ -127,7 +133,7 @@ fn file_list(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<AicutApp>)
             .flex()
             .flex_col()
             .child(div().text_size(px(12.)).truncate().child(a.name.clone()))
-            .child(status_line(a, t));
+            .child(status_line(a, app.lib.preparing.as_ref().filter(|(id, _)| a.lib.as_deref() == Some(id.as_str())).map(|(_, p)| *p), t));
         if let AssetStatus::Analyzing(pr) = a.status {
             info = info.child(div().mt(px(3.)).h(px(2.)).rounded(px(1.)).bg(t.raised2).child(div().h_full().w(relative(pr)).rounded(px(1.)).bg(t.accent)));
         }

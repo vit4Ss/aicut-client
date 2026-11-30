@@ -36,6 +36,9 @@ pub struct LibState {
     pub renaming_folder: Option<String>,
     /// Local analysis worker running.
     pub analyzing: bool,
+    /// The video whose pictures, waveform and picture changes are being made in the background now (it is usable
+    /// already), and how far that is.
+    pub preparing: Option<(String, f32)>,
     /// Fingerprinting files that are being imported.
     pub importing: usize,
     // ---- 提示词搜索
@@ -315,7 +318,7 @@ impl AicutApp {
                 }
                 let mut msg = Vec::new();
                 if new > 0 {
-                    msg.push(format!("已导入 {new} 个文件，正在读信息、切片段"));
+                    msg.push(format!("已导入 {new} 个文件，读完基本信息就能用；缩略图和声音波形在后台准备"));
                 }
                 if existing > 0 {
                     msg.push(format!("{existing} 个已在素材库，没有重复导入"));
@@ -402,7 +405,9 @@ impl AicutApp {
 
     // ------------------------------------------------------------------ local analysis
 
-    /// Read info, posters, filmstrip and shot segments of queued library items, one at a time.
+    /// Read queued library items, one at a time, in two steps like 剪映: first every new file quickly (info, a
+    /// poster, the whole file as one segment — usable from then on), then, in the background, each video's
+    /// pictures, waveform and picture changes (`details_pending`, also left over from the last run).
     pub fn kick_lib_analysis(&mut self, cx: &mut Context<Self>) {
         if self.lib.analyzing {
             return;
@@ -418,45 +423,87 @@ impl AicutApp {
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             loop {
+                // the quick read of a new file first; else the slow part of one already read
                 let next = this
                     .update(cx, |app, cx| {
                         let lib = app.lib.lib.as_mut()?;
-                        let id = lib.items.iter().find(|i| i.asset.status == AssetStatus::Queued && !i.missing)?.id().to_string();
-                        lib.update(&id, |it| it.asset.status = AssetStatus::Analyzing(0.)).ok();
-                        app.sync_open_project(cx);
+                        if let Some(id) = lib.items.iter().find(|i| i.asset.status == AssetStatus::Queued && !i.missing).map(|i| i.id().to_string()) {
+                            lib.update(&id, |it| it.asset.status = AssetStatus::Analyzing(0.)).ok();
+                            app.sync_open_project(cx);
+                            cx.notify();
+                            return lib_item_asset(app, &id).map(|a| (a, true));
+                        }
+                        let id = lib.items.iter().find(|i| i.asset.details_pending && i.asset.is_ready() && !i.missing)?.id().to_string();
+                        app.lib.preparing = Some((id.clone(), 0.));
                         cx.notify();
-                        lib_item_asset(app, &id)
+                        lib_item_asset(app, &id).map(|a| (a, false))
                     })
                     .ok()
                     .flatten();
-                let Some(asset) = next else { break };
+                let Some((asset, quick)) = next else { break };
                 let id = asset.id.clone();
                 let (name, started) = (asset.name.clone(), std::time::Instant::now());
                 let cache = store.asset_cache(&id);
+                if quick {
+                    let tools = tools.clone();
+                    let outcome = cx.background_executor().spawn(async move { media::analyze_quick(&tools, asset, &cache) }).await;
+                    match &outcome {
+                        Ok(a) => log::info!("library: {name} read in {:.1} s, {} segments", started.elapsed().as_secs_f64(), a.segments.len()),
+                        Err(e) => log::info!("library: {name} failed after {:.1} s: {e:#}", started.elapsed().as_secs_f64()),
+                    }
+                    let applied = this.update(cx, |app, cx| {
+                        let err = outcome.as_ref().err().map(|e| format!("{e:#}"));
+                        let before = app.lib.get(&id).map(|it| it.asset.segments.clone()).unwrap_or_default();
+                        let after = outcome.as_ref().map(|a| a.segments.clone()).unwrap_or_default();
+                        app.lib_update(&id, cx, |it| match outcome {
+                            Ok(done) => {
+                                let keep_id = it.id().to_string();
+                                it.asset = done;
+                                it.asset.id = keep_id;
+                            }
+                            Err(_) => it.asset.status = AssetStatus::Error(err.clone().unwrap_or_default()),
+                        });
+                        // read again (an older import's pieces): the project's 必用镜头 and fills move along
+                        if err.is_none() && !before.is_empty() && !after.is_empty() {
+                            let map = crate::core::segments::remap(&before, &after);
+                            app.remap_project_refs(&map, cx);
+                        }
+                        if let Some(e) = err {
+                            let name = app.lib.get(&id).map(|i| i.title().to_string()).unwrap_or_default();
+                            app.notify_user(format!("「{name}」读取失败：{e}"), true, cx);
+                        } else if let Some(i) = app.lib.auto_ai.iter().position(|x| *x == id) {
+                            app.lib.auto_ai.remove(i);
+                            app.auto_analyze(&id, cx);
+                        }
+                        // the file on screen gets its player and pictures now that it is readable
+                        app.src_prepare_mpv(false, cx);
+                        app.refresh_projects();
+                    });
+                    if applied.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                // the slow part, shown on the file's line while it runs (the file is usable meanwhile)
                 let progress = Arc::new(Mutex::new(0f32));
-                let result: Arc<Mutex<Option<anyhow::Result<Asset>>>> = Arc::new(Mutex::new(None));
+                let result: Arc<Mutex<Option<anyhow::Result<media::Details>>>> = Arc::new(Mutex::new(None));
                 {
                     let (tools, progress, result) = (tools.clone(), progress.clone(), result.clone());
                     cx.background_executor()
                         .spawn(async move {
-                            let r = media::analyze(&tools, asset, &cache, &|p| *progress.lock().unwrap() = p);
+                            let r = media::analyze_details(&tools, &asset, &cache, &|p| *progress.lock().unwrap() = p);
                             *result.lock().unwrap() = Some(r);
                         })
                         .detach();
                 }
                 let outcome = loop {
-                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
                     if let Some(r) = result.lock().unwrap().take() {
                         break r;
                     }
                     let p = *progress.lock().unwrap();
                     let alive = this.update(cx, |app, cx| {
-                        if let Some(it) = app.lib.lib.as_mut().and_then(|l| l.items.iter_mut().find(|i| i.id() == id)) {
-                            it.asset.status = AssetStatus::Analyzing(p); // shown live, saved when done
-                        }
-                        if let Some(a) = app.project.as_mut().and_then(|p| p.assets.iter_mut().find(|a| a.lib.as_deref() == Some(id.as_str()))) {
-                            a.status = AssetStatus::Analyzing(p);
-                        }
+                        app.lib.preparing = Some((id.clone(), p));
                         cx.notify();
                     });
                     if alive.is_err() {
@@ -464,34 +511,20 @@ impl AicutApp {
                     }
                 };
                 match &outcome {
-                    Ok(a) => log::info!("library: {name} analysed in {:.1} s, {} segments", started.elapsed().as_secs_f64(), a.segments.len()),
-                    Err(e) => log::info!("library: {name} failed after {:.1} s: {e:#}", started.elapsed().as_secs_f64()),
+                    Ok(d) => log::info!("library: {name} pictures, waveform and {} picture changes in {:.1} s", d.cuts.len(), started.elapsed().as_secs_f64()),
+                    Err(e) => log::warn!("library: {name} pictures and waveform failed after {:.1} s: {e:#}", started.elapsed().as_secs_f64()),
                 }
                 let applied = this.update(cx, |app, cx| {
-                    let err = outcome.as_ref().err().map(|e| format!("{e:#}"));
-                    let before = app.lib.get(&id).map(|it| it.asset.segments.clone()).unwrap_or_default();
-                    let after = outcome.as_ref().map(|a| a.segments.clone()).unwrap_or_default();
+                    app.lib.preparing = None;
+                    // only the pictures, waveform and picture changes: cuts made meanwhile stay
                     app.lib_update(&id, cx, |it| match outcome {
-                        Ok(done) => {
-                            let keep_id = it.id().to_string();
-                            it.asset = done;
-                            it.asset.id = keep_id;
-                        }
-                        Err(_) => it.asset.status = AssetStatus::Error(err.clone().unwrap_or_default()),
+                        Ok(d) => media::apply_details(&mut it.asset, d),
+                        // not tried again on every start: the file plays and cuts without them
+                        Err(_) => it.asset.details_pending = false,
                     });
-                    // read again (an older import's pieces): the project's 必用镜头 and fills move along
-                    if err.is_none() && !before.is_empty() && !after.is_empty() {
-                        let map = crate::core::segments::remap(&before, &after);
-                        app.remap_project_refs(&map, cx);
-                    }
-                    if let Some(e) = err {
-                        let name = app.lib.get(&id).map(|i| i.title().to_string()).unwrap_or_default();
-                        app.notify_user(format!("「{name}」读取失败：{e}"), true, cx);
-                    } else if let Some(i) = app.lib.auto_ai.iter().position(|x| *x == id) {
-                        app.lib.auto_ai.remove(i);
-                        app.auto_analyze(&id, cx);
-                    }
-                    app.refresh_projects();
+                    // the 片段条 reads the new keyframe pictures
+                    app.src.kf.borrow_mut().take();
+                    app.src_fill_thumbs(cx);
                 });
                 if applied.is_err() {
                     return;
@@ -499,6 +532,7 @@ impl AicutApp {
             }
             this.update(cx, |app, cx| {
                 app.lib.analyzing = false;
+                app.lib.preparing = None;
                 cx.notify();
             })
             .ok();

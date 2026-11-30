@@ -267,6 +267,10 @@ pub struct Asset {
     /// stopped cutting, 0.12.60 and older).
     #[serde(default)]
     pub import_v: u32,
+    /// A video read quickly on import and usable already, whose pictures (filmstrip / keyframes), waveform and
+    /// picture changes are still being made in the background (`media::analyze_details`).
+    #[serde(default)]
+    pub details_pending: bool,
 }
 
 /// How an asset's segments were made.
