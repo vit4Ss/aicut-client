@@ -177,8 +177,26 @@ fn main() {
                     if flags.iter().any(|f| f == "--perf-play") {
                         cx.spawn(async move |this, cx| {
                             let secs = |s: u64| std::time::Duration::from_secs(s);
-                            cx.background_executor().timer(secs(4)).await;
-                            for round in ["first", "second"] {
+                            // a video with its segments (an import is analysed first)
+                            for _ in 0..600 {
+                                cx.background_executor().timer(secs(1)).await;
+                                let ready = this.update(cx, |app, _| {
+                                    app.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| a.kind == crate::core::model::AssetKind::Video && a.is_ready() && !a.segments.is_empty()))
+                                });
+                                if ready.unwrap_or(false) {
+                                    break;
+                                }
+                            }
+                            cx.background_executor().timer(secs(3)).await;
+                            for round in ["first", "second", "after a cut"] {
+                                if round == "after a cut" {
+                                    this.update(cx, |app, cx| {
+                                        app.src_seek(5., cx);
+                                        app.src_split(cx);
+                                    })
+                                    .ok();
+                                    cx.background_executor().timer(secs(2)).await;
+                                }
                                 this.update(cx, |app, cx| {
                                     let seg = app.project.as_ref().and_then(|p| {
                                         p.assets.iter().find(|a| a.kind == crate::core::model::AssetKind::Video && !a.segments.is_empty()).map(|a| a.segments[0].id.clone())

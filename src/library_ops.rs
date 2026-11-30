@@ -431,6 +431,7 @@ impl AicutApp {
                     .flatten();
                 let Some(asset) = next else { break };
                 let id = asset.id.clone();
+                let (name, started) = (asset.name.clone(), std::time::Instant::now());
                 let cache = store.asset_cache(&id);
                 let progress = Arc::new(Mutex::new(0f32));
                 let result: Arc<Mutex<Option<anyhow::Result<Asset>>>> = Arc::new(Mutex::new(None));
@@ -462,6 +463,10 @@ impl AicutApp {
                         return;
                     }
                 };
+                match &outcome {
+                    Ok(a) => log::info!("library: {name} analysed in {:.1} s, {} segments", started.elapsed().as_secs_f64(), a.segments.len()),
+                    Err(e) => log::info!("library: {name} failed after {:.1} s: {e:#}", started.elapsed().as_secs_f64()),
+                }
                 let applied = this.update(cx, |app, cx| {
                     let err = outcome.as_ref().err().map(|e| format!("{e:#}"));
                     let before = app.lib.get(&id).map(|it| it.asset.segments.clone()).unwrap_or_default();
