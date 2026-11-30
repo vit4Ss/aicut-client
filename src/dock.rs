@@ -112,7 +112,7 @@ impl Render for Ghost {
             .text_color(self.fg)
             .child(icon(self.icon, 15., self.fg))
             .child(self.title.clone())
-            .child(div().text_size(px(12.)).text_color(gpui::Rgba { a: 0.6, ..self.fg }).child("放到另一块面板上互换位置"))
+            .child(div().text_size(px(12.)).text_color(gpui::Rgba { a: 0.6, ..self.fg }).child(t!("放到另一块面板上互换位置")))
     }
 }
 

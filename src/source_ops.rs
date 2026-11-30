@@ -459,7 +459,7 @@ impl AicutApp {
             return;
         }
         let Some(tools) = self.tools.clone() else {
-            return self.notify_user("找不到 FFmpeg，无法播放", true, cx);
+            return self.notify_user(t!("找不到 FFmpeg，无法播放"), true, cx);
         };
         let mut t0 = self.src.playhead;
         if t0 >= a.duration - 0.05 {
@@ -575,7 +575,7 @@ impl AicutApp {
         if let Some(e) = p.failed() {
             self.src_stop(cx);
             self.drop_mpv();
-            self.notify_user(format!("播放出错：{e}"), true, cx);
+            self.notify_user(t!("播放出错：{e}", e = e), true, cx);
             return false;
         }
         let ended = p.ended();
@@ -670,7 +670,7 @@ impl AicutApp {
             }
             Tick::Failed(e) => {
                 self.src_stop(cx);
-                self.notify_user(format!("播放出错：{e}"), true, cx);
+                self.notify_user(t!("播放出错：{e}", e = e), true, cx);
                 false
             }
             Tick::Ended => {
@@ -703,7 +703,7 @@ impl AicutApp {
             done
         });
         if !done {
-            self.notify_user("离片段的开头或结尾太近，切不开（每段至少 0.4 秒）", true, cx);
+            self.notify_user(t!("离片段的开头或结尾太近，切不开（每段至少 0.4 秒）"), true, cx);
         }
     }
 

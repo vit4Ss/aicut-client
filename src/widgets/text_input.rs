@@ -66,6 +66,12 @@ struct InputColors {
 impl EventEmitter<InputEvent> for TextInput {}
 
 impl TextInput {
+    /// The grey hint shown while it is empty (set again when the interface language changes).
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
     pub fn new(cx: &mut Context<Self>, text: impl Into<SharedString>, placeholder: impl Into<SharedString>, t: &Theme) -> Self {
         let content: SharedString = text.into();
         let len = content.len();

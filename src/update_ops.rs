@@ -96,7 +96,7 @@ impl AicutApp {
         }
         let Some(server) = update::server(&self.settings.api.base_url) else {
             if manual {
-                self.up.status = UpStatus::Failed("没有更新服务器：先在「AI 与云端」里连接 AICut 后端".into());
+                self.up.status = UpStatus::Failed(t!("没有更新服务器：先在「AI 与云端」里连接 AICut 后端").into());
                 cx.notify();
             }
             return;
@@ -178,7 +178,7 @@ impl AicutApp {
                     }
                     Err(e) => {
                         log::warn!("update download: {e:#}");
-                        app.up.status = UpStatus::Failed(format!("新版本没下载成功：{e:#}"));
+                        app.up.status = UpStatus::Failed(t!("新版本没下载成功：{e}", e = format!("{e:#}")));
                     }
                 }
                 cx.notify();
@@ -196,7 +196,7 @@ impl AicutApp {
     fn show_install_notice(&mut self, offer: &Offer, cx: &mut Context<Self>) {
         let id = self.notice.as_ref().map(|n| n.id + 1).unwrap_or(1);
         self.notice = Some(crate::project_ops::Notice {
-            text: format!("新版本 {} 已经下载好了", offer.version),
+            text: t!("新版本 {v} 已经下载好了", v = offer.version),
             error: false,
             tasks: false,
             install: true,
@@ -220,7 +220,7 @@ impl AicutApp {
     pub fn install_update(&mut self, cx: &mut Context<Self>) {
         let UpStatus::Ready(offer, path) = self.up.status.clone() else { return };
         if self.xp.is_running() {
-            return self.notify_user("正在导出，导出完再安装更新", true, cx);
+            return self.notify_user(t!("正在导出，导出完再安装更新"), true, cx);
         }
         match update::install(&path) {
             Ok(()) => {
@@ -230,7 +230,7 @@ impl AicutApp {
             }
             Err(e) => {
                 self.up.status = UpStatus::Failed(format!("{e:#}"));
-                self.notify_user(format!("更新没装上：{e:#}"), true, cx);
+                self.notify_user(t!("更新没装上：{e}", e = format!("{e:#}")), true, cx);
             }
         }
     }

@@ -31,16 +31,16 @@ impl Query {
     pub fn chips(&self) -> Vec<String> {
         let mut v = Vec::new();
         match (self.min_secs, self.max_secs) {
-            (Some(a), Some(b)) => v.push(format!("时长 {}–{} 秒", num(a), num(b))),
-            (None, Some(b)) => v.push(format!("时长 ≤ {} 秒", num(b))),
-            (Some(a), None) => v.push(format!("时长 ≥ {} 秒", num(a))),
+            (Some(a), Some(b)) => v.push(t!("时长 {a}–{b} 秒", a = num(a), b = num(b))),
+            (None, Some(b)) => v.push(t!("时长 ≤ {b} 秒", b = num(b))),
+            (Some(a), None) => v.push(t!("时长 ≥ {a} 秒", a = num(a))),
             _ => {}
         }
         if let Some(s) = &self.shot {
-            v.push(format!("景别：{s}"));
+            v.push(t!("景别：{s}", s = s));
         }
         if let Some(q) = &self.quote {
-            v.push(format!("口播：「{q}」"));
+            v.push(t!("口播：「{q}」", q = q));
         }
         v
     }
@@ -207,24 +207,37 @@ impl Hit {
         let mut parts: Vec<String> = Vec::new();
         for (k, v) in &self.reasons {
             parts.push(match k.as_str() {
-                "画面" => format!("画面是{v}"),
-                "景别" => format!("景别是{v}"),
-                "口播" => format!("口播说到{v}"),
-                "文字" => format!("画面里有文字「{v}」"),
-                "标签" => format!("标签有{v}"),
-                _ => format!("{k}：{v}"),
+                "画面" => t!("画面是{v}", v = v),
+                "景别" => t!("景别是{v}", v = v),
+                "口播" => t!("口播说到{v}", v = v),
+                "文字" => t!("画面里有文字「{v}」", v = v),
+                "标签" => t!("标签有{v}", v = v),
+                _ => t!("{k}：{v}", k = reason_label(k), v = v),
             });
         }
         match (q.min_secs, q.max_secs) {
-            (_, Some(b)) => parts.push(format!("时长 {:.1} 秒，符合「{} 秒以内」", self.duration(), num(b))),
-            (Some(a), None) => parts.push(format!("时长 {:.1} 秒，符合「{} 秒以上」", self.duration(), num(a))),
+            (_, Some(b)) => parts.push(t!("时长 {d} 秒，符合「{b} 秒以内」", d = format!("{:.1}", self.duration()), b = num(b))),
+            (Some(a), None) => parts.push(t!("时长 {d} 秒，符合「{a} 秒以上」", d = format!("{:.1}", self.duration()), a = num(a))),
             _ => {}
         }
         if parts.is_empty() {
-            "名称和标签里有相近的词".into()
+            t!("名称和标签里有相近的词").into()
         } else {
-            parts.join("；") + "。"
+            parts.join(t!("；")) + t!("。")
         }
+    }
+}
+
+/// A reason's kind (the first of each pair in `Hit::reasons`, kept in Chinese as data) on screen.
+pub fn reason_label(k: &str) -> &str {
+    match k {
+        "画面" => t!("画面"),
+        "景别" => t!("景别"),
+        "口播" => t!("口播"),
+        "文字" => t!("文字"),
+        "标签" => t!("标签"),
+        "名称" => t!("名称"),
+        _ => k,
     }
 }
 
@@ -328,7 +341,7 @@ pub fn search(items: &[Searchable], q: &Query) -> Vec<Hit> {
                     reasons.insert(0, ("画面".into(), seg.label.clone()));
                 }
                 if tags >= 0.25 && pic < 0.25 {
-                    reasons.push(("标签".into(), seg.tags.iter().take(3).cloned().collect::<Vec<_>>().join("、")));
+                    reasons.push(("标签".into(), seg.tags.iter().take(3).cloned().collect::<Vec<_>>().join(t!("、"))));
                 }
                 if ocr >= 0.4 {
                     reasons.push(("文字".into(), clip_text(&seg.ocr, 12)));

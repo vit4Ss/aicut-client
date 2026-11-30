@@ -37,9 +37,9 @@ fn stem(name: &str) -> String {
 
 fn shot_title(i: usize, s: &RefShot) -> String {
     if s.role.is_empty() {
-        format!("镜头 {}", i + 1)
+        t!("镜头 {n}", n = i + 1)
     } else {
-        format!("镜头 {} · {}", i + 1, s.role)
+        t!("镜头 {n} · {role}", n = i + 1, role = s.role)
     }
 }
 
@@ -73,35 +73,35 @@ pub fn import_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: 
         .bg(t.panel)
         .border_1()
         .border_color(t.line)
-        .child(label("粘贴链接", t))
+        .child(label(t!("粘贴链接"), t))
         .child(
             div()
                 .flex()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().child(input_box(&app.inputs().ref_link, 40., window, cx, t)))
                 .child(
-                    button("ref-read", "读取链接", Some("link"), BtnKind::Secondary, BtnSize::Lg, t)
+                    button("ref-read", t!("读取链接"), Some("link"), BtnKind::Secondary, BtnSize::Lg, t)
                         .when(busy.is_some(), |b| b.opacity(0.5))
                         .on_click(cx.listener(|this, _, _, cx| this.read_reference_link(cx))),
                 ),
         )
-        .child(hint(if remote { "由 AICut 后端读取视频并拆解镜头、旁白" } else { "读取链接需要连接 AICut 后端（设置 · AI 与云端）；没连接时可以导入本地参考片" }, t))
+        .child(hint(if remote { t!("由 AICut 后端读取视频并拆解镜头、旁白") } else { t!("读取链接需要连接 AICut 后端（设置 · AI 与云端）；没连接时可以导入本地参考片") }, t))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(10.))
                 .child(div().flex_1().h(px(1.)).bg(t.line))
-                .child(div().text_size(px(12.)).text_color(t.text3).child("或"))
+                .child(div().text_size(px(12.)).text_color(t.text3).child(t!("或")))
                 .child(div().flex_1().h(px(1.)).bg(t.line)),
         )
         .child(
-            button("ref-local", "导入本地参考片", Some("upload"), BtnKind::Primary, BtnSize::Lg, t)
+            button("ref-local", t!("导入本地参考片"), Some("upload"), BtnKind::Primary, BtnSize::Lg, t)
                 .w_full()
                 .when(busy.is_some(), |b| b.opacity(0.5))
                 .on_click(cx.listener(|this, _, _, cx| this.ref_pick_file(cx))),
         )
-        .child(hint("mp4、mov 等视频文件，也可以直接拖进窗口。本地拆解会找出每个镜头的切换点和时长。", t));
+        .child(hint(t!("mp4、mov 等视频文件，也可以直接拖进窗口。本地拆解会找出每个镜头的切换点和时长。"), t));
     if let Some(b) = busy {
         card = card.child(div().flex().items_center().gap(px(8.)).text_size(px(12.)).text_color(t.accent).child(icon("loader", 14., t.accent)).child(b));
     }
@@ -132,11 +132,11 @@ pub fn import_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: 
         .px(px(16.))
         .py(px(18.))
         .child(div().size(px(44.)).flex_none().rounded_full().bg(t.accent_soft).flex().items_center().justify_center().child(icon("film", 20., t.accent)))
-        .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child("用参考片复刻"))
-        .child(div().w_full().text_center().text_size(px(13.)).text_color(t.text2).child("参考片用于分析节奏、分镜和镜头语言。成片使用你的素材，以及你确认采用的 AI 补镜。"))
+        .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(t!("用参考片复刻")))
+        .child(div().w_full().text_center().text_size(px(13.)).text_color(t.text2).child(t!("参考片用于分析节奏、分镜和镜头语言。成片使用你的素材，以及你确认采用的 AI 补镜。")))
         .child(card)
         .when(ready, |d| {
-            d.child(div().id("ref-skip").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.accent).child("不用参考片，直接生成初剪").on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))
+            d.child(div().id("ref-skip").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.accent).child(t!("不用参考片，直接生成初剪")).on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))
         })
 }
 
@@ -182,7 +182,7 @@ pub fn ref_player(app: &AicutApp, r: &Reference, area: crate::core::layout::Rect
                 .border_color(t.line)
                 .text_size(px(12.))
                 .text_color(t.text2)
-                .child(div().flex_1().min_w_0().truncate().child(format!("参考视频 · {}", r.title)))
+                .child(div().flex_1().min_w_0().truncate().child(t!("参考视频 · {title}", title = r.title)))
                 .child(
                     div()
                         .id("ref-change")
@@ -192,7 +192,7 @@ pub fn ref_player(app: &AicutApp, r: &Reference, area: crate::core::layout::Rect
                         .items_center()
                         .gap(px(4.))
                         .child(icon("swap", 13., t.text2))
-                        .child("更换")
+                        .child(t!("更换"))
                         .on_click(cx.listener(|this, _, window, cx| this.ref_replace(window, cx))),
                 ),
         )
@@ -237,7 +237,7 @@ pub fn ref_player(app: &AicutApp, r: &Reference, area: crate::core::layout::Rect
                         )
                         .child(div().id("ref-next").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("skip_fwd", 15., t.text2)).on_click(cx.listener(|this, _, _, cx| step_shot(this, 1, cx)))),
                 )
-                .child(div().w(px(90.)).flex().justify_end().child(hint(if can_play { "空格 播放" } else { "无预览视频" }, t))),
+                .child(div().w(px(90.)).flex().justify_end().child(hint(if can_play { t!("空格 播放") } else { t!("无预览视频") }, t))),
         )
 }
 
@@ -270,9 +270,9 @@ pub fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut
     let ranked = refops::ranked(p, r, i);
     let current = s.fill.as_ref().and_then(|f| ranked.iter().find(|(c, _, _)| f.segment_id.as_ref() == Some(&c.segment_id)).map(|(c, _, _)| (f, c)));
     let note = match &s.fill {
-        Some(f) if f.locked => "已锁定 · 重新匹配不会改动".to_string(),
-        Some(_) => "已自动匹配，可以换一段".to_string(),
-        None => "你的素材里没有合适的镜头".to_string(),
+        Some(f) if f.locked => t!("已锁定 · 重新匹配不会改动").to_string(),
+        Some(_) => t!("已自动匹配，可以换一段").to_string(),
+        None => t!("你的素材里没有合适的镜头").to_string(),
     };
 
     // left: what plays here now
@@ -286,20 +286,20 @@ pub fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(label("现在用的", t))
+                .child(label(t!("现在用的"), t))
                 .child(
                     cover(p, c.thumb.clone(), cw, t)
                         .border_2()
                         .border_color(t.accent)
-                        .when(f.locked, |d| d.child(badge("已锁定").absolute().left(px(6.)).top(px(6.))))
-                        .when(f.ai, |d| d.child(badge("AI 生成").absolute().right(px(6.)).bottom(px(6.)))),
+                        .when(f.locked, |d| d.child(badge(t!("已锁定")).absolute().left(px(6.)).top(px(6.))))
+                        .when(f.ai, |d| d.child(badge(t!("AI 生成")).absolute().right(px(6.)).bottom(px(6.)))),
                 )
-                .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).truncate().child(c.label.clone()))
+                .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).truncate().child(crate::core::segments::shown_label(&c.label)))
                 .child(hint(c.asset_name.clone(), t).truncate())
                 .child(if shorter > 0.05 {
-                    div().text_size(px(12.)).text_color(t.amber).child(format!("比参考短 {shorter:.1} 秒"))
+                    div().text_size(px(12.)).text_color(t.amber).child(t!("比参考短 {shorter} 秒", shorter = format!("{shorter:.1}")))
                 } else {
-                    div().text_size(px(12.)).text_color(t.green).child(format!("{:.1} 秒，长度够", f.duration()))
+                    div().text_size(px(12.)).text_color(t.green).child(t!("{d} 秒，长度够", d = format!("{:.1}", f.duration())))
                 })
         }
         None => div()
@@ -308,7 +308,7 @@ pub fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(label("现在用的", t))
+            .child(label(t!("现在用的"), t))
             .child({
                 let (aw, ah) = p.brief.aspect.size_1080();
                 div()
@@ -326,9 +326,9 @@ pub fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut
                     .text_size(px(12.))
                     .text_color(t.amber)
                     .child(icon("alert", 18., t.amber))
-                    .child("待补")
+                    .child(t!("待补"))
             })
-            .child(hint("从右边挑一段，或等后端接入后用 AI 补一镜", t)),
+            .child(hint(t!("从右边挑一段，或等后端接入后用 AI 补一镜"), t)),
     };
 
     // right: every other piece of footage, best first
@@ -341,19 +341,19 @@ pub fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut
         shown += 1;
         let fit = c.fit(d);
         let meta = if c.still {
-            "图片 · 可任意时长".to_string()
+            t!("图片 · 可任意时长").to_string()
         } else if fit >= 0.999 {
-            format!("{:.1} 秒 · 够长", c.len())
+            t!("{d} 秒 · 够长", d = format!("{:.1}", c.len()))
         } else {
-            format!("{:.1} 秒 · 短 {:.1} 秒", c.len(), d - c.len())
+            t!("{len} 秒 · 短 {short} 秒", len = format!("{:.1}", c.len()), short = format!("{:.1}", d - c.len()))
         };
         let seg = c.segment_id.clone();
         let mut cv = cover(p, c.thumb.clone(), small, t);
         if *used {
-            cv = cv.child(badge("别处已用").absolute().left(px(5.)).top(px(5.)));
+            cv = cv.child(badge(t!("别处已用")).absolute().left(px(5.)).top(px(5.)));
         }
         if c.pinned {
-            cv = cv.child(badge("必用").absolute().right(px(5.)).top(px(5.)));
+            cv = cv.child(badge(t!("必用")).absolute().right(px(5.)).top(px(5.)));
         }
         if c.ai {
             cv = cv.child(badge("AI").absolute().right(px(5.)).bottom(px(5.)));
@@ -368,10 +368,10 @@ pub fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut
                 .gap(px(4.))
                 .cursor_pointer().hover_fx(6., t.hover_tint)
                 .child(cv)
-                .child(div().text_size(px(12.)).truncate().child(c.label.clone()))
+                .child(div().text_size(px(12.)).truncate().child(crate::core::segments::shown_label(&c.label)))
                 .child(div().text_size(px(12.)).text_color(t.text3).truncate().child(stem(&c.asset_name)))
                 .child(div().text_size(px(12.)).text_color(if fit >= 0.999 { t.text3 } else { t.amber }).truncate().child(meta))
-                .child(div().text_size(px(12.)).text_color(t.accent).child("用这段"))
+                .child(div().text_size(px(12.)).text_color(t.accent).child(t!("用这段")))
                 .on_click(cx.listener(move |this, _, _, cx| this.ref_use(seg.clone(), cx))),
         );
     }
@@ -383,7 +383,7 @@ pub fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(label(if shown > 0 { format!("换成其他片段 · {shown} 段，越靠前越合适") } else { "没有其他片段了".to_string() }, t))
+        .child(label(if shown > 0 { t!("换成其他片段 · {shown} 段，越靠前越合适", shown = shown) } else { t!("没有其他片段了").to_string() }, t))
         .child(div().id("ref-cands").w_full().overflow_x_scroll().track_scroll(&app.rf.cands_scroll).child(row));
 
     let locked = s.fill.as_ref().is_some_and(|f| f.locked);
@@ -392,13 +392,13 @@ pub fn fill_pane(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mut
         .gap(px(8.))
         .when(s.fill.is_some(), |d| {
             d.child(
-                button("ref-lock", if locked { "解锁这一镜" } else { "锁定这一镜" }, Some(if locked { "unlock" } else { "lock" }), BtnKind::Secondary, BtnSize::Sm, t)
+                button("ref-lock", if locked { t!("解锁这一镜") } else { t!("锁定这一镜") }, Some(if locked { "unlock" } else { "lock" }), BtnKind::Secondary, BtnSize::Sm, t)
                     .on_click(cx.listener(|this, _, _, cx| this.ref_toggle_lock(cx))),
             )
-            .child(button("ref-clear", "清空这一镜", Some("x"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.ref_clear(cx))))
+            .child(button("ref-clear", t!("清空这一镜"), Some("x"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.ref_clear(cx))))
         });
 
-    let strip_note = format!("{} · {:.1}–{:.1} 秒 · {note}", shot_title(i, s), s.start, s.end);
+    let strip_note = t!("{shot} · {a}–{b} 秒 · {note}", shot = shot_title(i, s), a = format!("{:.1}", s.start), b = format!("{:.1}", s.end), note = note);
     let body = div()
         .size_full()
         .flex()
@@ -428,7 +428,7 @@ fn ai_card(app: &AicutApp, p: &Project, shot: usize, d: f64, w: f32, t: &Theme, 
     let h = w * ah as f32 / aw as f32;
     let job = app.rf.ai.as_ref();
     let frame = div().relative().w(px(w)).h(px(h)).rounded(px(8.)).overflow_hidden().border_1().border_color(t.line).bg(t.raised).flex().flex_col().items_center().justify_center().gap(px(6.));
-    let col = div().w(px(w)).flex_none().flex().flex_col().gap(px(4.)).child(label("或者", t));
+    let col = div().w(px(w)).flex_none().flex().flex_col().gap(px(4.)).child(label(t!("或者"), t));
     match job {
         // generated for this shot: preview it, then adopt
         Some(j) if j.shot == shot && !j.running() => {
@@ -438,11 +438,11 @@ fn ai_card(app: &AicutApp, p: &Project, shot: usize, d: f64, w: f32, t: &Theme, 
             if let Some(poster) = asset.and_then(|a| a.poster.clone()) {
                 f = f.child(img(poster).absolute().inset_0().size_full().rounded(px(7.)).object_fit(ObjectFit::Cover));
             } else {
-                f = f.child(icon("loader", 18., t.text3)).child(hint("分析中…", t));
+                f = f.child(icon("loader", 18., t.text3)).child(hint(t!("分析中…"), t));
             }
             f = f.border_2().border_color(t.accent).child(badge("AI").absolute().left(px(5.)).top(px(5.)));
             col.child(f)
-                .child(div().text_size(px(12.)).truncate().child(format!("已生成 · {} 积分", j.credits)))
+                .child(div().text_size(px(12.)).truncate().child(t!("已生成 · {n} 积分", n = j.credits)))
                 .child(
                     div()
                         .id("ai-adopt")
@@ -450,39 +450,39 @@ fn ai_card(app: &AicutApp, p: &Project, shot: usize, d: f64, w: f32, t: &Theme, 
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if ready { t.accent } else { t.text3 })
-                        .child("采用这一镜")
+                        .child(t!("采用这一镜"))
                         .on_click(cx.listener(|this, _, _, cx| this.ref_ai_adopt(cx))),
                 )
-                .child(div().id("ai-again").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.text3).child("重新生成").on_click(cx.listener(|this, _, window, cx| this.ref_ai_fill(window, cx))))
+                .child(div().id("ai-again").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.text3).child(t!("重新生成")).on_click(cx.listener(|this, _, window, cx| this.ref_ai_fill(window, cx))))
         }
         // generating for this shot
         Some(j) if j.shot == shot => col
             .child(
                 frame
                     .child(icon("sparkles", 18., t.accent))
-                    .child(div().text_size(px(12.)).text_color(t.accent).child(format!("生成中 {}%", (j.progress * 100.).round() as u32)))
+                    .child(div().text_size(px(12.)).text_color(t.accent).child(t!("生成中 {n}%", n = (j.progress * 100.).round() as u32)))
                     .child(div().w(px(w - 24.)).h(px(4.)).rounded(px(2.)).bg(t.raised2).child(div().h_full().w(gpui::relative(j.progress.max(0.03))).rounded(px(2.)).bg(t.accent))),
             )
-            .child(div().text_size(px(12.)).truncate().child(if j.credits > 0 { format!("约 {} 积分", j.credits) } else { "已提交".to_string() }))
-            .child(div().id("ai-cancel").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.text2).child("取消").on_click(cx.listener(|this, _, _, cx| this.ref_ai_cancel(cx)))),
+            .child(div().text_size(px(12.)).truncate().child(if j.credits > 0 { t!("约 {n} 积分", n = j.credits) } else { t!("已提交").to_string() }))
+            .child(div().id("ai-cancel").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.text2).child(t!("取消")).on_click(cx.listener(|this, _, _, cx| this.ref_ai_cancel(cx)))),
         // busy with another shot
         Some(j) if j.running() => col
-            .child(frame.child(icon("sparkles", 18., t.text3)).child(div().text_size(px(12.)).text_color(t.text3).child("AI 补一镜")))
-            .child(hint(format!("镜头 {} 正在生成，完成后再来", j.shot + 1), t)),
+            .child(frame.child(icon("sparkles", 18., t.text3)).child(div().text_size(px(12.)).text_color(t.text3).child(t!("AI 补一镜"))))
+            .child(hint(t!("镜头 {n} 正在生成，完成后再来", n = j.shot + 1), t)),
         _ if remote => col
             .child(
                 div()
                     .id("ai-fill")
                     .cursor_pointer().hover_fx(6., t.hover_tint)
-                    .child(frame.child(icon("sparkles", 18., t.accent)).child(div().text_size(px(12.)).text_color(t.accent).child("AI 补一镜")))
+                    .child(frame.child(icon("sparkles", 18., t.accent)).child(div().text_size(px(12.)).text_color(t.accent).child(t!("AI 补一镜"))))
                     .on_click(cx.listener(|this, _, window, cx| this.ref_ai_fill(window, cx))),
             )
-            .child(div().text_size(px(12.)).truncate().child(format!("照参考生成 {d:.1} 秒")))
-            .child(hint("消耗 AI 积分，确认后才采用", t)),
+            .child(div().text_size(px(12.)).truncate().child(t!("照参考生成 {d} 秒", d = format!("{d:.1}"))))
+            .child(hint(t!("消耗 AI 积分，确认后才采用"), t)),
         _ => col
-            .child(frame.child(icon("sparkles", 18., t.text3)).child(div().text_size(px(12.)).text_color(t.text3).child("AI 补一镜")))
-            .child(div().text_size(px(12.)).truncate().child(format!("照参考生成 {d:.1} 秒")))
-            .child(hint("需要连接后端", t)),
+            .child(frame.child(icon("sparkles", 18., t.text3)).child(div().text_size(px(12.)).text_color(t.text3).child(t!("AI 补一镜"))))
+            .child(div().text_size(px(12.)).truncate().child(t!("照参考生成 {d} 秒", d = format!("{d:.1}"))))
+            .child(hint(t!("需要连接后端"), t)),
     }
 }
 
@@ -500,23 +500,23 @@ pub fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mu
     let about = if r.described && !s.description.is_empty() {
         s.description.clone()
     } else {
-        format!("本地拆解只看节奏：这一镜 {:.1} 秒", s.duration())
+        t!("本地拆解只看节奏：这一镜 {d} 秒", d = format!("{:.1}", s.duration()))
     };
     let mine = match &s.fill {
         Some(f) => {
-            let name = p.assets.iter().find(|a| a.id == f.asset_id).map(|a| a.name.clone()).unwrap_or_else(|| "素材已移除".into());
+            let name = p.assets.iter().find(|a| a.id == f.asset_id).map(|a| a.name.clone()).unwrap_or_else(|| t!("素材已移除").into());
             let seg = f.segment_id.as_ref().and_then(|id| p.assets.iter().flat_map(|a| a.segments.iter()).find(|x| &x.id == id)).map(|x| x.label.clone()).unwrap_or_default();
-            let status = if f.ai { ("已采用 AI 补镜 · 导出时标注「AI 生成」", t.accent) } else if f.locked { ("已锁定", t.accent) } else { ("已匹配", t.green) };
-            (status, format!("{name} · {seg} · {:.1}–{:.1} 秒", f.src_in, f.src_out))
+            let status = if f.ai { (t!("已采用 AI 补镜 · 导出时标注「AI 生成」"), t.accent) } else if f.locked { (t!("已锁定"), t.accent) } else { (t!("已匹配"), t.green) };
+            (status, t!("{name} · {seg} · {a}–{b} 秒", name = name, seg = seg, a = format!("{:.1}", f.src_in), b = format!("{:.1}", f.src_out)))
         }
-        None => (("待补", t.amber), "生成初剪时先用最接近的片段占位".to_string()),
+        None => ((t!("待补"), t.amber), t!("生成初剪时先用最接近的片段占位").to_string()),
     };
-    let gen_label = if app.rf.generating { "正在生成…" } else { "按这个结构生成初剪" };
+    let gen_label = if app.rf.generating { t!("正在生成…") } else { t!("按这个结构生成初剪") };
     let foot = match (locked, missing) {
-        (0, 0) => "每一镜都会按参考片的时长剪进初剪".to_string(),
-        (l, 0) => format!("锁定的 {l} 镜按你的选择，其余按匹配结果"),
-        (0, m) => format!("待补的 {m} 镜先用相近片段占位，之后可以在剪辑时替换"),
-        (l, m) => format!("锁定的 {l} 镜不会改动；待补的 {m} 镜先用相近片段占位"),
+        (0, 0) => t!("每一镜都会按参考片的时长剪进初剪").to_string(),
+        (l, 0) => t!("锁定的 {l} 镜按你的选择，其余按匹配结果", l = l),
+        (0, m) => t!("待补的 {m} 镜先用相近片段占位，之后可以在剪辑时替换", m = m),
+        (l, m) => t!("锁定的 {l} 镜不会改动；待补的 {m} 镜先用相近片段占位", l = l, m = m),
     };
     div()
         .size_full()
@@ -538,15 +538,15 @@ pub fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mu
                         .items_end()
                         .justify_between()
                         .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(shot_title(i, s)))
-                        .child(hint(format!("{:.1}–{:.1} · {:.1} 秒", s.start, s.end, s.duration()), t)),
+                        .child(hint(t!("{a}–{b} · {d} 秒", a = format!("{:.1}", s.start), b = format!("{:.1}", s.end), d = format!("{:.1}", s.duration())), t)),
                 )
-                .child(div().flex().flex_col().gap(px(4.)).child(label("参考片这一镜", t)).child(div().text_size(px(13.)).child(about)))
+                .child(div().flex().flex_col().gap(px(4.)).child(label(t!("参考片这一镜"), t)).child(div().text_size(px(13.)).child(about)))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(label("你的素材", t))
+                        .child(label(t!("你的素材"), t))
                         .child(div().text_size(px(13.)).text_color(mine.0 .1).child(mine.0 .0))
                         .child(hint(mine.1, t)),
                 )
@@ -556,12 +556,12 @@ pub fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mu
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(label("整条参考片", t))
-                        .child(kv("已匹配", format!("{matched} 镜"), None))
-                        .child(kv("已锁定", format!("{locked} 镜"), None))
-                        .child(kv("待补", format!("{missing} 镜"), (missing > 0).then_some(t.amber)))
+                        .child(label(t!("整条参考片"), t))
+                        .child(kv(t!("已匹配"), t!("{n} 镜", n = matched), None))
+                        .child(kv(t!("已锁定"), t!("{n} 镜", n = locked), None))
+                        .child(kv(t!("待补"), t!("{n} 镜", n = missing), (missing > 0).then_some(t.amber)))
                         .child(hint(refops::rhythm_summary(r), t).mt(px(2.)))
-                        .when_some(refops::longest_shot(r), |d, (li, len)| d.child(hint(format!("最长：{}，{len:.1} 秒", shot_title(li, &r.shots[li])), t))),
+                        .when_some(refops::longest_shot(r), |d, (li, len)| d.child(hint(t!("最长：{shot}，{len} 秒", shot = shot_title(li, &r.shots[li]), len = format!("{len:.1}")), t))),
                 )
                 .child(div().flex_1())
                 .child(
@@ -586,7 +586,7 @@ pub fn shot_props(app: &AicutApp, p: &Project, r: &Reference, t: &Theme, cx: &mu
                                 .text_size(px(12.))
                                 .text_color(t.accent)
                                 .child(icon("refresh", 12., t.accent))
-                                .child("重新匹配（锁定的镜头不变）")
+                                .child(t!("重新匹配（锁定的镜头不变）"))
                                 .on_click(cx.listener(|this, _, _, cx| this.ref_rematch(cx))),
                         ),
                 ),
@@ -664,7 +664,7 @@ pub fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, area: crate:
                 let seg = f.segment_id.as_ref().and_then(|id| p.assets.iter().flat_map(|a| a.segments.iter()).find(|x| &x.id == id));
                 let thumb = seg.and_then(|x| x.thumb.clone()).or_else(|| p.assets.iter().find(|a| a.id == f.asset_id).and_then(|a| a.poster.clone()));
                 let asset_name = p.assets.iter().find(|a| a.id == f.asset_id).map(|a| stem(&a.name)).unwrap_or_default();
-                let name = seg.map(|x| x.label.clone()).unwrap_or_default();
+                let name = seg.map(|x| crate::core::segments::shown_label(&x.label)).unwrap_or_default();
                 let w = x(s.end) - x(s.start);
                 let tag = if w > 170. { format!("{name} · {asset_name}") } else if w > 90. { name } else { (i + 1).to_string() };
                 content = content.child(strip(SharedString::from(format!("rm-{i}")), s.start, s.end, ym, thumb, tag, sel, f.locked).on_click(cx.listener(move |this, _, _, cx| this.ref_select(i, cx))));
@@ -692,7 +692,7 @@ pub fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, area: crate:
                         .text_size(px(12.))
                         .text_color(t.amber)
                         .child(icon("alert", 14., t.amber))
-                        .when(w > 120., |d| d.child("待补 · 在上方选一段"))
+                        .when(w > 120., |d| d.child(t!("待补 · 在上方选一段")))
                         .on_click(cx.listener(move |this, _, _, cx| this.ref_select(i, cx))),
                 );
             }
@@ -728,9 +728,9 @@ pub fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, area: crate:
         .child(div().absolute().top(px(6.)).left(px(ph - 1.)).w(px(2.)).h(px(end - 6.)).bg(t.text))
         .child(div().absolute().top(px(2.)).left(px(ph - 6.)).size(px(12.)).rounded(px(3.)).bg(t.text));
 
-    let mut heads = div().relative().w(px(TRACK_HEAD)).flex_none().h_full().child(track_head("link", "参考片", yr, h, t)).child(track_head("film", "我的素材", ym, h, t));
+    let mut heads = div().relative().w(px(TRACK_HEAD)).flex_none().h_full().child(track_head("link", t!("参考片"), yr, h, t)).child(track_head("film", t!("我的素材"), ym, h, t));
     if has_voice {
-        heads = heads.child(track_head("mic", "参考旁白", yv, 30., t));
+        heads = heads.child(track_head("mic", t!("参考旁白"), yv, 30., t));
     }
     let matched = r.shots.iter().filter(|s| s.fill.is_some()).count();
     let locked = r.shots.iter().filter(|s| s.fill.as_ref().is_some_and(|f| f.locked)).count();
@@ -744,16 +744,16 @@ pub fn compare_timeline(app: &AicutApp, p: &Project, r: &Reference, area: crate:
         .justify_between()
         .border_b_1()
         .border_color(t.line)
-        .child(div().flex().items_center().gap(px(12.)).child(div().font_weight(FontWeight::MEDIUM).child("分镜对照")).child(hint("参考片和你的素材按时间对齐，点一镜在上方换素材", t)))
+        .child(div().flex().items_center().gap(px(12.)).child(div().font_weight(FontWeight::MEDIUM).child(t!("分镜对照"))).child(hint(t!("参考片和你的素材按时间对齐，点一镜在上方换素材"), t)))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(16.))
                 .text_size(px(12.))
-                .child(div().text_color(t.text2).child(format!("已匹配 {matched}")))
-                .child(div().flex().items_center().gap(px(4.)).text_color(t.text2).child(icon("lock", 12., t.text2)).child(format!("已锁定 {locked}")))
-                .child(div().text_color(if missing > 0 { t.amber } else { t.text3 }).child(format!("待补 {missing}"))),
+                .child(div().text_color(t.text2).child(t!("已匹配 {n}", n = matched)))
+                .child(div().flex().items_center().gap(px(4.)).text_color(t.text2).child(icon("lock", 12., t.text2)).child(t!("已锁定 {n}", n = locked)))
+                .child(div().text_color(if missing > 0 { t.amber } else { t.text3 }).child(t!("待补 {n}", n = missing))),
         );
     div()
         .size_full()

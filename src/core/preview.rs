@@ -180,7 +180,7 @@ fn read_full(r: &mut impl Read, buf: &mut [u8]) -> usize {
 }
 
 fn spawn_ffmpeg(tools: &Tools, args: &[String], sh: &Arc<Shared>, what: &'static str) -> Result<std::process::ChildStdout> {
-    let mut child = command(&tools.ffmpeg).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("无法启动 FFmpeg")?;
+    let mut child = command(&tools.ffmpeg).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context(t!("无法启动 FFmpeg"))?;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     let sh2 = sh.clone();
@@ -190,7 +190,7 @@ fn spawn_ffmpeg(tools: &Tools, args: &[String], sh: &Arc<Shared>, what: &'static
             if !sh2.stop.load(Ordering::Relaxed) {
                 log::warn!("preview {what}: {l}");
                 if what == "video" {
-                    sh2.fail(format!("无法播放：{l}"));
+                    sh2.fail(t!("无法播放：{l}", l = l));
                 }
             }
         }
@@ -204,13 +204,13 @@ impl Playback {
     pub fn start(tools: &Tools, p: &Project, t0: f64, long_side: u32, fps: u32, sound: bool) -> Result<Self> {
         let total = p.timeline.duration();
         if p.timeline.clips.is_empty() || total <= 0. {
-            bail!("时间线是空的，先生成初剪或加几个镜头");
+            bail!(t!("时间线是空的，先生成初剪或加几个镜头"));
         }
         let t0 = t0.clamp(0., total);
         let q = from_time(p, t0);
         let len = q.timeline.duration();
         if len < 0.05 {
-            bail!("已经播放到结尾");
+            bail!(t!("已经播放到结尾"));
         }
         let size = preview_size(p, long_side);
         let vargs = video_args(&q, size, fps)?;
@@ -283,7 +283,7 @@ impl Playback {
             }
             if self.pending.is_empty() {
                 if self.disconnected {
-                    return Tick::Failed("无法播放：没有解码出画面".into());
+                    return Tick::Failed(t!("无法播放：没有解码出画面").into());
                 }
                 return Tick::Waiting;
             }

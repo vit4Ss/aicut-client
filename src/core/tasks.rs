@@ -17,8 +17,8 @@ pub enum TaskKind {
 impl TaskKind {
     pub fn label(self) -> &'static str {
         match self {
-            TaskKind::Download => "下载",
-            TaskKind::Analyze => "AI 分析",
+            TaskKind::Download => t!("下载"),
+            TaskKind::Analyze => t!("AI 分析"),
         }
     }
 }
@@ -82,7 +82,7 @@ pub struct Task {
 
 impl Task {
     pub fn download(job: DownloadJob) -> Self {
-        let title = if job.video.title.trim().is_empty() { format!("{} 作品 {}", job.source.label(), job.video.id) } else { job.video.title.clone() };
+        let title = if job.video.title.trim().is_empty() { t!("{source} 作品 {id}", source = job.source.label(), id = job.video.id) } else { job.video.title.clone() };
         Task {
             id: new_id("t"),
             kind: TaskKind::Download,

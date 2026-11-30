@@ -94,14 +94,14 @@ pub fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
     let has_sel = app.ed.sel_clip.is_some();
     let mut list = div().flex().flex_col().gap(px(8.));
     if app.ed.hits.is_empty() {
-        let none = if app.ed.search_whole { "素材库里没找到，换个说法试试" } else { "本项目里没找到，可以切到「整个素材库」" };
+        let none = if app.ed.search_whole { t!("素材库里没找到，换个说法试试") } else { t!("本项目里没找到，可以切到「整个素材库」") };
         return list.child(div().pt(px(30.)).flex().justify_center().child(hint(none, t)));
     }
     for (i, h) in app.ed.hits.iter().enumerate() {
         let Some(it) = app.lib.get(&h.id) else { continue };
         let seg = it.asset.segments.iter().find(|s| s.id == h.seg);
         let pic = seg.and_then(|s| s.thumb.clone()).or_else(|| it.asset.poster.clone());
-        let label = seg.map(|s| if s.described() { s.description.clone() } else { s.label.clone() }).unwrap_or_default();
+        let label = seg.map(|s| if s.described() { s.description.clone() } else { crate::core::segments::shown_label(&s.label) }).unwrap_or_default();
         let mut cover = div().relative().w(px(112.)).h(px(64.)).flex_none().rounded(px(6.)).overflow_hidden().bg(t.raised2);
         if let Some(th) = pic {
             cover = cover.child(img(th).size_full().rounded(px(6.)).object_fit(ObjectFit::Cover)).child(crate::ui::corner_mask(6., 0., t.panel));
@@ -117,7 +117,7 @@ pub fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                     .id(("ed-hit-add", i))
                     .cursor_pointer().hover_fx(6., t.hover_tint)
                     .text_color(t.accent)
-                    .child("+ 加入")
+                    .child(t!("+ 加入"))
                     .on_click(cx.listener(move |this, _, _, cx| this.ed_use_hit(i, false, cx))),
             )
             .when(has_sel, |d| {
@@ -126,11 +126,11 @@ pub fn search_results(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                         .id(("ed-hit-rep", i))
                         .cursor_pointer().hover_fx(6., t.hover_tint)
                         .text_color(t.text2)
-                        .child("替换")
+                        .child(t!("替换"))
                         .on_click(cx.listener(move |this, _, _, cx| this.ed_use_hit(i, true, cx))),
                 )
             })
-            .when(!in_project, |d| d.child(div().text_color(t.text3).child("来自素材库")));
+            .when(!in_project, |d| d.child(div().text_color(t.text3).child(t!("来自素材库"))));
         list = list.child(
             div()
                 .flex()
@@ -161,15 +161,15 @@ fn voice_all_button(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Op
     let tl = &app.project.as_ref()?.timeline;
     if let Some(j) = &app.ed.voicing {
         let done = j.total - j.queue.len();
-        return Some(button("voice-all", &format!("正在配音 {done}/{}…", j.total), Some("loader"), BtnKind::Ghost, BtnSize::Sm, t).opacity(0.7));
+        return Some(button("voice-all", &t!("正在配音 {done}/{total}…", done = done, total = j.total), Some("loader"), BtnKind::Ghost, BtnSize::Sm, t).opacity(0.7));
     }
     let ids: Vec<String> = tl.voice.iter().filter(|v| v.audio.is_none() && !v.text.trim().is_empty()).map(|v| v.id.clone()).collect();
     if ids.is_empty() {
         return None;
     }
-    let price = app.online.pricing.as_ref().and_then(|p| p.quote("voice", ids.len() as f64)).filter(|c| *c > 0).map(|c| format!(" · 约 {c} 积分")).unwrap_or_default();
+    let price = app.online.pricing.as_ref().and_then(|p| p.quote("voice", ids.len() as f64)).filter(|c| *c > 0).map(|c| t!(" · 约 {c} 积分", c = c)).unwrap_or_default();
     Some(
-        button("voice-all", &format!("给 {} 句旁白配音{price}", ids.len()), Some("mic"), BtnKind::Ghost, BtnSize::Sm, t)
+        button("voice-all", &t!("给 {n} 句旁白配音{price}", n = ids.len(), price = price), Some("mic"), BtnKind::Ghost, BtnSize::Sm, t)
             .on_click(cx.listener(move |this, _, _, cx| this.voice_lines(ids.clone(), cx))),
     )
 }
@@ -289,7 +289,7 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
     }
     // AI-generated shots are marked like the export marks them.
     if tlops::clip_at(tl, app.ed.playhead).is_some_and(|(i, _)| tl.clips[i].ai) {
-        frame = frame.child(badge("AI 生成").absolute().right(px(6.)).top(px(6.)));
+        frame = frame.child(badge(t!("AI 生成")).absolute().right(px(6.)).top(px(6.)));
     }
     // Narration under the playhead shown as a subtitle, styled like the export (playback frames come without it).
     {
@@ -331,17 +331,17 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
                 .text_color(gpui::rgb(0xffffff))
                 .child(name)
         };
-        frame = frame.child(zone(0., fh * 0.8, fw, fh * 0.2, "抖音文案和购物车")).child(zone(fw * 0.85, fh * 0.38, fw * 0.15, fh * 0.42, "按钮"));
+        frame = frame.child(zone(0., fh * 0.8, fw, fh * 0.2, t!("抖音文案和购物车"))).child(zone(fw * 0.85, fh * 0.38, fw * 0.15, fh * 0.42, t!("按钮")));
     }
     let playing = app.is_playing();
     let play_hint = match app.ed.playing.as_ref() {
-        Some(pb) if !pb.is_started() => "准备播放…",
-        Some(pb) if pb.audio_status() == AudioStatus::Unavailable => "没有可用的声音输出，静音播放",
-        Some(_) => "空格 暂停",
-        None => "空格 播放 / 暂停",
+        Some(pb) if !pb.is_started() => t!("准备播放…"),
+        Some(pb) if pb.audio_status() == AudioStatus::Unavailable => t!("没有可用的声音输出，静音播放"),
+        Some(_) => t!("空格 暂停"),
+        None => t!("空格 播放 / 暂停"),
     };
     let note = match app.ed.sel_clip.and_then(|i| tl.clips.get(i).map(|c| (i, c))) {
-        Some((i, c)) => format!("镜头 {} / {} · {}", i + 1, tl.clips.len(), asset(p, &c.asset_id).map(|a| a.name.as_str()).unwrap_or("素材已移除")),
+        Some((i, c)) => t!("镜头 {i} / {n} · {name}", i = i + 1, n = tl.clips.len(), name = asset(p, &c.asset_id).map(|a| a.name.as_str()).unwrap_or(t!("素材已移除"))),
         None => String::new(),
     };
     let body = div()
@@ -424,7 +424,7 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
                                 .cursor_pointer().hover_fx(6., t.hover_tint)
                                 .bg(if app.ed.safe_area { t.accent_soft } else { t.raised })
                                 .text_color(if app.ed.safe_area { t.text } else { t.text2 })
-                                .child("安全区")
+                                .child(t!("安全区"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.ed.safe_area = !this.ed.safe_area;
                                     cx.notify();
@@ -470,7 +470,7 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
         }
     }
     let Some(i) = app.ed.sel_clip.filter(|i| *i < tl.clips.len()) else {
-        return base.child(div().p(px(18.)).child(hint("在时间线上选一个镜头", t)));
+        return base.child(div().p(px(18.)).child(hint(t!("在时间线上选一个镜头"), t)));
     };
     if let Some(k) = app.ed.sel_text.filter(|k| *k < tl.texts.len()) {
         return base.child(text_pane(app, &tl.texts[k], window, t, cx));
@@ -511,7 +511,7 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
         .text_size(px(12.))
         .text_color(t.text2)
         .child(icon(if c.locked { "lock" } else { "unlock" }, 13., t.text2))
-        .child(if c.locked { "画面已锁定，旁白可编辑" } else { "画面未锁定，可以裁剪、替换或删除" });
+        .child(if c.locked { t!("画面已锁定，旁白可编辑") } else { t!("画面未锁定，可以裁剪、替换或删除") });
 
     // Narration line for this clip.
     let line = app.ed.sel_line.and_then(|li| tl.voice.get(li));
@@ -521,13 +521,13 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
             let fits = end <= c1 + 0.05;
             let color = if v.text.trim().is_empty() { t.text3 } else if fits { t.green } else { t.amber };
             let msg = if v.text.trim().is_empty() {
-                "输入这句旁白".to_string()
+                t!("输入这句旁白").to_string()
             } else if fits && v.audio.is_some() {
-                format!("已配音 {:.1} 秒，对得上画面", v.duration)
+                t!("已配音 {d} 秒，对得上画面", d = format!("{:.1}", v.duration))
             } else if fits {
-                format!("约 {:.1} 秒，对得上画面", v.duration)
+                t!("约 {d} 秒，对得上画面", d = format!("{:.1}", v.duration))
             } else {
-                format!("约 {:.1} 秒，旁白到 {:.1} 秒，超出镜头结尾 {:.1} 秒", v.duration, end, end - c1)
+                t!("约 {d} 秒，旁白到 {end} 秒，超出镜头结尾 {over} 秒", d = format!("{:.1}", v.duration), end = format!("{:.1}", end), over = format!("{:.1}", end - c1))
             };
             let fill = ((v.duration / (c1 - v.start).max(0.1)) as f32).min(1.);
             div()
@@ -541,7 +541,7 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                         .justify_between()
                         .text_size(px(12.))
                         .child(div().flex().items_center().gap(px(4.)).text_color(color).child(icon(if fits { "check" } else { "alert" }, 13., color)).child(msg))
-                        .child(div().text_color(t.text3).child(format!("从 {:.1} 秒开始", v.start))),
+                        .child(div().text_color(t.text3).child(t!("从 {s} 秒开始", s = format!("{:.1}", v.start)))),
                 )
                 .child(div().h(px(6.)).rounded(px(3.)).bg(t.raised2).child(div().h_full().w(gpui::relative(fill)).rounded(px(3.)).bg(color)))
                 .child({
@@ -552,10 +552,10 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(button("del-line", "删除这句", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_line(cx))));
+                        .child(button("del-line", t!("删除这句"), Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_line(cx))));
                     if v.by_ai {
                         row = row.child(
-                            button("keep-line", "AI 写的 · 保留", Some("sparkles"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| {
+                            button("keep-line", t!("AI 写的 · 保留"), Some("sparkles"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(li) = this.ed.sel_line {
                                     this.keep_ai_line(li, cx);
                                 }
@@ -565,8 +565,8 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                     if remote && !v.text.trim().is_empty() {
                         let id = v.id.clone();
                         let voicing = app.ed.voicing.is_some();
-                        let price = app.online.pricing.as_ref().and_then(|p| p.quote("voice", 1.)).filter(|c| *c > 0).map(|c| format!(" · {c} 积分")).unwrap_or_default();
-                        let label = if voicing { "正在配音…".to_string() } else if v.audio.is_some() { format!("重新配音{price}") } else { format!("配音{price}") };
+                        let price = app.online.pricing.as_ref().and_then(|p| p.quote("voice", 1.)).filter(|c| *c > 0).map(|c| t!(" · {c} 积分", c = c)).unwrap_or_default();
+                        let label = if voicing { t!("正在配音…").to_string() } else if v.audio.is_some() { t!("重新配音{price}", price = price) } else { t!("配音{price}", price = price) };
                         row = row.child(
                             button("voice-line", &label, Some(if voicing { "loader" } else { "mic" }), BtnKind::Secondary, BtnSize::Sm, t)
                                 .when(voicing, |b| b.opacity(0.6))
@@ -575,11 +575,11 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                     }
                     if !fits && !v.text.trim().is_empty() && room >= 0.5 {
                         row = row.child(if remote {
-                            button("shorten-line", &if busy { "正在改短…".to_string() } else { format!("AI 改短到 {:.1} 秒", room) }, Some(if busy { "loader" } else { "sparkles" }), BtnKind::Secondary, BtnSize::Sm, t)
+                            button("shorten-line", &if busy { t!("正在改短…").to_string() } else { t!("AI 改短到 {d} 秒", d = format!("{:.1}", room)) }, Some(if busy { "loader" } else { "sparkles" }), BtnKind::Secondary, BtnSize::Sm, t)
                                 .when(busy, |b| b.opacity(0.6))
                                 .on_click(cx.listener(move |this, _, _, cx| this.shorten_line(room, cx)))
                         } else {
-                            div().id("shorten-hint").child(hint("连接后端后可以 AI 改短", t))
+                            div().id("shorten-hint").child(hint(t!("连接后端后可以 AI 改短"), t))
                         });
                     }
                     row
@@ -589,8 +589,8 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
             .flex()
             .items_center()
             .justify_between()
-            .child(hint("这个镜头没有旁白", t))
-            .child(button("add-line", "添加一句旁白", Some("plus"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.add_line(cx)))),
+            .child(hint(t!("这个镜头没有旁白"), t))
+            .child(button("add-line", t!("添加一句旁白"), Some("plus"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.add_line(cx)))),
     };
 
     base.child(
@@ -609,10 +609,10 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                     .flex()
                     .justify_between()
                     .items_end()
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("镜头 {}", i + 1)))
-                    .child(hint(format!("{:.1}–{:.1} 秒 · {:.1} 秒", c0, c1, c.duration()), t)),
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t!("镜头 {n}", n = i + 1)))
+                    .child(hint(t!("{a}–{b} 秒 · {d} 秒", a = format!("{:.1}", c0), b = format!("{:.1}", c1), d = format!("{:.1}", c.duration())), t)),
             )
-            .child(row("来源", a.map(|a| a.name.clone()).unwrap_or_else(|| "素材已移除".into())))
+            .child(row(t!("来源"), a.map(|a| a.name.clone()).unwrap_or_else(|| t!("素材已移除").into())))
             .when(app.selected().len() > 1, |d| {
                 d.child(
                     div()
@@ -621,9 +621,9 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                         .gap(px(8.))
                         .text_size(px(12.))
                         .text_color(t.text2)
-                        .child(format!("还选中了 {} 个镜头", app.selected().len() - 1))
-                        .child(button("multi-del", "一起删除", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
-                        .child(button("multi-dup", "复制一份", Some("plus"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.duplicate(cx)))),
+                        .child(t!("还选中了 {n} 个镜头", n = app.selected().len() - 1))
+                        .child(button("multi-del", t!("一起删除"), Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
+                        .child(button("multi-dup", t!("复制一份"), Some("plus"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.duplicate(cx)))),
                 )
             })
             .when(c.by_ai, |d| {
@@ -638,8 +638,8 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                         .gap(px(8.))
                         .text_size(px(12.))
                         .child(icon("sparkles", 13., t.amber))
-                        .child(div().flex_1().min_w_0().child("AI 选的镜头，看一下合不合适；改了它或点「保留」后标记消失"))
-                        .child(button("keep-ai", "保留", Some("check"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| this.keep_ai_clip(i, cx)))),
+                        .child(div().flex_1().min_w_0().child(t!("AI 选的镜头，看一下合不合适；改了它或点「保留」后标记消失")))
+                        .child(button("keep-ai", t!("保留"), Some("check"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| this.keep_ai_clip(i, cx)))),
                 )
             })
             .child(lock_note)
@@ -649,7 +649,7 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                     .items_center()
                     .justify_between()
                     .text_size(px(12.))
-                    .child(div().text_color(t.text3).child(format!("入点 {:.2}", c.src_in)))
+                    .child(div().text_color(t.text3).child(t!("入点 {v}", v = format!("{:.2}", c.src_in))))
                     .child(div().flex().gap(px(4.)).child(nudge("in-m1", "−1s", true, -1.)).child(nudge("in-m", "−0.1", true, -0.1)).child(nudge("in-p", "+0.1", true, 0.1)).child(nudge("in-p1", "+1s", true, 1.))),
             )
             .child(
@@ -658,7 +658,7 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                     .items_center()
                     .justify_between()
                     .text_size(px(12.))
-                    .child(div().text_color(t.text3).child(format!("出点 {:.2}", c.src_out)))
+                    .child(div().text_color(t.text3).child(t!("出点 {v}", v = format!("{:.2}", c.src_out))))
                     .child(div().flex().gap(px(4.)).child(nudge("out-m1", "−1s", false, -1.)).child(nudge("out-m", "−0.1", false, -0.1)).child(nudge("out-p", "+0.1", false, 0.1)).child(nudge("out-p1", "+1s", false, 1.))),
             )
             .child(
@@ -666,13 +666,13 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
                     .flex()
                     .flex_wrap()
                     .gap(px(6.))
-                    .child(button("mv-l", "前移", Some("arrow_left"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.move_selected(-1, cx))))
-                    .child(button("mv-r", "后移", Some("arrow_right"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.move_selected(1, cx))))
-                    .child(button("lock", if c.locked { "解锁" } else { "锁定" }, Some(if c.locked { "unlock" } else { "lock" }), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
-                    .child(button("del-clip", "删除镜头", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx)))),
+                    .child(button("mv-l", t!("前移"), Some("arrow_left"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.move_selected(-1, cx))))
+                    .child(button("mv-r", t!("后移"), Some("arrow_right"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.move_selected(1, cx))))
+                    .child(button("lock", if c.locked { t!("解锁") } else { t!("锁定") }, Some(if c.locked { "unlock" } else { "lock" }), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
+                    .child(button("del-clip", t!("删除镜头"), Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx)))),
             )
             .child(div().h(px(1.)).bg(t.line).my(px(2.)))
-            .child(label("旁白", t))
+            .child(label(t!("旁白"), t))
             .child(voice_block),
     )
 }
@@ -954,7 +954,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                     }))
                     .when(v.by_ai, |d| d.child(icon("sparkles", 10., t.amber)))
                     .child(icon("text", 10., t.text2))
-                    .child(div().flex_1().min_w_0().truncate().child(if v.text.is_empty() { "（空）".to_string() } else { v.text.clone() })),
+                    .child(div().flex_1().min_w_0().truncate().child(if v.text.is_empty() { t!("（空）").to_string() } else { v.text.clone() })),
             );
         }
         for (k, c) in tl.captions.iter().enumerate() {
@@ -1108,7 +1108,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .tooltip(crate::ui::tip("转场"))
+                .tooltip(crate::ui::tip(t!("转场")))
                 .border_1()
                 .border_color(if on { sel_ring } else { gpui::rgba(0xffffff55) })
                 .bg(if tr.is_some() { t.accent } else { gpui::rgba(0x000000aa) })
@@ -1138,7 +1138,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                     .px(px(6.))
                     .text_size(px(10.))
                     .text_color(t.text3)
-                    .child(if has { div().h(px(3.)).w_full().rounded(px(2.)).bg(gpui::rgba(0x3b82f6cc)).into_any_element() } else { div().truncate().child("未配音").into_any_element() }),
+                    .child(if has { div().h(px(3.)).w_full().rounded(px(2.)).bg(gpui::rgba(0x3b82f6cc)).into_any_element() } else { div().truncate().child(t!("未配音")).into_any_element() }),
             );
         }
     }
@@ -1172,7 +1172,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             }))
             .child(icon("music", 11., gpui::rgb(0x22c55e)))
             .child(div().flex_none().max_w(px(220.)).truncate().child(m.name.clone()))
-            .when(missing, |d| d.child(div().flex_none().text_color(t.amber).child("文件找不到了")));
+            .when(missing, |d| d.child(div().flex_none().text_color(t.amber).child(t!("文件找不到了"))));
         for (k, b) in m.beats.iter().enumerate().filter(|(_, b)| **b <= total) {
             el = el.child(div().id(("beat", k)).absolute().left(px(x(*b) - 2.)).bottom(px(2.)).size(px(4.)).rounded_full().bg(t.amber));
         }
@@ -1289,11 +1289,11 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     if dragging {
         for (l, ly) in rows.clone() {
             let (on, label) = match l {
-                Lane::NewPip => (crate::editor_ops::DropOn::Pip(tl.pip_tracks() + 1), Some("新建画中画轨道")),
+                Lane::NewPip => (crate::editor_ops::DropOn::Pip(tl.pip_tracks() + 1), Some(t!("新建画中画轨道"))),
                 Lane::Pip(tr) => (crate::editor_ops::DropOn::Pip(tr), None),
                 Lane::Main => (crate::editor_ops::DropOn::Main, None),
                 Lane::Audio(tr) => (crate::editor_ops::DropOn::Sound(tr), None),
-                Lane::NewAudio => (crate::editor_ops::DropOn::Sound(tl.audio_tracks() + 1), Some("新建音频轨道（仅音频）")),
+                Lane::NewAudio => (crate::editor_ops::DropOn::Sound(tl.audio_tracks() + 1), Some(t!("新建音频轨道（仅音频）"))),
                 _ => continue,
             };
             let accent = t.accent;
@@ -1320,7 +1320,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     if moving_video {
         if let Some((_, ny)) = rows.iter().find(|(l, _)| *l == Lane::NewPip) {
             content = content.child(
-                div().absolute().left_0().top(px(*ny)).w(px(width)).h(px(lane_h(Lane::NewPip))).rounded(px(4.)).border_1().border_dashed().border_color(t.line).flex().items_center().pl(px(10.)).text_size(px(11.)).text_color(t.text3).child("新建画中画轨道"),
+                div().absolute().left_0().top(px(*ny)).w(px(width)).h(px(lane_h(Lane::NewPip))).rounded(px(4.)).border_1().border_dashed().border_color(t.line).flex().items_center().pl(px(10.)).text_size(px(11.)).text_color(t.text3).child(t!("新建画中画轨道")),
             );
         }
         if let (Some(Drag::Move { clip, grab, moving: true, .. }), Some(tr)) = (app.ed.drag, app.ed.drop_track) {
@@ -1375,11 +1375,11 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     let ai_n = tlops::ai_marks(tl);
     let nsel = app.selected().len();
     let status = if let Some((_, f)) = &app.ed.reversing {
-        Some(format!("正在倒放 {}%…", (f * 100.) as u32))
+        Some(t!("正在倒放 {p}%…", p = (f * 100.) as u32))
     } else if app.ed.freezing {
-        Some("正在定格…".to_string())
+        Some(t!("正在定格…").to_string())
     } else if nsel > 1 {
-        Some(format!("选中 {nsel} 个镜头 · Delete 删除 · Esc 取消"))
+        Some(t!("选中 {nsel} 个镜头 · Delete 删除 · Esc 取消", nsel = nsel))
     } else {
         None
     };
@@ -1417,31 +1417,31 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                         .id("tb-undo")
                         .cursor_pointer()
                         .tooltip(crate::ui::tip(match app.ed.history.undo_label() {
-                            Some(l) => format!("撤销「{l}」（Ctrl+Z）"),
-                            None => "撤销（Ctrl+Z）".to_string(),
+                            Some(l) => t!("撤销「{l}」（Ctrl+Z）", l = l),
+                            None => t!("撤销（Ctrl+Z）").to_string(),
                         }))
                         .hover_fx(6., t.hover_tint)
                         .child(tool_icon("undo", false, t))
                         .when(!can_undo, |d| d.opacity(0.4))
                         .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
                 )
-                .child(tb("tb-redo", "redo", "重做（Ctrl+Y）", t).when(!can_redo, |d| d.opacity(0.4)).on_click(cx.listener(|this, _, _, cx| this.redo(cx))))
+                .child(tb("tb-redo", "redo", t!("重做（Ctrl+Y）"), t).when(!can_redo, |d| d.opacity(0.4)).on_click(cx.listener(|this, _, _, cx| this.redo(cx))))
                 .child(sep())
-                .child(tb("tb-split", "scissors", "分割（Ctrl+B）", t).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
-                .child(tb("tb-trim-l", "trim_left", "向左裁剪：去掉播放头左边（Q）", t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(true, cx))))
-                .child(tb("tb-trim-r", "trim_right", "向右裁剪：去掉播放头右边（W）", t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(false, cx))))
-                .child(tb("tb-del", "trash", "删除（Delete）", t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
-                .child(tb("tb-lock", "lock", "锁定 / 解锁镜头", t).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
+                .child(tb("tb-split", "scissors", t!("分割（Ctrl+B）"), t).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
+                .child(tb("tb-trim-l", "trim_left", t!("向左裁剪：去掉播放头左边（Q）"), t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(true, cx))))
+                .child(tb("tb-trim-r", "trim_right", t!("向右裁剪：去掉播放头右边（W）"), t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(false, cx))))
+                .child(tb("tb-del", "trash", t!("删除（Delete）"), t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
+                .child(tb("tb-lock", "lock", t!("锁定 / 解锁镜头"), t).on_click(cx.listener(|this, _, _, cx| this.toggle_lock(cx))))
                 .child(sep())
-                .child(tb("tb-freeze", "freeze", "定格：播放头处的画面停 3 秒", t).on_click(cx.listener(|this, _, _, cx| this.freeze_frame(cx))))
-                .child(tb("tb-reverse", "reverse", "倒放（再点一次恢复）", t).on_click(cx.listener(|this, _, _, cx| this.reverse_clip(cx))))
-                .child(tb("tb-mirror", "flip", "镜像：左右翻转", t).on_click(cx.listener(|this, _, _, cx| this.mirror_clips(cx))))
-                .child(tb("tb-turn", "rotate", "旋转 90°", t).on_click(cx.listener(|this, _, _, cx| this.turn_clips(cx))))
-                .child(tb("tb-crop", "crop", "裁剪画面", t).on_click(cx.listener(|this, _, window, cx| this.open_crop(window, cx))))
-                .child(tb("tb-detach", "detach", "分离音频：声音放到音频轨，镜头本身静音", t).on_click(cx.listener(|this, _, _, cx| this.detach_audio(cx))))
-                .child(tb("tb-text", "type", "文字：在播放头处加一段字", t).on_click(cx.listener(|this, _, _, cx| this.add_text(TextStyle::Title, cx))))
+                .child(tb("tb-freeze", "freeze", t!("定格：播放头处的画面停 3 秒"), t).on_click(cx.listener(|this, _, _, cx| this.freeze_frame(cx))))
+                .child(tb("tb-reverse", "reverse", t!("倒放（再点一次恢复）"), t).on_click(cx.listener(|this, _, _, cx| this.reverse_clip(cx))))
+                .child(tb("tb-mirror", "flip", t!("镜像：左右翻转"), t).on_click(cx.listener(|this, _, _, cx| this.mirror_clips(cx))))
+                .child(tb("tb-turn", "rotate", t!("旋转 90°"), t).on_click(cx.listener(|this, _, _, cx| this.turn_clips(cx))))
+                .child(tb("tb-crop", "crop", t!("裁剪画面"), t).on_click(cx.listener(|this, _, window, cx| this.open_crop(window, cx))))
+                .child(tb("tb-detach", "detach", t!("分离音频：声音放到音频轨，镜头本身静音"), t).on_click(cx.listener(|this, _, _, cx| this.detach_audio(cx))))
+                .child(tb("tb-text", "type", t!("文字：在播放头处加一段字"), t).on_click(cx.listener(|this, _, _, cx| this.add_text(TextStyle::Title, cx))))
                 .child(sep())
-                .child(tb("regen-cut", "sparkles", if app.generating { "正在重新生成初剪…" } else { "重新生成初剪" }, t).on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))
+                .child(tb("regen-cut", "sparkles", if app.generating { t!("正在重新生成初剪…") } else { t!("重新生成初剪") }, t).on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))))
                 .when_some(voice_all_button(app, t, cx), |d, b| d.child(b))
                 .when(ai_n > 0, |d| {
                     d.child(
@@ -1460,8 +1460,8 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                             .cursor_pointer()
                             .hover_fx(6., t.hover_tint)
                             .child(icon("sparkles", 12., t.amber))
-                            .child(format!("AI 改了 {ai_n} 处"))
-                            .child(div().text_color(t.accent).child("全部保留"))
+                            .child(t!("AI 改了 {ai_n} 处", ai_n = ai_n))
+                            .child(div().text_color(t.accent).child(t!("全部保留")))
                             .on_click(cx.listener(|this, _, _, cx| this.keep_all_ai(cx))),
                     )
                 })
@@ -1472,13 +1472,13 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(switch("tb-snap", "magnet", app.ed.snap_on, if app.ed.snap_on { "自动吸附：开（拖动时贴到切点、节拍和播放头）" } else { "自动吸附：关" }).on_click(cx.listener(|this, _, _, cx| this.toggle_snap(cx))))
-                .child(switch("tb-link", "link2", !tl.unlinked, if !tl.unlinked { "联动：开（画中画、文字、声音跟着主轨的镜头走）" } else { "联动：关" }).on_click(cx.listener(|this, _, _, cx| this.toggle_linked(cx))))
+                .child(switch("tb-snap", "magnet", app.ed.snap_on, if app.ed.snap_on { t!("自动吸附：开（拖动时贴到切点、节拍和播放头）") } else { t!("自动吸附：关") }).on_click(cx.listener(|this, _, _, cx| this.toggle_snap(cx))))
+                .child(switch("tb-link", "link2", !tl.unlinked, if !tl.unlinked { t!("联动：开（画中画、文字、声音跟着主轨的镜头走）") } else { t!("联动：关") }).on_click(cx.listener(|this, _, _, cx| this.toggle_linked(cx))))
                 .child(sep())
-                .child(tb("zoom-out", "zoom_out", "缩小（Ctrl + 滚轮）", t).on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))))
+                .child(tb("zoom-out", "zoom_out", t!("缩小（Ctrl + 滚轮）"), t).on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))))
                 .child(ed_zoom_slider(app, t, cx))
-                .child(tb("zoom-in", "zoom_in", "放大（Ctrl + 滚轮）", t).on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx))))
-                .child(tb("zoom-fit", "fullscreen", "整条成片放进时间线", t).on_click(cx.listener(move |this, _, _, cx| this.zoom_fit(view_w, cx)))),
+                .child(tb("zoom-in", "zoom_in", t!("放大（Ctrl + 滚轮）"), t).on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx))))
+                .child(tb("zoom-fit", "fullscreen", t!("整条成片放进时间线"), t).on_click(cx.listener(move |this, _, _, cx| this.zoom_fit(view_w, cx)))),
         );
 
     div()
@@ -1549,7 +1549,7 @@ fn ed_zoom_slider(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> gpui
         .flex()
         .items_center()
         .cursor_pointer()
-        .tooltip(crate::ui::tip("拖动缩放时间线"))
+        .tooltip(crate::ui::tip(t!("拖动缩放时间线")))
         .child({
             gpui::canvas(
                 {
@@ -1583,7 +1583,7 @@ fn main_head(tl: &crate::core::model::Timeline, top: f32, h: f32, t: &Theme, cx:
     let cover: gpui::AnyElement = match &tl.cover {
         Some(crate::core::model::Cover::Image(p)) => img(p.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
         Some(crate::core::model::Cover::Frame(at)) => div().size_full().flex().items_center().justify_center().text_size(px(10.)).text_color(gpui::rgb(0xffffff)).child(format!("{at:.0}s")).into_any_element(),
-        None => div().size_full().flex().flex_col().items_center().justify_center().text_size(px(10.)).text_color(t.text2).child(icon("image", 12., t.text2)).child("封面").into_any_element(),
+        None => div().size_full().flex().flex_col().items_center().justify_center().text_size(px(10.)).text_color(t.text2).child(icon("image", 12., t.text2)).child(t!("封面")).into_any_element(),
     };
     let mut head = track_head("main".into(), "film", None, top, h, &[2, 0], tl, t, cx);
     head = head.child(
@@ -1600,7 +1600,7 @@ fn main_head(tl: &crate::core::model::Timeline, top: f32, h: f32, t: &Theme, cx:
             .border_1()
             .border_color(t.line)
             .cursor_pointer()
-            .tooltip(crate::ui::tip("封面"))
+            .tooltip(crate::ui::tip(t!("封面")))
             .on_click(cx.listener(|this, _, _, cx| this.open(crate::app::Overlay::Cover, cx)))
             .child(cover),
     );
@@ -1627,9 +1627,9 @@ fn track_head(key: String, ic: &'static str, n: Option<u8>, top: f32, h: f32, fl
         .child(div().flex_1());
     for &what in flags {
         let (on_icon, off_icon, off, tip) = match what {
-            0 => ("volume", "volume_off", st.muted, if st.muted { "取消静音" } else { "静音整条轨道" }),
-            1 => ("eye", "eye_off", st.hidden, if st.hidden { "显示这条轨道" } else { "隐藏整条轨道" }),
-            _ => ("unlock", "lock", st.locked, if st.locked { "解锁" } else { "锁定整条轨道" }),
+            0 => ("volume", "volume_off", st.muted, if st.muted { t!("取消静音") } else { t!("静音整条轨道") }),
+            1 => ("eye", "eye_off", st.hidden, if st.hidden { t!("显示这条轨道") } else { t!("隐藏整条轨道") }),
+            _ => ("unlock", "lock", st.locked, if st.locked { t!("解锁") } else { t!("锁定整条轨道") }),
         };
         let k = key.clone();
         head = head.child(
@@ -1678,10 +1678,10 @@ pub fn empty_timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
         .drag_over::<crate::editor_ops::SegDrag>(move |s, _, _, _| s.bg(gpui::Rgba { a: 0.12, ..accent }).border_color(accent))
         .on_drop(cx.listener(|this, d: &crate::editor_ops::SegDrag, _, cx| this.drop_segment(d.clone(), crate::editor_ops::DropOn::Main, 0., cx)))
         .child(icon("film", 26., t.text3))
-        .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("把素材拖到这里，开始剪辑"))
-        .child(hint("也可以点素材片段上的「+」，或者让它先生成一版初剪", t))
+        .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(t!("把素材拖到这里，开始剪辑")))
+        .child(hint(t!("也可以点素材片段上的「+」，或者让它先生成一版初剪"), t))
         .child(
-            button("tl-gen", if app.generating { "正在生成…" } else { "生成初剪" }, Some("sparkles"), BtnKind::Secondary, BtnSize::Md, t)
+            button("tl-gen", if app.generating { t!("正在生成…") } else { t!("生成初剪") }, Some("sparkles"), BtnKind::Secondary, BtnSize::Md, t)
                 .on_click(cx.listener(|this, _, _, cx| this.generate_cut(cx))),
         )
 }
@@ -1751,7 +1751,7 @@ mod tests {
 
 fn clip_tabs(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let mut row = div().h(px(40.)).flex_none().flex().gap(px(22.)).px(px(16.)).border_b_1().border_color(t.line);
-    for (k, name) in ["镜头与旁白", "画面", "速度与声音", "字幕"].into_iter().enumerate() {
+    for (k, name) in [t!("镜头与旁白"), t!("画面"), t!("速度与声音"), t!("字幕")].into_iter().enumerate() {
         let on = app.ed.prop_tab == k;
         row = row.child(
             div()
@@ -1846,20 +1846,20 @@ fn look_pane(app: &AicutApp, c: &Clip, t: &Theme, cx: &mut Context<AicutApp>) ->
     let field = |name: &str, control: Div| div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(name.to_string())).child(control);
     let mut body = div().id("look-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(12.)).px(px(18.)).py(px(12.));
     if n > 1 {
-        body = body.child(hint(format!("改动会用到选中的 {n} 个镜头"), t));
+        body = body.child(hint(t!("改动会用到选中的 {n} 个镜头", n = n), t));
     }
     if app.ed.prop_tab == 1 {
         body = body
-            .child(section("画面"))
-            .child(field("方式", look_chips("fit", &[("填满画面", Fit::Fill), ("完整显示", Fit::Fit)], l.fit, "调整画面", t, cx, |l, v| l.fit = v)))
-            .child(hint(if l.fit == Fit::Fill { "横拍放进竖屏会裁掉两边，用「位置」选留哪一边；也可以在播放器里直接拖" } else { "整个画面都在，四周用背景补齐" }, t))
+            .child(section(t!("画面")))
+            .child(field(t!("方式"), look_chips("fit", &[(t!("填满画面"), Fit::Fill), (t!("完整显示"), Fit::Fit)], l.fit, t!("调整画面"), t, cx, |l, v| l.fit = v)))
+            .child(hint(if l.fit == Fit::Fill { t!("横拍放进竖屏会裁掉两边，用「位置」选留哪一边；也可以在播放器里直接拖") } else { t!("整个画面都在，四周用背景补齐") }, t))
             .when(l.fit == Fit::Fit, |d| {
                 d.child(field(
-                    "背景",
-                    look_chips("bgfill", &[("模糊", crate::core::model::BgFill::Blur), ("黑色", crate::core::model::BgFill::Black), ("白色", crate::core::model::BgFill::White)], l.bg, "背景填充", t, cx, |l, v| l.bg = v),
+                    t!("背景"),
+                    look_chips("bgfill", &[(t!("模糊"), crate::core::model::BgFill::Blur), (t!("黑色"), crate::core::model::BgFill::Black), (t!("白色"), crate::core::model::BgFill::White)], l.bg, t!("背景填充"), t, cx, |l, v| l.bg = v),
                 ))
             })
-            .child(field("镜像 · 旋转 · 裁剪", {
+            .child(field(t!("镜像 · 旋转 · 裁剪"), {
                 let chip = |id: &'static str, ic: &'static str, label: String, on: bool| {
                     div()
                         .id(id)
@@ -1885,64 +1885,64 @@ fn look_pane(app: &AicutApp, c: &Clip, t: &Theme, cx: &mut Context<AicutApp>) ->
                     .flex()
                     .flex_wrap()
                     .gap(px(6.))
-                    .child(chip("lk-mirror", "flip", "镜像".into(), l.flip).on_click(cx.listener(|this, _, _, cx| this.mirror_clips(cx))))
-                    .child(chip("lk-turn", "rotate", if turned { format!("旋转 {}°", l.turns % 4 * 90) } else { "旋转 90°".into() }, turned).on_click(cx.listener(|this, _, _, cx| this.turn_clips(cx))))
-                    .child(chip("lk-crop", "crop", if cropped { "已裁剪".into() } else { "裁剪…".into() }, cropped).on_click(cx.listener(|this, _, window, cx| this.open_crop(window, cx))))
+                    .child(chip("lk-mirror", "flip", t!("镜像").into(), l.flip).on_click(cx.listener(|this, _, _, cx| this.mirror_clips(cx))))
+                    .child(chip("lk-turn", "rotate", if turned { t!("旋转 {n}°", n = l.turns % 4 * 90) } else { t!("旋转 90°").into() }, turned).on_click(cx.listener(|this, _, _, cx| this.turn_clips(cx))))
+                    .child(chip("lk-crop", "crop", if cropped { t!("已裁剪").into() } else { t!("裁剪…").into() }, cropped).on_click(cx.listener(|this, _, window, cx| this.open_crop(window, cx))))
             }))
-            .child(field("放大", look_chips("zoom", &[("不放大", 1.0), ("1.2 倍", 1.2), ("1.5 倍", 1.5), ("2 倍", 2.0)], l.zoom, "放大画面", t, cx, |l, v| l.zoom = v)))
-            .child(field("左右位置", look_chips("panx", &[("靠左", -1.0), ("居中", 0.0), ("靠右", 1.0)], l.pan_x, "调整位置", t, cx, |l, v| l.pan_x = v)))
-            .child(field("上下位置", look_chips("pany", &[("靠上", -1.0), ("居中", 0.0), ("靠下", 1.0)], l.pan_y, "调整位置", t, cx, |l, v| l.pan_y = v)))
+            .child(field(t!("放大"), look_chips("zoom", &[(t!("不放大"), 1.0), (t!("1.2 倍"), 1.2), (t!("1.5 倍"), 1.5), (t!("2 倍"), 2.0)], l.zoom, t!("放大画面"), t, cx, |l, v| l.zoom = v)))
+            .child(field(t!("左右位置"), look_chips("panx", &[(t!("靠左"), -1.0), (t!("居中"), 0.0), (t!("靠右"), 1.0)], l.pan_x, t!("调整位置"), t, cx, |l, v| l.pan_x = v)))
+            .child(field(t!("上下位置"), look_chips("pany", &[(t!("靠上"), -1.0), (t!("居中"), 0.0), (t!("靠下"), 1.0)], l.pan_y, t!("调整位置"), t, cx, |l, v| l.pan_y = v)))
             .child(field(
-                "动效",
-                look_chips("motion", &[("无", Motion::None), ("推镜", Motion::PushIn), ("拉镜", Motion::PullOut), ("向左移", Motion::PanLeft), ("向右移", Motion::PanRight)], l.motion, "画面动效", t, cx, |l, v| l.motion = v),
+                t!("动效"),
+                look_chips("motion", &[(t!("无"), Motion::None), (t!("推镜"), Motion::PushIn), (t!("拉镜"), Motion::PullOut), (t!("向左移"), Motion::PanLeft), (t!("向右移"), Motion::PanRight)], l.motion, t!("画面动效"), t, cx, |l, v| l.motion = v),
             ))
-            .child(section("调色"))
+            .child(section(t!("调色")))
             .child(field(
-                "滤镜",
-                look_chips("filter", &[("原色", Filter::None), ("明亮", Filter::Bright), ("清新", Filter::Fresh), ("暖色", Filter::Warm), ("电影感", Filter::Film)], l.filter, "滤镜", t, cx, |l, v| l.filter = v),
+                t!("滤镜"),
+                look_chips("filter", &[(t!("原色"), Filter::None), (t!("明亮"), Filter::Bright), (t!("清新"), Filter::Fresh), (t!("暖色"), Filter::Warm), (t!("电影感"), Filter::Film)], l.filter, t!("滤镜"), t, cx, |l, v| l.filter = v),
             ))
-            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("亮度").child(look_stepper("bri", l.brightness, "调亮度", t, cx, |l, v| l.brightness = v)))
-            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("对比度").child(look_stepper("con", l.contrast, "调对比度", t, cx, |l, v| l.contrast = v)))
-            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("饱和度").child(look_stepper("sat", l.saturation, "调饱和度", t, cx, |l, v| l.saturation = v)))
-            .child(div().flex().justify_between().items_center().text_size(px(12.)).child("色温（冷 − / 暖 +）").child(look_stepper("temp", l.temp, "调色温", t, cx, |l, v| l.temp = v)))
-            .child(field("锐化", look_chips("sharp", &[("无", 0.0), ("轻", 0.3), ("中", 0.6), ("强", 1.0)], l.sharpen, "锐化", t, cx, |l, v| l.sharpen = v)))
-            .child(field("暗角", look_chips("vig", &[("无", 0.0), ("轻", 0.3), ("中", 0.6), ("强", 1.0)], l.vignette, "暗角", t, cx, |l, v| l.vignette = v)))
+            .child(div().flex().justify_between().items_center().text_size(px(12.)).child(t!("亮度")).child(look_stepper("bri", l.brightness, t!("调亮度"), t, cx, |l, v| l.brightness = v)))
+            .child(div().flex().justify_between().items_center().text_size(px(12.)).child(t!("对比度")).child(look_stepper("con", l.contrast, t!("调对比度"), t, cx, |l, v| l.contrast = v)))
+            .child(div().flex().justify_between().items_center().text_size(px(12.)).child(t!("饱和度")).child(look_stepper("sat", l.saturation, t!("调饱和度"), t, cx, |l, v| l.saturation = v)))
+            .child(div().flex().justify_between().items_center().text_size(px(12.)).child(t!("色温（冷 − / 暖 +）")).child(look_stepper("temp", l.temp, t!("调色温"), t, cx, |l, v| l.temp = v)))
+            .child(field(t!("锐化"), look_chips("sharp", &[(t!("无"), 0.0), (t!("轻"), 0.3), (t!("中"), 0.6), (t!("强"), 1.0)], l.sharpen, t!("锐化"), t, cx, |l, v| l.sharpen = v)))
+            .child(field(t!("暗角"), look_chips("vig", &[(t!("无"), 0.0), (t!("轻"), 0.3), (t!("中"), 0.6), (t!("强"), 1.0)], l.vignette, t!("暗角"), t, cx, |l, v| l.vignette = v)))
             .child(field("LUT", {
                 let name = l.lut.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(button("lut-pick", if name.is_some() { "换一个…" } else { "导入 LUT（.cube）…" }, Some("upload"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.pick_lut(cx))))
+                    .child(button("lut-pick", if name.is_some() { t!("换一个…") } else { t!("导入 LUT（.cube）…") }, Some("upload"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.pick_lut(cx))))
                     .when_some(name, |d, n| {
                         d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(t.text2).child(n))
-                            .child(div().id("lut-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 13., t.text3)).on_click(cx.listener(|this, _, _, cx| this.set_look("去掉 LUT", cx, |l| l.lut = None))))
+                            .child(div().id("lut-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 13., t.text3)).on_click(cx.listener(|this, _, _, cx| this.set_look(t!("去掉 LUT"), cx, |l| l.lut = None))))
                     })
             }))
-            .child(section("动画"))
-            .child(field("入场", look_chips("anim-in", &[("无", Anim::None), ("渐显", Anim::Fade), ("向左", Anim::Left), ("向右", Anim::Right), ("向上", Anim::Up), ("向下", Anim::Down)], l.anim_in, "入场动画", t, cx, |l, v| l.anim_in = v)))
-            .child(field("出场", look_chips("anim-out", &[("无", Anim::None), ("渐隐", Anim::Fade), ("向左", Anim::Left), ("向右", Anim::Right), ("向上", Anim::Up), ("向下", Anim::Down)], l.anim_out, "出场动画", t, cx, |l, v| l.anim_out = v)))
-            .child(field("动画时长", look_chips("anim-len", &[("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0)], l.anim_len, "动画时长", t, cx, |l, v| l.anim_len = v)))
-            .child(hint("动画在播放和导出时看得到；「向左」是画面往左移", t));
+            .child(section(t!("动画")))
+            .child(field(t!("入场"), look_chips("anim-in", &[(t!("无"), Anim::None), (t!("渐显"), Anim::Fade), (t!("向左"), Anim::Left), (t!("向右"), Anim::Right), (t!("向上"), Anim::Up), (t!("向下"), Anim::Down)], l.anim_in, t!("入场动画"), t, cx, |l, v| l.anim_in = v)))
+            .child(field(t!("出场"), look_chips("anim-out", &[(t!("无"), Anim::None), (t!("渐隐"), Anim::Fade), (t!("向左"), Anim::Left), (t!("向右"), Anim::Right), (t!("向上"), Anim::Up), (t!("向下"), Anim::Down)], l.anim_out, t!("出场动画"), t, cx, |l, v| l.anim_out = v)))
+            .child(field(t!("动画时长"), look_chips("anim-len", &[(t!("0.3 秒"), 0.3), (t!("0.5 秒"), 0.5), (t!("1 秒"), 1.0)], l.anim_len, t!("动画时长"), t, cx, |l, v| l.anim_len = v)))
+            .child(hint(t!("动画在播放和导出时看得到；「向左」是画面往左移"), t));
     } else {
         let src = c.src_out - c.src_in;
         body = body
-            .child(section("速度"))
+            .child(section(t!("速度")))
             .child(field(
-                "播放速度",
-                look_chips("speed", &[("0.5×", 0.5), ("0.75×", 0.75), ("1×", 1.0), ("1.25×", 1.25), ("1.5×", 1.5), ("2×", 2.0), ("3×", 3.0)], l.speed(), "变速", t, cx, |l, v| l.speed = v),
+                t!("播放速度"),
+                look_chips("speed", &[("0.5×", 0.5), ("0.75×", 0.75), ("1×", 1.0), ("1.25×", 1.25), ("1.5×", 1.5), ("2×", 2.0), ("3×", 3.0)], l.speed(), t!("变速"), t, cx, |l, v| l.speed = v),
             ))
-            .child(hint(format!("素材 {:.1} 秒，在成片里占 {:.1} 秒；声音跟着变速、不变调", src, c.duration()), t))
-            .child(section("声音"))
-            .child(field("原声", look_chips("vol", &[("静音", 0.0), ("小声", 0.5), ("原样", 1.0), ("大声", 1.5)], l.volume, "原声音量", t, cx, |l, v| l.volume = v)))
-            .child(field("淡入", look_chips("fin", &[("无", 0.0), ("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0)], l.fade_in, "淡入", t, cx, |l, v| l.fade_in = v)))
-            .child(field("淡出", look_chips("fout", &[("无", 0.0), ("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0)], l.fade_out, "淡出", t, cx, |l, v| l.fade_out = v)))
-            .child(field("降噪", look_chips("denoise", &[("关", false), ("开", true)], l.denoise, "降噪", t, cx, |l, v| l.denoise = v)))
-            .child(hint("旁白和配乐在说话时的音量由「配乐」轨控制；这里只管镜头自己的声音", t));
+            .child(hint(t!("素材 {a} 秒，在成片里占 {b} 秒；声音跟着变速、不变调", a = format!("{:.1}", src), b = format!("{:.1}", c.duration())), t))
+            .child(section(t!("声音")))
+            .child(field(t!("原声"), look_chips("vol", &[(t!("静音"), 0.0), (t!("小声"), 0.5), (t!("原样"), 1.0), (t!("大声"), 1.5)], l.volume, t!("原声音量"), t, cx, |l, v| l.volume = v)))
+            .child(field(t!("淡入"), look_chips("fin", &[(t!("无"), 0.0), (t!("0.3 秒"), 0.3), (t!("0.5 秒"), 0.5), (t!("1 秒"), 1.0)], l.fade_in, t!("淡入"), t, cx, |l, v| l.fade_in = v)))
+            .child(field(t!("淡出"), look_chips("fout", &[(t!("无"), 0.0), (t!("0.3 秒"), 0.3), (t!("0.5 秒"), 0.5), (t!("1 秒"), 1.0)], l.fade_out, t!("淡出"), t, cx, |l, v| l.fade_out = v)))
+            .child(field(t!("降噪"), look_chips("denoise", &[(t!("关"), false), (t!("开"), true)], l.denoise, t!("降噪"), t, cx, |l, v| l.denoise = v)))
+            .child(hint(t!("旁白和配乐在说话时的音量由「配乐」轨控制；这里只管镜头自己的声音"), t));
     }
     if l != ClipLook::default() {
         body = body.child(
-            div().mt(px(8.)).child(button("look-reset", "恢复默认", Some("undo"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.set_look("恢复默认", cx, |l| *l = ClipLook::default())))),
+            div().mt(px(8.)).child(button("look-reset", t!("恢复默认"), Some("undo"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.set_look(t!("恢复默认"), cx, |l| *l = ClipLook::default())))),
         );
     }
     body
@@ -2003,18 +2003,18 @@ fn placed_pane(p: &Project, pip: bool, o: &crate::core::model::Placed, t: &Theme
                 .flex()
                 .items_baseline()
                 .justify_between()
-                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("{} {}", if pip { "画中画" } else { "音频" }, o.track)))
-                .child(hint(format!("{:.1}–{:.1} 秒 · {:.1} 秒", o.start, o.end(), o.duration()), t)),
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("{} {}", if pip { t!("画中画") } else { t!("音频") }, o.track)))
+                .child(hint(t!("{a}–{b} 秒 · {d} 秒", a = format!("{:.1}", o.start), b = format!("{:.1}", o.end()), d = format!("{:.1}", o.duration())), t)),
         )
-        .child(div().text_size(px(12.)).text_color(t.text2).truncate().child(a.map(|a| a.name.clone()).unwrap_or_else(|| "素材已移除".into())));
+        .child(div().text_size(px(12.)).text_color(t.text2).truncate().child(a.map(|a| a.name.clone()).unwrap_or_else(|| t!("素材已移除").into())));
     if pip {
         let at = |x: f64, y: f64| near(o.x, x) && near(o.y, y);
         let spot = if at(0.25, 0.25) { 1 } else if at(0.75, 0.25) { 2 } else if at(0.25, 0.75) { 3 } else if at(0.75, 0.75) { 4 } else if at(0.5, 0.5) { 5 } else { 0 };
         body = body
-            .child(section("位置和大小"))
+            .child(section(t!("位置和大小")))
             .child(field(
-                "位置",
-                placed_chips("pp-spot", &[("左上", 1), ("右上", 2), ("左下", 3), ("右下", 4), ("居中", 5)], spot, "移动画中画", t, cx, |o, v| {
+                t!("位置"),
+                placed_chips("pp-spot", &[(t!("左上"), 1), (t!("右上"), 2), (t!("左下"), 3), (t!("右下"), 4), (t!("居中"), 5)], spot, t!("移动画中画"), t, cx, |o, v| {
                     (o.x, o.y) = match v {
                         1 => (0.25, 0.25),
                         2 => (0.75, 0.25),
@@ -2025,45 +2025,45 @@ fn placed_pane(p: &Project, pip: bool, o: &crate::core::model::Placed, t: &Theme
                 }),
             ))
             .child(field(
-                "微调",
+                t!("微调"),
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(6.))
-                    .child(placed_chips("pp-l", &[("← 左移", -0.05)], 0., "移动画中画", t, cx, |o, v| o.x = (o.x + v).clamp(-0.5, 1.5)))
-                    .child(placed_chips("pp-r", &[("右移 →", 0.05)], 0., "移动画中画", t, cx, |o, v| o.x = (o.x + v).clamp(-0.5, 1.5)))
-                    .child(placed_chips("pp-u", &[("↑ 上移", -0.05)], 0., "移动画中画", t, cx, |o, v| o.y = (o.y + v).clamp(-0.5, 1.5)))
-                    .child(placed_chips("pp-d", &[("下移 ↓", 0.05)], 0., "移动画中画", t, cx, |o, v| o.y = (o.y + v).clamp(-0.5, 1.5))),
+                    .child(placed_chips("pp-l", &[(t!("← 左移"), -0.05)], 0., t!("移动画中画"), t, cx, |o, v| o.x = (o.x + v).clamp(-0.5, 1.5)))
+                    .child(placed_chips("pp-r", &[(t!("右移 →"), 0.05)], 0., t!("移动画中画"), t, cx, |o, v| o.x = (o.x + v).clamp(-0.5, 1.5)))
+                    .child(placed_chips("pp-u", &[(t!("↑ 上移"), -0.05)], 0., t!("移动画中画"), t, cx, |o, v| o.y = (o.y + v).clamp(-0.5, 1.5)))
+                    .child(placed_chips("pp-d", &[(t!("下移 ↓"), 0.05)], 0., t!("移动画中画"), t, cx, |o, v| o.y = (o.y + v).clamp(-0.5, 1.5))),
             ))
-            .child(field("大小（占画面宽度）", placed_chips("pp-size", &[("25%", 0.25), ("33%", 0.33), ("50%", 0.5), ("75%", 0.75), ("100%", 1.0)], o.scale, "调整画中画大小", t, cx, |o, v| o.scale = v)))
-            .child(field("不透明度", placed_chips("pp-opacity", &[("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)], o.look.opacity, "不透明度", t, cx, |o, v| o.look.opacity = v)))
-            .child(hint("也可以在播放器里直接拖画中画移动、拖右下角改大小", t))
+            .child(field(t!("大小（占画面宽度）"), placed_chips("pp-size", &[("25%", 0.25), ("33%", 0.33), ("50%", 0.5), ("75%", 0.75), ("100%", 1.0)], o.scale, t!("调整画中画大小"), t, cx, |o, v| o.scale = v)))
+            .child(field(t!("不透明度"), placed_chips("pp-opacity", &[("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)], o.look.opacity, t!("不透明度"), t, cx, |o, v| o.look.opacity = v)))
+            .child(hint(t!("也可以在播放器里直接拖画中画移动、拖右下角改大小"), t))
             .child(field(
-                "镜像 · 旋转",
+                t!("镜像 · 旋转"),
                 div()
                     .flex()
                     .gap(px(6.))
-                    .child(placed_chips("pp-mirror", &[("镜像", true)], o.look.flip, "镜像", t, cx, |o, _| o.look.mirror()))
-                    .child(placed_chips("pp-turn", &[("旋转 90°", true)], o.look.turns % 4 != 0, "旋转", t, cx, |o, _| o.look.turn())),
+                    .child(placed_chips("pp-mirror", &[(t!("镜像"), true)], o.look.flip, t!("镜像"), t, cx, |o, _| o.look.mirror()))
+                    .child(placed_chips("pp-turn", &[(t!("旋转 90°"), true)], o.look.turns % 4 != 0, t!("旋转"), t, cx, |o, _| o.look.turn())),
             ))
-            .child(field("入场", placed_chips("pp-in", &[("无", Anim::None), ("渐显", Anim::Fade), ("向左", Anim::Left), ("向右", Anim::Right), ("向上", Anim::Up), ("向下", Anim::Down)], o.look.anim_in, "入场动画", t, cx, |o, v| o.look.anim_in = v)))
-            .child(field("出场", placed_chips("pp-out", &[("无", Anim::None), ("渐隐", Anim::Fade), ("向左", Anim::Left), ("向右", Anim::Right), ("向上", Anim::Up), ("向下", Anim::Down)], o.look.anim_out, "出场动画", t, cx, |o, v| o.look.anim_out = v)))
+            .child(field(t!("入场"), placed_chips("pp-in", &[(t!("无"), Anim::None), (t!("渐显"), Anim::Fade), (t!("向左"), Anim::Left), (t!("向右"), Anim::Right), (t!("向上"), Anim::Up), (t!("向下"), Anim::Down)], o.look.anim_in, t!("入场动画"), t, cx, |o, v| o.look.anim_in = v)))
+            .child(field(t!("出场"), placed_chips("pp-out", &[(t!("无"), Anim::None), (t!("渐隐"), Anim::Fade), (t!("向左"), Anim::Left), (t!("向右"), Anim::Right), (t!("向上"), Anim::Up), (t!("向下"), Anim::Down)], o.look.anim_out, t!("出场动画"), t, cx, |o, v| o.look.anim_out = v)))
             .child(field(
-                "滤镜",
-                placed_chips("pp-filter", &[("原色", Filter::None), ("明亮", Filter::Bright), ("清新", Filter::Fresh), ("暖色", Filter::Warm), ("电影感", Filter::Film)], o.look.filter, "滤镜", t, cx, |o, v| o.look.filter = v),
+                t!("滤镜"),
+                placed_chips("pp-filter", &[(t!("原色"), Filter::None), (t!("明亮"), Filter::Bright), (t!("清新"), Filter::Fresh), (t!("暖色"), Filter::Warm), (t!("电影感"), Filter::Film)], o.look.filter, t!("滤镜"), t, cx, |o, v| o.look.filter = v),
             ));
     }
     body = body
-        .child(section(if pip { "速度与声音" } else { "声音" }))
-        .child(field("音量", placed_chips("pp-vol", &[("静音", 0.0), ("小声", 0.5), ("原样", 1.0), ("大声", 1.5)], o.look.volume, "音量", t, cx, |o, v| o.look.volume = v)))
-        .child(field("淡入", placed_chips("pp-fin", &[("无", 0.0), ("0.5 秒", 0.5), ("1 秒", 1.0), ("2 秒", 2.0)], o.look.fade_in, "淡入", t, cx, |o, v| o.look.fade_in = v)))
-        .child(field("淡出", placed_chips("pp-fout", &[("无", 0.0), ("0.5 秒", 0.5), ("1 秒", 1.0), ("2 秒", 2.0)], o.look.fade_out, "淡出", t, cx, |o, v| o.look.fade_out = v)))
-        .child(field("降噪", placed_chips("pp-denoise", &[("关", false), ("开", true)], o.look.denoise, "降噪", t, cx, |o, v| o.look.denoise = v)))
-        .child(field("速度", placed_chips("pp-speed", &[("0.5×", 0.5), ("1×", 1.0), ("1.5×", 1.5), ("2×", 2.0)], o.look.speed(), "变速", t, cx, |o, v| o.look.speed = v)))
-        .child(hint(if pip { "拖时间线上的画中画左右移动，上下拖换轨道；高轨道盖住低轨道" } else { "拖动换位置，上下拖换轨道；拖两端裁剪" }, t))
+        .child(section(if pip { t!("速度与声音") } else { t!("声音") }))
+        .child(field(t!("音量"), placed_chips("pp-vol", &[(t!("静音"), 0.0), (t!("小声"), 0.5), (t!("原样"), 1.0), (t!("大声"), 1.5)], o.look.volume, t!("音量"), t, cx, |o, v| o.look.volume = v)))
+        .child(field(t!("淡入"), placed_chips("pp-fin", &[(t!("无"), 0.0), (t!("0.5 秒"), 0.5), (t!("1 秒"), 1.0), (t!("2 秒"), 2.0)], o.look.fade_in, t!("淡入"), t, cx, |o, v| o.look.fade_in = v)))
+        .child(field(t!("淡出"), placed_chips("pp-fout", &[(t!("无"), 0.0), (t!("0.5 秒"), 0.5), (t!("1 秒"), 1.0), (t!("2 秒"), 2.0)], o.look.fade_out, t!("淡出"), t, cx, |o, v| o.look.fade_out = v)))
+        .child(field(t!("降噪"), placed_chips("pp-denoise", &[(t!("关"), false), (t!("开"), true)], o.look.denoise, t!("降噪"), t, cx, |o, v| o.look.denoise = v)))
+        .child(field(t!("速度"), placed_chips("pp-speed", &[("0.5×", 0.5), ("1×", 1.0), ("1.5×", 1.5), ("2×", 2.0)], o.look.speed(), t!("变速"), t, cx, |o, v| o.look.speed = v)))
+        .child(hint(if pip { t!("拖时间线上的画中画左右移动，上下拖换轨道；高轨道盖住低轨道") } else { t!("拖动换位置，上下拖换轨道；拖两端裁剪") }, t))
         .child(
             div().mt(px(6.)).child(
-                button("pp-del", if pip { "删除画中画" } else { "删除这段声音" }, Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| {
+                button("pp-del", if pip { t!("删除画中画") } else { t!("删除这段声音") }, Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| {
                     if let Some((pip, k)) = this.ed.sel_placed {
                         this.delete_placed(pip, k, cx);
                     }
@@ -2119,14 +2119,14 @@ fn transition_pane(p: &Project, i: usize, t: &Theme, cx: &mut Context<AicutApp>)
             .text_color(if on { t.text } else { t.text2 })
             .child(name)
     };
-    let mut kinds = div().flex().flex_wrap().gap(px(6.)).child(chip(("tr-k", 0), "硬切", kind.is_none()).on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, None, false, cx))));
+    let mut kinds = div().flex().flex_wrap().gap(px(6.)).child(chip(("tr-k", 0), t!("硬切"), kind.is_none()).on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, None, false, cx))));
     for (n, k) in [TransitionKind::Dissolve, TransitionKind::FlashWhite, TransitionKind::FadeBlack, TransitionKind::Slide].into_iter().enumerate() {
         kinds = kinds.child(chip(("tr-k", n + 1), k.label(), kind == Some(k)).on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, Some(Transition { kind: k, dur }), false, cx))));
     }
     let mut durs = div().flex().flex_wrap().gap(px(6.));
     for (n, d) in [0.3, 0.5, 0.8, 1.0].into_iter().enumerate() {
         let on = kind.is_some() && (dur - d).abs() < 1e-6;
-        let mut c = chip(("tr-d", n), ["0.3 秒", "0.5 秒", "0.8 秒", "1 秒"][n], on);
+        let mut c = chip(("tr-d", n), [t!("0.3 秒"), t!("0.5 秒"), t!("0.8 秒"), t!("1 秒")][n], on);
         if let Some(k) = kind {
             c = c.on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, Some(Transition { kind: k, dur: d }), false, cx)));
         } else {
@@ -2135,11 +2135,11 @@ fn transition_pane(p: &Project, i: usize, t: &Theme, cx: &mut Context<AicutApp>)
         durs = durs.child(c);
     }
     let note = match cur {
-        None => "两个镜头直接切换".to_string(),
-        Some(c) if c.kind.overlaps() && ov[i] < 0.1 => "两边没有多余的素材可借，导出时按硬切处理；把前一个镜头的出点往前收一点、或后一个的入点往后放一点就行".to_string(),
-        Some(c) if c.kind.overlaps() && ov[i] + 1e-6 < c.dur => format!("两边可借的素材不够，实际 {:.1} 秒", ov[i]),
-        Some(c) if c.kind.overlaps() => "两个画面在切点前后各借一点素材重叠，成片总长不变".to_string(),
-        Some(_) => "切点前后各一半时间经过这个颜色，成片总长不变".to_string(),
+        None => t!("两个镜头直接切换").to_string(),
+        Some(c) if c.kind.overlaps() && ov[i] < 0.1 => t!("两边没有多余的素材可借，导出时按硬切处理；把前一个镜头的出点往前收一点、或后一个的入点往后放一点就行").to_string(),
+        Some(c) if c.kind.overlaps() && ov[i] + 1e-6 < c.dur => t!("两边可借的素材不够，实际 {d} 秒", d = format!("{:.1}", ov[i])),
+        Some(c) if c.kind.overlaps() => t!("两个画面在切点前后各借一点素材重叠，成片总长不变").to_string(),
+        Some(_) => t!("切点前后各一半时间经过这个颜色，成片总长不变").to_string(),
     };
     let mut body = div()
         .id("tr-scroll")
@@ -2151,17 +2151,17 @@ fn transition_pane(p: &Project, i: usize, t: &Theme, cx: &mut Context<AicutApp>)
         .gap(px(12.))
         .px(px(18.))
         .py(px(12.))
-        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("镜头 {} → {} 的转场", i, i + 1)))
-        .child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child("样式")).child(kinds))
-        .child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child("时长")).child(durs))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t!("镜头 {a} → {b} 的转场", a = i, b = i + 1)))
+        .child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(t!("样式"))).child(kinds))
+        .child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(t!("时长"))).child(durs))
         .child(hint(note, t));
     if let Some(c) = cur {
         body = body.child(
-            div().flex().gap(px(8.)).child(button("tr-all", "所有切点都用这个", Some("transition"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, Some(c), true, cx)))),
+            div().flex().gap(px(8.)).child(button("tr-all", t!("所有切点都用这个"), Some("transition"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| this.set_transition(i, Some(c), true, cx)))),
         );
     }
     body.child(
-        div().mt(px(6.)).child(button("tr-back", "回到镜头属性", Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+        div().mt(px(6.)).child(button("tr-back", t!("回到镜头属性"), Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
             this.ed.sel_transition = None;
             cx.notify();
         }))),
@@ -2228,53 +2228,53 @@ fn text_pane(app: &AicutApp, item: &TextItem, window: &Window, t: &Theme, cx: &m
     let field = |name: &str, control: Div| div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(name.to_string())).child(control);
     let mut styles = div().flex().flex_wrap().gap(px(6.));
     for (n, st) in [TextStyle::Title, TextStyle::Price, TextStyle::Point, TextStyle::Plain].into_iter().enumerate() {
-        styles = styles.child(chip(("tx-st", n), st.label(), item.style == st).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字样式", cx, |x| x.style = st))));
+        styles = styles.child(chip(("tx-st", n), st.label(), item.style == st).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("文字样式"), cx, |x| x.style = st))));
     }
     let mut sizes = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("小", 0.75), ("中", 1.0), ("大", 1.35), ("特大", 1.8)].into_iter().enumerate() {
-        sizes = sizes.child(chip(("tx-sz", n), name, (item.scale - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字大小", cx, |x| x.scale = v))));
+    for (n, (name, v)) in [(t!("小"), 0.75), (t!("中"), 1.0), (t!("大"), 1.35), (t!("特大"), 1.8)].into_iter().enumerate() {
+        sizes = sizes.child(chip(("tx-sz", n), name, (item.scale - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("文字大小"), cx, |x| x.scale = v))));
     }
     let mut colours = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("默认", None), ("白", Some(0xffffff)), ("黄", Some(0xffd43b)), ("红", Some(0xe5322d)), ("黑", Some(0x1a1a1a))].into_iter().enumerate() {
-        colours = colours.child(chip(("tx-col", n), name, item.color == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字颜色", cx, |x| x.color = v))));
+    for (n, (name, v)) in [(t!("默认"), None), (t!("白"), Some(0xffffff)), (t!("黄"), Some(0xffd43b)), (t!("红"), Some(0xe5322d)), (t!("黑"), Some(0x1a1a1a))].into_iter().enumerate() {
+        colours = colours.child(chip(("tx-col", n), name, item.color == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("文字颜色"), cx, |x| x.color = v))));
     }
     let mut fonts = div().flex().flex_wrap().gap(px(6.));
     for (n, f) in crate::core::model::TextFont::ALL.into_iter().enumerate() {
-        fonts = fonts.child(chip(("tx-font", n), f.label(), item.font == f).font_family(f.family()).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("字体", cx, |x| x.font = f))));
+        fonts = fonts.child(chip(("tx-font", n), f.label(), item.font == f).font_family(f.family()).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("字体"), cx, |x| x.font = f))));
     }
     let mut strokes = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("默认", None), ("无", Some((0x000000, 0.))), ("黑", Some((0x000000, 0.1))), ("白", Some((0xffffff, 0.1))), ("红", Some((0xe5322d, 0.12))), ("粗黑", Some((0x000000, 0.18)))].into_iter().enumerate() {
-        strokes = strokes.child(chip(("tx-stroke", n), name, item.stroke == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("描边", cx, |x| x.stroke = v))));
+    for (n, (name, v)) in [(t!("默认"), None), (t!("无"), Some((0x000000, 0.))), (t!("黑"), Some((0x000000, 0.1))), (t!("白"), Some((0xffffff, 0.1))), (t!("红"), Some((0xe5322d, 0.12))), (t!("粗黑"), Some((0x000000, 0.18)))].into_iter().enumerate() {
+        strokes = strokes.child(chip(("tx-stroke", n), name, item.stroke == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("描边"), cx, |x| x.stroke = v))));
     }
     let mut plates = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("默认", None), ("无", Some(None)), ("红", Some(Some(0xe5322d))), ("黄", Some(Some(0xffd43b))), ("黑", Some(Some(0x111111))), ("白", Some(Some(0xffffff)))].into_iter().enumerate() {
-        plates = plates.child(chip(("tx-plate", n), name, item.plate == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("底色", cx, |x| x.plate = v))));
+    for (n, (name, v)) in [(t!("默认"), None), (t!("无"), Some(None)), (t!("红"), Some(Some(0xe5322d))), (t!("黄"), Some(Some(0xffd43b))), (t!("黑"), Some(Some(0x111111))), (t!("白"), Some(Some(0xffffff)))].into_iter().enumerate() {
+        plates = plates.child(chip(("tx-plate", n), name, item.plate == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("底色"), cx, |x| x.plate = v))));
     }
-    let shadow = chip(("tx-shadow", 0), "阴影", item.shadow).on_click(cx.listener(|this, _, _, cx| this.set_text_prop("阴影", cx, |x| x.shadow = !x.shadow)));
+    let shadow = chip(("tx-shadow", 0), t!("阴影"), item.shadow).on_click(cx.listener(|this, _, _, cx| this.set_text_prop(t!("阴影"), cx, |x| x.shadow = !x.shadow)));
     use crate::core::model::TextAnim as TA;
     let mut ins = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("无", TA::None), ("渐显", TA::Fade), ("打字机", TA::Type), ("向左", TA::Left), ("向右", TA::Right), ("向上", TA::Up), ("向下", TA::Down)].into_iter().enumerate() {
-        ins = ins.child(chip(("tx-in", n), name, item.anim_in == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字入场", cx, |x| x.anim_in = v))));
+    for (n, (name, v)) in [(t!("无"), TA::None), (t!("渐显"), TA::Fade), (t!("打字机"), TA::Type), (t!("向左"), TA::Left), (t!("向右"), TA::Right), (t!("向上"), TA::Up), (t!("向下"), TA::Down)].into_iter().enumerate() {
+        ins = ins.child(chip(("tx-in", n), name, item.anim_in == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("文字入场"), cx, |x| x.anim_in = v))));
     }
     let mut outs = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("无", TA::None), ("渐隐", TA::Fade), ("向左", TA::Left), ("向右", TA::Right), ("向上", TA::Up), ("向下", TA::Down)].into_iter().enumerate() {
-        outs = outs.child(chip(("tx-out", n), name, item.anim_out == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字出场", cx, |x| x.anim_out = v))));
+    for (n, (name, v)) in [(t!("无"), TA::None), (t!("渐隐"), TA::Fade), (t!("向左"), TA::Left), (t!("向右"), TA::Right), (t!("向上"), TA::Up), (t!("向下"), TA::Down)].into_iter().enumerate() {
+        outs = outs.child(chip(("tx-out", n), name, item.anim_out == v).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("文字出场"), cx, |x| x.anim_out = v))));
     }
     let mut alens = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("0.3 秒", 0.3), ("0.5 秒", 0.5), ("1 秒", 1.0), ("1.5 秒", 1.5)].into_iter().enumerate() {
-        alens = alens.child(chip(("tx-alen", n), name, (item.anim_len - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("动画时长", cx, |x| x.anim_len = v))));
+    for (n, (name, v)) in [(t!("0.3 秒"), 0.3), (t!("0.5 秒"), 0.5), (t!("1 秒"), 1.0), (t!("1.5 秒"), 1.5)].into_iter().enumerate() {
+        alens = alens.child(chip(("tx-alen", n), name, (item.anim_len - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("动画时长"), cx, |x| x.anim_len = v))));
     }
     let mut ys = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("顶部", 0.12), ("偏上", 0.25), ("中间", 0.5), ("偏下", 0.66), ("底部", 0.85)].into_iter().enumerate() {
-        ys = ys.child(chip(("tx-y", n), name, (item.y - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字位置", cx, |x| x.y = v))));
+    for (n, (name, v)) in [(t!("顶部"), 0.12), (t!("偏上"), 0.25), (t!("中间"), 0.5), (t!("偏下"), 0.66), (t!("底部"), 0.85)].into_iter().enumerate() {
+        ys = ys.child(chip(("tx-y", n), name, (item.y - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("文字位置"), cx, |x| x.y = v))));
     }
     let mut xs = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("靠左", 0.3), ("居中", 0.5), ("靠右", 0.7)].into_iter().enumerate() {
-        xs = xs.child(chip(("tx-x", n), name, (item.x - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("文字位置", cx, |x| x.x = v))));
+    for (n, (name, v)) in [(t!("靠左"), 0.3), (t!("居中"), 0.5), (t!("靠右"), 0.7)].into_iter().enumerate() {
+        xs = xs.child(chip(("tx-x", n), name, (item.x - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("文字位置"), cx, |x| x.x = v))));
     }
     let mut durs = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("1 秒", 1.0), ("2 秒", 2.0), ("3 秒", 3.0), ("5 秒", 5.0)].into_iter().enumerate() {
-        durs = durs.child(chip(("tx-d", n), name, (item.duration - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop("调整文字时长", cx, |x| x.duration = v))));
+    for (n, (name, v)) in [(t!("1 秒"), 1.0), (t!("2 秒"), 2.0), (t!("3 秒"), 3.0), (t!("5 秒"), 5.0)].into_iter().enumerate() {
+        durs = durs.child(chip(("tx-d", n), name, (item.duration - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_text_prop(t!("调整文字时长"), cx, |x| x.duration = v))));
     }
     div()
         .id("tx-scroll")
@@ -2286,28 +2286,28 @@ fn text_pane(app: &AicutApp, item: &TextItem, window: &Window, t: &Theme, cx: &m
         .gap(px(12.))
         .px(px(18.))
         .py(px(12.))
-        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("文字 · {:.1}–{:.1} 秒", item.start, item.end())))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t!("文字 · {a}–{b} 秒", a = format!("{:.1}", item.start), b = format!("{:.1}", item.end()))))
         .child(input_box(&app.inputs().text_item, 36., window, cx, t))
-        .child(field("样式", styles))
-        .child(field("字体", fonts))
-        .child(field("大小", sizes))
-        .child(field("颜色", colours))
-        .child(field("描边", strokes))
-        .child(field("底色", plates))
-        .child(field("效果", div().flex().gap(px(6.)).child(shadow)))
-        .child(field("入场动画", ins))
-        .child(field("出场动画", outs))
-        .child(field("动画时长", alens))
-        .child(field("上下位置", ys))
-        .child(field("左右位置", xs))
-        .child(field("显示多久", durs))
-        .child(hint("在时间线上拖动文字块改开始时间，拖右边的手柄改长短；Delete 删除", t))
+        .child(field(t!("样式"), styles))
+        .child(field(t!("字体"), fonts))
+        .child(field(t!("大小"), sizes))
+        .child(field(t!("颜色"), colours))
+        .child(field(t!("描边"), strokes))
+        .child(field(t!("底色"), plates))
+        .child(field(t!("效果"), div().flex().gap(px(6.)).child(shadow)))
+        .child(field(t!("入场动画"), ins))
+        .child(field(t!("出场动画"), outs))
+        .child(field(t!("动画时长"), alens))
+        .child(field(t!("上下位置"), ys))
+        .child(field(t!("左右位置"), xs))
+        .child(field(t!("显示多久"), durs))
+        .child(hint(t!("在时间线上拖动文字块改开始时间，拖右边的手柄改长短；Delete 删除"), t))
         .child(
             div()
                 .flex()
                 .gap(px(8.))
-                .child(button("tx-del", "删除文字", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_text(cx))))
-                .child(button("tx-back", "回到镜头属性", Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+                .child(button("tx-del", t!("删除文字"), Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_text(cx))))
+                .child(button("tx-back", t!("回到镜头属性"), Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
                     this.ed.sel_text = None;
                     cx.notify();
                 }))),
@@ -2326,26 +2326,26 @@ fn music_pane(m: &crate::core::model::MusicTrack, t: &Theme, cx: &mut Context<Ai
         .gap(px(12.))
         .px(px(18.))
         .py(px(14.))
-        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("配乐"))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t!("配乐")))
         .child(div().text_size(px(13.)).text_color(t.text2).truncate().child(m.name.clone()))
-        .child(hint("铺满整条成片，有人说话时自动压低；请确认有使用授权", t))
-        .child(div().mt(px(4.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("踩点"))
-        .child(hint(if m.beats.is_empty() { "自动找出音乐的节拍，拖镜头边缘时会吸附到节拍上".to_string() } else { format!("已找到 {} 个节拍点（时间线上的黄点）", m.beats.len()) }, t))
+        .child(hint(t!("铺满整条成片，有人说话时自动压低；请确认有使用授权"), t))
+        .child(div().mt(px(4.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(t!("踩点")))
+        .child(hint(if m.beats.is_empty() { t!("自动找出音乐的节拍，拖镜头边缘时会吸附到节拍上").to_string() } else { t!("已找到 {n} 个节拍点（时间线上的黄点）", n = m.beats.len()) }, t))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .gap(px(8.))
-                .child(button("mu-beats", if m.beats.is_empty() { "踩点" } else { "重新踩点" }, Some("music"), BtnKind::Primary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.detect_beats(cx))))
-                .when(!m.beats.is_empty(), |d| d.child(button("mu-align", "按节拍对齐镜头", Some("scissors"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.align_to_beats(cx))))),
+                .child(button("mu-beats", if m.beats.is_empty() { t!("踩点") } else { t!("重新踩点") }, Some("music"), BtnKind::Primary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.detect_beats(cx))))
+                .when(!m.beats.is_empty(), |d| d.child(button("mu-align", t!("按节拍对齐镜头"), Some("scissors"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.align_to_beats(cx))))),
         )
         .child(
             div()
                 .mt(px(6.))
                 .flex()
                 .gap(px(8.))
-                .child(button("mu-change", "更换配乐…", Some("upload"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.pick_music(cx))))
-                .child(button("mu-remove", "移除配乐", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+                .child(button("mu-change", t!("更换配乐…"), Some("upload"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.pick_music(cx))))
+                .child(button("mu-remove", t!("移除配乐"), Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
                     this.ed.sel_music = false;
                     this.remove_music(cx)
                 }))),
@@ -2364,15 +2364,15 @@ fn caption_pane(app: &AicutApp, c: &crate::core::model::Caption, window: &Window
         .gap(px(12.))
         .px(px(18.))
         .py(px(14.))
-        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(format!("字幕 · {:.1}–{:.1} 秒", c.start, c.end)))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t!("字幕 · {a}–{b} 秒", a = format!("{:.1}", c.start), b = format!("{:.1}", c.end))))
         .child(input_box(&app.inputs().caption, 36., window, cx, t))
-        .child(hint("改错字直接在上面改；字幕的样式在「字幕」标签里统一设置，和旁白字幕一样", t))
+        .child(hint(t!("改错字直接在上面改；字幕的样式在「字幕」标签里统一设置，和旁白字幕一样"), t))
         .child(
             div()
                 .flex()
                 .gap(px(8.))
-                .child(button("cap-del", "删除这条字幕", Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_caption(cx))))
-                .child(button("cap-back", "回到镜头属性", Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
+                .child(button("cap-del", t!("删除这条字幕"), Some("trash"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.delete_caption(cx))))
+                .child(button("cap-back", t!("回到镜头属性"), Some("arrow_left"), BtnKind::Ghost, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| {
                     this.ed.sel_caption = None;
                     cx.notify();
                 }))),
@@ -2400,16 +2400,16 @@ fn subtitle_pane(app: &AicutApp, st: SubtitleStyle, t: &Theme, cx: &mut Context<
     };
     let field = |name: &str, control: Div| div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(name.to_string())).child(control);
     let mut looks = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("黑底白字", SubtitleLook::Plate), ("描边白字", SubtitleLook::Outline), ("黄字描边", SubtitleLook::Yellow)].into_iter().enumerate() {
-        looks = looks.child(chip(("sub-look", n), name, st.look == v).on_click(cx.listener(move |this, _, _, cx| this.set_subtitle("字幕样式", cx, |s| s.look = v))));
+    for (n, (name, v)) in [(t!("黑底白字"), SubtitleLook::Plate), (t!("描边白字"), SubtitleLook::Outline), (t!("黄字描边"), SubtitleLook::Yellow)].into_iter().enumerate() {
+        looks = looks.child(chip(("sub-look", n), name, st.look == v).on_click(cx.listener(move |this, _, _, cx| this.set_subtitle(t!("字幕样式"), cx, |s| s.look = v))));
     }
     let mut sizes = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("小", 0.85), ("中", 1.0), ("大", 1.25)].into_iter().enumerate() {
-        sizes = sizes.child(chip(("sub-size", n), name, (st.scale - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_subtitle("字幕大小", cx, |s| s.scale = v))));
+    for (n, (name, v)) in [(t!("小"), 0.85), (t!("中"), 1.0), (t!("大"), 1.25)].into_iter().enumerate() {
+        sizes = sizes.child(chip(("sub-size", n), name, (st.scale - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_subtitle(t!("字幕大小"), cx, |s| s.scale = v))));
     }
     let mut ys = div().flex().flex_wrap().gap(px(6.));
-    for (n, (name, v)) in [("偏上", 0.62), ("偏下（默认）", 0.74)].into_iter().enumerate() {
-        ys = ys.child(chip(("sub-y", n), name, (st.y - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_subtitle("字幕位置", cx, |s| s.y = v))));
+    for (n, (name, v)) in [(t!("偏上"), 0.62), (t!("偏下（默认）"), 0.74)].into_iter().enumerate() {
+        ys = ys.child(chip(("sub-y", n), name, (st.y - v).abs() < 1e-6).on_click(cx.listener(move |this, _, _, cx| this.set_subtitle(t!("字幕位置"), cx, |s| s.y = v))));
     }
     div()
         .id("sub-scroll")
@@ -2421,11 +2421,11 @@ fn subtitle_pane(app: &AicutApp, st: SubtitleStyle, t: &Theme, cx: &mut Context<
         .gap(px(12.))
         .px(px(18.))
         .py(px(12.))
-        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("字幕（整条视频）"))
-        .child(hint("字幕来自旁白，导出时画进画面，也可以在导出窗口里只导出 SRT", t))
-        .child(field("样式", looks))
-        .child(field("大小", sizes))
-        .child(field("位置", ys))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t!("字幕（整条视频）")))
+        .child(hint(t!("字幕来自旁白，导出时画进画面，也可以在导出窗口里只导出 SRT"), t))
+        .child(field(t!("样式"), looks))
+        .child(field(t!("大小"), sizes))
+        .child(field(t!("位置"), ys))
         .child(
             div()
                 .id("sub-safe")
@@ -2434,8 +2434,8 @@ fn subtitle_pane(app: &AicutApp, st: SubtitleStyle, t: &Theme, cx: &mut Context<
                 .justify_between()
                 .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(12.))
-                .child(div().flex().flex_col().gap(px(4.)).child("显示安全区").child(hint("抖音底部约 20% 是文案和购物车，右侧是点赞评论按钮；字幕和价格贴别放进去", t)))
-                .child(div().px(px(10.)).h(px(26.)).flex().items_center().rounded(px(6.)).bg(if app.ed.safe_area { t.accent } else { t.raised }).text_color(if app.ed.safe_area { gpui::rgb(0xffffff).into() } else { t.text2 }).child(if app.ed.safe_area { "开" } else { "关" }))
+                .child(div().flex().flex_col().gap(px(4.)).child(t!("显示安全区")).child(hint(t!("抖音底部约 20% 是文案和购物车，右侧是点赞评论按钮；字幕和价格贴别放进去"), t)))
+                .child(div().px(px(10.)).h(px(26.)).flex().items_center().rounded(px(6.)).bg(if app.ed.safe_area { t.accent } else { t.raised }).text_color(if app.ed.safe_area { gpui::rgb(0xffffff).into() } else { t.text2 }).child(if app.ed.safe_area { t!("开") } else { t!("关") }))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.ed.safe_area = !this.ed.safe_area;
                     cx.notify();
@@ -2523,7 +2523,7 @@ pub fn crop_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .justify_between()
                 .border_b_1()
                 .border_color(t.pop_line)
-                .child(div().flex().items_baseline().gap(px(10.)).child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("裁剪")).child(hint("拖四角或四边调整，拖中间移动", t)))
+                .child(div().flex().items_baseline().gap(px(10.)).child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t!("裁剪"))).child(hint(t!("拖四角或四边调整，拖中间移动"), t)))
                 .child(div().id("crop-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.close_crop(false, cx)))),
         )
         .child(div().absolute().left(px(CROP_PAD)).top(px(CROP_TOP)).w(px(CROP_W - 2. * CROP_PAD)).h(px(CROP_BOX_H)).rounded(px(6.)).bg(t.stage));
@@ -2584,12 +2584,12 @@ pub fn crop_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
             }
         }
         None => {
-            modal = modal.child(div().absolute().left(px(CROP_PAD)).top(px(CROP_TOP)).w(px(CROP_W - 2. * CROP_PAD)).h(px(CROP_BOX_H)).flex().items_center().justify_center().child(hint("正在取画面…", t)));
+            modal = modal.child(div().absolute().left(px(CROP_PAD)).top(px(CROP_TOP)).w(px(CROP_W - 2. * CROP_PAD)).h(px(CROP_BOX_H)).flex().items_center().justify_center().child(hint(t!("正在取画面…"), t)));
         }
     }
     // shapes, then the buttons
     let own = (e.size.0 > 0 && e.size.1 > 0).then(|| e.size.0 as f64 / e.size.1 as f64);
-    let shapes: Vec<(&'static str, Option<f64>)> = vec![("自由", None), ("原始", own), ("9:16", Some(9. / 16.)), ("16:9", Some(16. / 9.)), ("1:1", Some(1.)), ("4:3", Some(4. / 3.)), ("3:4", Some(3. / 4.))];
+    let shapes: Vec<(&'static str, Option<f64>)> = vec![(t!("自由"), None), (t!("原始"), own), ("9:16", Some(9. / 16.)), ("16:9", Some(16. / 9.)), ("1:1", Some(1.)), ("4:3", Some(4. / 3.)), ("3:4", Some(3. / 4.))];
     let mut chips = div().flex().gap(px(6.));
     for (k, (name, r)) in shapes.into_iter().enumerate() {
         let on = match (e.ratio, r) {
@@ -2634,9 +2634,9 @@ pub fn crop_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(button("crop-reset", "重置", Some("undo"), BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.crop_reset(cx))))
-                    .child(button("crop-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.close_crop(false, cx))))
-                    .child(button("crop-ok", "确定", None, BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.close_crop(true, cx)))),
+                    .child(button("crop-reset", t!("重置"), Some("undo"), BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.crop_reset(cx))))
+                    .child(button("crop-cancel", t!("取消"), None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.close_crop(false, cx))))
+                    .child(button("crop-ok", t!("确定"), None, BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.close_crop(true, cx)))),
             ),
     );
     div()
@@ -2668,8 +2668,8 @@ pub fn cover_dialog(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
             let frame = div().relative().w(px(fw)).h(px(fh)).overflow_hidden().bg(gpui::rgb(0x000000));
             div().size_full().flex().items_center().justify_center().child(framed(frame, app.ed.scrub_frame.clone().unwrap(), &look, (fw, fh))).into_any_element()
         }
-        Some(crate::core::model::Cover::Frame(at)) => div().size_full().flex().items_center().justify_center().child(hint(format!("成片第 {at:.1} 秒的画面（导出时取，带文字）"), t)).into_any_element(),
-        None => div().size_full().flex().items_center().justify_center().child(hint("还没有封面：平台会用视频的第一帧", t)).into_any_element(),
+        Some(crate::core::model::Cover::Frame(at)) => div().size_full().flex().items_center().justify_center().child(hint(t!("成片第 {at} 秒的画面（导出时取，带文字）", at = format!("{at:.1}")), t)).into_any_element(),
+        None => div().size_full().flex().items_center().justify_center().child(hint(t!("还没有封面：平台会用视频的第一帧"), t)).into_any_element(),
     };
     let modal = div()
         .id("cover-dialog")
@@ -2689,7 +2689,7 @@ pub fn cover_dialog(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("封面"))
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t!("封面")))
                 .child(div().id("cover-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.open(crate::app::Overlay::None, cx)))),
         )
         .child(div().h(px(220.)).rounded(px(8.)).bg(t.stage).overflow_hidden().child(preview))
@@ -2698,11 +2698,11 @@ pub fn cover_dialog(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
                 .flex()
                 .flex_wrap()
                 .gap(px(8.))
-                .child(button("cover-frame", &format!("用播放头处的画面（{ph:.1} 秒）"), Some("film"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(move |this, _, _, cx| this.set_cover(Some(crate::core::model::Cover::Frame(ph)), cx))))
-                .child(button("cover-image", "选本地图片…", Some("image"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.pick_cover_image(cx))))
-                .when(cur.is_some(), |d| d.child(button("cover-none", "不设封面", None, BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.set_cover(None, cx))))),
+                .child(button("cover-frame", &t!("用播放头处的画面（{ph} 秒）", ph = format!("{ph:.1}")), Some("film"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(move |this, _, _, cx| this.set_cover(Some(crate::core::model::Cover::Frame(ph)), cx))))
+                .child(button("cover-image", t!("选本地图片…"), Some("image"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.pick_cover_image(cx))))
+                .when(cur.is_some(), |d| d.child(button("cover-none", t!("不设封面"), None, BtnKind::Ghost, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.set_cover(None, cx))))),
         )
-        .child(hint("先把播放头移到想要的画面再点；导出时封面存成「名字_封面.jpg」放在成片旁边，也写进视频文件", t));
+        .child(hint(t!("先把播放头移到想要的画面再点；导出时封面存成「名字_封面.jpg」放在成片旁边，也写进视频文件"), t));
     div()
         .absolute()
         .inset_0()

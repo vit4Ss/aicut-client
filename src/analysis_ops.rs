@@ -145,9 +145,9 @@ impl AicutApp {
     /// 「AI 分析 · 约 N 积分」 on a button, or why it can't run.
     pub fn analyze_label(&self, ids: &[String]) -> String {
         let n = ids.len();
-        let what = if n == 1 { "AI 分析".to_string() } else { format!("AI 分析 {n} 条") };
+        let what = if n == 1 { t!("AI 分析").to_string() } else { t!("AI 分析 {n} 条", n = n) };
         match self.analyze_quote(ids) {
-            Some(c) => format!("{what} · 约 {c} 积分"),
+            Some(c) => t!("{what} · 约 {c} 积分", what = what, c = c),
             None => what,
         }
     }
@@ -156,7 +156,7 @@ impl AicutApp {
     pub fn ask_analyze(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let ids = self.analyzable(&ids);
         if ids.is_empty() {
-            self.notify_user("这些素材已经分析过，或者还在读取中", false, cx);
+            self.notify_user(t!("这些素材已经分析过，或者还在读取中"), false, cx);
             return;
         }
         if !self.ai().is_remote() {
@@ -182,7 +182,7 @@ impl AicutApp {
         }
         self.open(Overlay::None, cx);
         if !ids.is_empty() {
-            self.notify_user(format!("{} 条已加入任务中心，分析完就能按画面搜到", ids.len()), false, cx);
+            self.notify_user(t!("{n} 条已加入任务中心，分析完就能按画面搜到", n = ids.len()), false, cx);
         }
         self.kick_ai_analysis(cx);
     }
@@ -196,13 +196,13 @@ impl AicutApp {
         let item_id = task.item.clone().unwrap_or_default();
         let Some(it) = self.lib.get(&item_id).cloned() else {
             self.edit_task(&task.id, |t| {
-                t.finish(TaskState::Failed("素材已经从素材库删除".into()));
+                t.finish(TaskState::Failed(t!("素材已经从素材库删除").into()));
                 t.refunded = true;
             });
             return self.kick_ai_analysis(cx);
         };
         let (Some(tools), Ai::Remote(remote)) = (self.tools.clone(), self.ai()) else {
-            let why = if self.tools.is_none() { self.tools_error.clone().unwrap_or_else(|| "找不到 FFmpeg".into()) } else { AiError::NotConfigured.to_string() };
+            let why = if self.tools.is_none() { self.tools_error.clone().unwrap_or_else(|| t!("找不到 FFmpeg").into()) } else { AiError::NotConfigured.to_string() };
             self.edit_task(&task.id, |t| {
                 t.finish(TaskState::Failed(why.clone()));
                 t.refunded = true;
@@ -213,7 +213,7 @@ impl AicutApp {
         let tid = task.id.clone();
         self.edit_task(&tid, |t| {
             t.state = TaskState::Running(0.02);
-            t.detail = "准备关键帧和声音".into();
+            t.detail = t!("准备关键帧和声音").into();
         });
         self.lib_update(&item_id, cx, |it| it.ai = AiState::Running(0.02));
         let work = self.store.cache_dir.join("upload").join(&item_id);
@@ -253,7 +253,7 @@ impl AicutApp {
                 let alive = this.update(cx, |app, cx| {
                     if let Some(t) = app.online.tasks.iter_mut().find(|t| t.id == tid) {
                         t.state = TaskState::Running(p);
-                        t.detail = if p < 0.55 { format!("准备关键帧和声音 {}%", (p * 200.) as u32) } else { "上传并分析中…".into() };
+                        t.detail = if p < 0.55 { t!("准备关键帧和声音 {pct}%", pct = (p * 200.) as u32) } else { t!("上传并分析中…").into() };
                     }
                     if let Some(i) = app.lib.lib.as_mut().and_then(|l| l.items.iter_mut().find(|i| i.id() == item_id)) {
                         i.ai = AiState::Running(p);
@@ -294,7 +294,7 @@ impl AicutApp {
                         app.edit_task(&tid, |t| {
                             t.finish(TaskState::Done);
                             t.credits_used = used;
-                            t.detail = if timeline { format!("AI 切成了 {n} 段") } else { format!("分析了 {n} 个片段") };
+                            t.detail = if timeline { t!("AI 切成了 {n} 段", n = n) } else { t!("分析了 {n} 个片段", n = n) };
                         });
                     }
                     Err(e) => {
@@ -304,12 +304,12 @@ impl AicutApp {
                             t.refunded = true;
                         });
                         let title = app.lib.get(&item_id).map(|i| i.title().to_string()).unwrap_or_default();
-                        app.notify_tasks(format!("「{title}」AI 分析没有成功：{e}"), true, cx);
+                        app.notify_tasks(t!("「{title}」AI 分析没有成功：{e}", title = title, e = e), true, cx);
                     }
                 }
                 app.refresh_account(cx);
                 if !app.online.tasks.iter().any(|t| t.kind == TaskKind::Analyze && t.state.active()) {
-                    app.notify_tasks("AI 分析完成，现在可以按画面搜索了", false, cx);
+                    app.notify_tasks(t!("AI 分析完成，现在可以按画面搜索了"), false, cx);
                 }
                 app.kick_ai_analysis(cx);
             })
@@ -428,7 +428,7 @@ impl AicutApp {
                 let name = self.project.as_ref().map(|p| p.name.clone()).unwrap_or_default();
                 self.edit_project(cx, |p| p.extracts.extend(xs));
                 self.refresh_projects();
-                self.notify_user(format!("已提取 {n} 段到「{name}」"), false, cx);
+                self.notify_user(t!("已提取 {n} 段到「{name}」", n = n, name = name), false, cx);
             }
             Some(pid) => {
                 self.add_to_other_project(&pid, &items, cx);
@@ -438,8 +438,8 @@ impl AicutApp {
                 p.extracts.extend(xs);
                 p.modified = chrono::Local::now();
                 match self.store.save_project(&p) {
-                    Ok(()) => self.notify_user(format!("已提取 {n} 段到「{}」", p.name), false, cx),
-                    Err(e) => self.notify_user(format!("保存项目失败：{e:#}"), true, cx),
+                    Ok(()) => self.notify_user(t!("已提取 {n} 段到「{name}」", n = n, name = p.name), false, cx),
+                    Err(e) => self.notify_user(t!("保存项目失败：{e}", e = format!("{e:#}")), true, cx),
                 }
                 self.refresh_projects();
             }
@@ -454,7 +454,7 @@ impl AicutApp {
             return;
         }
         let Some(tools) = self.tools.clone() else {
-            let msg = self.tools_error.clone().unwrap_or_else(|| "找不到 FFmpeg".into());
+            let msg = self.tools_error.clone().unwrap_or_else(|| t!("找不到 FFmpeg").into());
             return self.notify_user(msg, true, cx);
         };
         let jobs: Vec<(PathBuf, f64, f64, u32, bool, String)> = hits
@@ -465,11 +465,11 @@ impl AicutApp {
                 Some((it.asset.path.clone(), h.start, h.end, it.asset.width.max(320), it.asset.has_audio, stem))
             })
             .collect();
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("导出到这个文件夹".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t!("导出到这个文件夹").into()) });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(dirs))) = rx.await else { return };
             let Some(dir) = dirs.into_iter().next() else { return };
-            this.update(cx, |app, cx| app.notify_user(format!("正在导出 {} 段…", jobs.len()), false, cx)).ok();
+            this.update(cx, |app, cx| app.notify_user(t!("正在导出 {n} 段…", n = jobs.len()), false, cx)).ok();
             let task = cx.background_executor().spawn(async move {
                 let mut ok = 0;
                 let mut err = None;
@@ -485,8 +485,8 @@ impl AicutApp {
             let (ok, err, dir) = task.await;
             this.update(cx, |app, cx| {
                 match err {
-                    None => app.notify_user(format!("已导出 {ok} 段到 {}", dir.display()), false, cx),
-                    Some(e) => app.notify_user(format!("导出了 {ok} 段，有的没成功：{e}"), true, cx),
+                    None => app.notify_user(t!("已导出 {ok} 段到 {dir}", ok = ok, dir = dir.display()), false, cx),
+                    Some(e) => app.notify_user(t!("导出了 {ok} 段，有的没成功：{e}", ok = ok, e = e), true, cx),
                 }
                 if ok > 0 {
                     cx.open_with_system(&dir);

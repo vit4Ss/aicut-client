@@ -14,6 +14,18 @@ fn generic(label: &str) -> bool {
     label == "整条素材" || label.strip_prefix("片段 ").is_some_and(|n| n.trim().parse::<u32>().is_ok())
 }
 
+/// A segment's name on screen: the generic names stay Chinese in the data (`generic` reads them back) and are
+/// shown in the current language.
+pub fn shown_label(label: &str) -> String {
+    if label == "整条素材" {
+        return t!("整条素材").to_string();
+    }
+    match label.strip_prefix("片段 ").and_then(|n| n.trim().parse::<u32>().ok()) {
+        Some(n) => format!("{} {n}", t!("片段")),
+        None => label.to_string(),
+    }
+}
+
 pub fn renumber(segs: &mut [Segment]) {
     if segs.len() == 1 && generic(&segs[0].label) {
         segs[0].label = "整条素材".into();

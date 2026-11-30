@@ -77,8 +77,8 @@ unsafe impl Send for Decoder {}
 impl Decoder {
     pub fn open(path: &Path) -> Result<Self> {
         init();
-        let input = ff::format::input(path).with_context(|| format!("打不开 {}", path.display()))?;
-        let st = input.streams().best(ff::media::Type::Video).ok_or_else(|| anyhow!("{} 里没有画面", path.display()))?;
+        let input = ff::format::input(path).with_context(|| t!("打不开 {path}", path = path.display()))?;
+        let st = input.streams().best(ff::media::Type::Video).ok_or_else(|| anyhow!(t!("{path} 里没有画面", path = path.display())))?;
         let stream = st.index();
         let tb = st.time_base();
         let time_base = if tb.denominator() != 0 { tb.numerator() as f64 / tb.denominator() as f64 } else { 1. / 90_000. };
@@ -164,7 +164,7 @@ impl Decoder {
                 self.eof = true;
             }
         }
-        let Some((f, ft)) = best else { bail!("{} 在 {t:.2} 秒取不到画面", self.path.display()) };
+        let Some((f, ft)) = best else { bail!(t!("{path} 在 {t} 秒取不到画面", path = self.path.display(), t = format!("{t:.2}"))) };
         let out = self.convert(&f, ft, long_side);
         self.held = Some((f, ft));
         out
@@ -173,7 +173,7 @@ impl Decoder {
     fn convert(&mut self, f: &ff::frame::Video, time: f64, long_side: u32) -> Result<Frame> {
         let (sw, sh, fmt) = (f.width(), f.height(), f.format());
         if sw == 0 || sh == 0 {
-            bail!("空画面");
+            bail!(t!("空画面"));
         }
         // scale before rotating: the long side is the same either way
         let k = (long_side as f64 / sw.max(sh) as f64).min(1.);

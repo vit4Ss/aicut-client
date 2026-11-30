@@ -72,15 +72,17 @@ fn not_connected(t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .gap(px(10.))
         .text_size(px(13.))
         .child(icon("alert", 16., t.amber))
-        .child(div().flex_1().text_color(t.text2).child("链接导入和关键词搜索要通过 AICut 后端，还没有连接。"))
-        .child(div().id("go-settings").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("去设置").on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::Ai), cx))))
+        .child(div().flex_1().text_color(t.text2).child(t!("链接导入和关键词搜索要通过 AICut 后端，还没有连接。")))
+        .child(div().id("go-settings").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child(t!("去设置")).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::Ai), cx))))
 }
 
+/// Likes and plays: 1.5万 in Chinese, 15K / 1.2M in English.
 fn fmt_count(n: i64) -> String {
-    if n >= 10_000 {
-        format!("{:.1}万", n as f64 / 10_000.)
-    } else {
-        n.to_string()
+    match crate::i18n::current() {
+        crate::i18n::Lang::Zh if n >= 10_000 => format!("{:.1}万", n as f64 / 10_000.),
+        crate::i18n::Lang::En if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1_000_000.),
+        crate::i18n::Lang::En if n >= 1_000 => format!("{:.1}K", n as f64 / 1_000.),
+        _ => n.to_string(),
     }
 }
 
@@ -94,14 +96,14 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
         body = body.child(not_connected(t, cx));
     }
     body = body
-        .child(hint("可以一次粘贴多条分享文本，最多 50 条，程序自己找出链接", t))
+        .child(hint(t!("可以一次粘贴多条分享文本，最多 50 条，程序自己找出链接"), t))
         .child(input_box(&app.inputs().link_text, 44., window, cx, t));
     if let Some(e) = &m.error {
         body = body.child(div().text_size(px(12.)).text_color(t.amber).child(e.clone()));
     }
     let ok = m.rows.iter().filter(|r| app.link_row_block(r).is_none()).count();
     if m.resolving {
-        body = body.child(div().flex().items_center().gap(px(8.)).text_size(px(13.)).text_color(t.text2).child(icon("loader", 14., t.text3)).child("正在读取作品信息…"));
+        body = body.child(div().flex().items_center().gap(px(8.)).text_size(px(13.)).text_color(t.text2).child(icon("loader", 14., t.text3)).child(t!("正在读取作品信息…")));
     } else if !m.rows.is_empty() {
         let left = app.online.pricing.as_ref().and_then(|p| p.item("link_resolve")).and_then(|i| i.free_left);
         body = body.child(
@@ -110,8 +112,8 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .items_center()
                 .justify_between()
                 .text_size(px(13.))
-                .child(div().font_weight(FontWeight::MEDIUM).child(format!("识别到 {} 条 · {ok} 条可以导入", m.rows.len())))
-                .when_some(left, |d, n| d.child(hint(format!("读取作品信息免费，今天还能读 {n} 条"), t))),
+                .child(div().font_weight(FontWeight::MEDIUM).child(t!("识别到 {n} 条 · {ok} 条可以导入", n = m.rows.len(), ok = ok)))
+                .when_some(left, |d, n| d.child(hint(t!("读取作品信息免费，今天还能读 {n} 条", n = n), t))),
         );
         let mut list = div().id("link-rows").max_h(px(300.)).overflow_y_scroll().flex().flex_col();
         for (i, r) in m.rows.iter().enumerate() {
@@ -126,7 +128,7 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 None => div().w(px(36.)).h(px(56.)).flex_none().rounded(px(5.)).bg(t.raised2).flex().items_center().justify_center().child(icon(if r.ok { "film" } else { "link" }, 14., t.text3)),
             };
             let state = match &block {
-                None => div().flex().items_center().gap(px(4.)).text_color(t.green).child(icon("check_circle", 13., t.green)).child("可以导入"),
+                None => div().flex().items_center().gap(px(4.)).text_color(t.green).child(icon("check_circle", 13., t.green)).child(t!("可以导入")),
                 Some(why) if r.ok => div().text_color(t.text3).child(why.clone()),
                 Some(why) => div().flex().items_center().gap(px(4.)).text_color(t.amber).child(icon("alert", 13., t.amber)).child(why.clone()),
             };
@@ -147,7 +149,7 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
         body = body.child(list);
     }
     // options
-    let orig_price = app.price_of("original_quality").map(|p| format!("每条 {} 积分", p.round() as i64)).unwrap_or_else(|| "按条收积分".into());
+    let orig_price = app.price_of("original_quality").map(|p| t!("每条 {c} 积分", c = p.round() as i64)).unwrap_or_else(|| t!("按条收积分").into());
     let opt = |id: &'static str, on: bool, title: &'static str, sub: String| {
         div().id(id).flex().items_center().gap(px(8.)).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(radio(on, t)).child(div().text_size(px(13.)).child(title)).child(hint(sub, t))
     };
@@ -157,12 +159,12 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .flex()
                 .items_center()
                 .gap(px(18.))
-                .child(div().w(px(40.)).text_size(px(12.)).text_color(t.text3).child("画质"))
-                .child(opt("q-default", !m.original, "默认画质", "通常是 1080p，和 App 里一样".into()).on_click(cx.listener(|this, _, _, cx| {
+                .child(div().w(px(40.)).text_size(px(12.)).text_color(t.text3).child(t!("画质")))
+                .child(opt("q-default", !m.original, t!("默认画质"), t!("通常是 1080p，和 App 里一样").into()).on_click(cx.listener(|this, _, _, cx| {
                     this.online.link.original = false;
                     cx.notify();
                 })))
-                .child(opt("q-orig", m.original, "原画质", orig_price).on_click(cx.listener(|this, _, _, cx| {
+                .child(opt("q-orig", m.original, t!("原画质"), orig_price).on_click(cx.listener(|this, _, _, cx| {
                     this.online.link.original = true;
                     cx.notify();
                 }))),
@@ -172,12 +174,12 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .flex()
                 .items_center()
                 .gap(px(18.))
-                .child(div().w(px(40.)).text_size(px(12.)).text_color(t.text3).child("授权"))
-                .child(opt("l-unconfirmed", !m.mine, "未确认", "都可以分析和剪辑，导出前再确认".into()).on_click(cx.listener(|this, _, _, cx| {
+                .child(div().w(px(40.)).text_size(px(12.)).text_color(t.text3).child(t!("授权")))
+                .child(opt("l-unconfirmed", !m.mine, t!("未确认"), t!("都可以分析和剪辑，导出前再确认").into()).on_click(cx.listener(|this, _, _, cx| {
                     this.online.link.mine = false;
                     cx.notify();
                 })))
-                .child(opt("l-mine", m.mine, "都是我自己的作品", String::new()).on_click(cx.listener(|this, _, _, cx| {
+                .child(opt("l-mine", m.mine, t!("都是我自己的作品"), String::new()).on_click(cx.listener(|this, _, _, cx| {
                     this.online.link.mine = true;
                     cx.notify();
                 }))),
@@ -192,7 +194,7 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(13.))
                 .child(checkbox(m.into_project, 16., t))
-                .child(format!("同时加入当前项目「{}」", p.name))
+                .child(t!("同时加入当前项目「{name}」", name = p.name))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.online.link.into_project = !this.online.link.into_project;
                     cx.notify();
@@ -204,10 +206,10 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
         .flex()
         .items_center()
         .gap(px(10.))
-        .child(div().flex_1().child(hint("视频下载到本地，进度见任务中心", t)))
-        .child(button("link-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
+        .child(div().flex_1().child(hint(t!("视频下载到本地，进度见任务中心"), t)))
+        .child(button("link-cancel", t!("取消"), None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
         .child(
-            button("link-import", if ok > 0 { format!("导入 {ok} 条") } else { "导入".into() }, None, BtnKind::Primary, BtnSize::Md, t)
+            button("link-import", if ok > 0 { t!("导入 {ok} 条", ok = ok) } else { t!("导入").into() }, None, BtnKind::Primary, BtnSize::Md, t)
                 .when(ok == 0, |b| b.opacity(0.5))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if ok > 0 {
@@ -215,7 +217,7 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                     }
                 })),
         );
-    dialog("link-dialog", "从抖音链接导入", 720., body, foot, t, cx)
+    dialog("link-dialog", t!("从抖音链接导入"), 720., body, foot, t, cx)
 }
 
 // ---------------------------------------------------------------- 关键词搜索
@@ -252,7 +254,7 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
     let f = &app.online.find;
     let remote = app.ai().is_remote();
     let mut tabs = div().flex().gap(px(6.));
-    for (i, (stock, name)) in [(false, "抖音"), (true, "正版素材库")].into_iter().enumerate() {
+    for (i, (stock, name)) in [(false, t!("抖音")), (true, t!("正版素材库"))].into_iter().enumerate() {
         let on = f.stock == stock;
         tabs = tabs.child(
             div()
@@ -279,13 +281,13 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
             .flex()
             .gap(px(10.))
             .child(input_box(&app.inputs().find_query, 40., window, cx, t).flex_1())
-            .child(button("find-go", if f.searching { "搜索中…" } else { "搜索" }, Some("search"), BtnKind::Primary, BtnSize::Md, t).h(px(40.)).on_click(cx.listener(|this, _, _, cx| this.run_find(false, cx)))),
+            .child(button("find-go", if f.searching { t!("搜索中…") } else { t!("搜索") }, Some("search"), BtnKind::Primary, BtnSize::Md, t).h(px(40.)).on_click(cx.listener(|this, _, _, cx| this.run_find(false, cx)))),
     );
     if f.stock {
         body = body
-            .child(chip_row("横竖屏", &[("", "不限"), ("portrait", "竖屏"), ("landscape", "横屏"), ("square", "方形")], f.orientation, t, cx, |a, v| a.online.find.orientation = v))
-            .child(chip_row("时长", &[("", "不限"), ("0-15", "15 秒内"), ("15-60", "15–60 秒"), ("60-120", "1–2 分钟")], f.duration, t, cx, |a, v| a.online.find.duration = v))
-            .child(hint("Pexels 正版素材，可以商用，不用署名；导入后授权记为「可商用」", t));
+            .child(chip_row(t!("横竖屏"), &[("", t!("不限")), ("portrait", t!("竖屏")), ("landscape", t!("横屏")), ("square", t!("方形"))], f.orientation, t, cx, |a, v| a.online.find.orientation = v))
+            .child(chip_row(t!("时长"), &[("", t!("不限")), ("0-15", t!("15 秒内")), ("15-60", t!("15–60 秒")), ("60-120", t!("1–2 分钟"))], f.duration, t, cx, |a, v| a.online.find.duration = v))
+            .child(hint(t!("Pexels 正版素材，可以商用，不用署名；导入后授权记为「可商用」"), t));
     } else {
         let days = match f.days {
             1 => "1",
@@ -294,9 +296,9 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
             _ => "",
         };
         body = body
-            .child(chip_row("发布时间", &[("", "不限"), ("1", "一天内"), ("7", "一周内"), ("30", "一个月内")], days, t, cx, |a, v| a.online.find.days = v.parse().unwrap_or(0)))
-            .child(chip_row("类型", &[("", "综合"), ("low_fans", "低粉爆款"), ("high_likes", "高点赞率"), ("high_completion", "高完播率")], f.label, t, cx, |a, v| a.online.find.label = v))
-            .child(chip_row("时长", &[("", "不限"), ("0-15", "15 秒内"), ("15-60", "15–60 秒"), ("60-120", "1–2 分钟")], f.duration, t, cx, |a, v| a.online.find.duration = v));
+            .child(chip_row(t!("发布时间"), &[("", t!("不限")), ("1", t!("一天内")), ("7", t!("一周内")), ("30", t!("一个月内"))], days, t, cx, |a, v| a.online.find.days = v.parse().unwrap_or(0)))
+            .child(chip_row(t!("类型"), &[("", t!("综合")), ("low_fans", t!("低粉爆款")), ("high_likes", t!("高点赞率")), ("high_completion", t!("高完播率"))], f.label, t, cx, |a, v| a.online.find.label = v))
+            .child(chip_row(t!("时长"), &[("", t!("不限")), ("0-15", t!("15 秒内")), ("15-60", t!("15–60 秒")), ("60-120", t!("1–2 分钟"))], f.duration, t, cx, |a, v| a.online.find.duration = v));
     }
     if let Some(e) = &f.error {
         body = body.child(div().text_size(px(12.)).text_color(t.amber).child(e.clone()));
@@ -314,7 +316,7 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
         }
         cover = cover.child(badge(crate::core::model::fmt_duration(v.duration)).absolute().bottom(px(6.)).right(px(6.)));
         if have {
-            cover = cover.child(badge("已在素材库").absolute().top(px(6.)).left(px(6.)));
+            cover = cover.child(badge(t!("已在素材库")).absolute().top(px(6.)).left(px(6.)));
         } else {
             cover = cover.child(div().absolute().top(px(6.)).right(px(6.)).child(checkbox(picked, 18., t)));
         }
@@ -322,10 +324,10 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
             cover = cover.child(tag(tg.clone(), gpui::rgb(0xffffff), gpui::rgba(0xe0503ce6)).absolute().bottom(px(6.)).left(px(6.)));
         }
         let meta = if f.stock {
-            v.license.as_ref().map(|l| l.name.clone()).unwrap_or_else(|| "可商用".into())
+            v.license.as_ref().map(|l| l.name.clone()).unwrap_or_else(|| t!("可商用").into())
         } else {
             let s = v.stats.clone().unwrap_or_default();
-            format!("@{} · {} 赞", v.author.name, fmt_count(s.likes))
+            t!("@{author} · {likes} 赞", author = v.author.name, likes = fmt_count(s.likes))
         };
         let id = v.id.clone();
         grid = grid.child(
@@ -343,19 +345,19 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                     }
                 }))
                 .child(cover.border_2().border_color(if picked { t.accent } else { gpui::transparent_black().into() }))
-                .child(div().text_size(px(12.)).line_clamp(2).child(if v.title.is_empty() { "（无标题）".to_string() } else { v.title.clone() }))
+                .child(div().text_size(px(12.)).line_clamp(2).child(if v.title.is_empty() { t!("（无标题）").to_string() } else { v.title.clone() }))
                 .child(div().text_size(px(12.)).text_color(t.text3).truncate().child(meta)),
         );
     }
     let mut results = div().id("find-results").h(px(360.)).overflow_y_scroll().child(grid);
     if f.items.is_empty() && !f.searching {
-        results = results.child(div().pt(px(120.)).flex().justify_center().child(hint(if f.query.is_empty() { "输入关键词，比如：露营咖啡" } else { "没有搜到，换个关键词试试" }, t)));
+        results = results.child(div().pt(px(120.)).flex().justify_center().child(hint(if f.query.is_empty() { t!("输入关键词，比如：露营咖啡") } else { t!("没有搜到，换个关键词试试") }, t)));
     }
     if f.searching && f.items.is_empty() {
-        results = results.child(div().pt(px(120.)).flex().justify_center().child(hint("正在搜索…", t)));
+        results = results.child(div().pt(px(120.)).flex().justify_center().child(hint(t!("正在搜索…"), t)));
     }
     if f.next_page.is_some() && !f.items.is_empty() {
-        results = results.child(div().py(px(12.)).flex().justify_center().child(button("find-more", if f.searching { "加载中…" } else { "加载更多" }, None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.run_find(true, cx)))));
+        results = results.child(div().py(px(12.)).flex().justify_center().child(button("find-more", if f.searching { t!("加载中…") } else { t!("加载更多") }, None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.run_find(true, cx)))));
     }
     body = body.child(results);
     let n = f.picked.iter().filter(|id| f.items.iter().any(|v| &v.id == *id && !app.find_have(v))).count();
@@ -370,7 +372,7 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                 .cursor_pointer().hover_fx(6., t.hover_tint)
                 .text_size(px(13.))
                 .child(checkbox(f.into_project, 16., t))
-                .child(format!("同时加入「{}」", p.name))
+                .child(t!("同时加入「{name}」", name = p.name))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.online.find.into_project = !this.online.find.into_project;
                     cx.notify();
@@ -378,10 +380,10 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
         );
     }
     foot = foot
-        .child(div().flex_1().child(hint(if f.stock { "" } else { "抖音作品授权记为「未确认」，导出前再确认" }, t)))
-        .child(button("find-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
+        .child(div().flex_1().child(hint(if f.stock { "" } else { t!("抖音作品授权记为「未确认」，导出前再确认") }, t)))
+        .child(button("find-cancel", t!("取消"), None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
         .child(
-            button("find-import", if n > 0 { format!("加入素材库（{n} 条）") } else { "加入素材库".into() }, None, BtnKind::Primary, BtnSize::Md, t)
+            button("find-import", if n > 0 { t!("加入素材库（{n} 条）", n = n) } else { t!("加入素材库").into() }, None, BtnKind::Primary, BtnSize::Md, t)
                 .when(n == 0, |b| b.opacity(0.5))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if n > 0 {
@@ -389,7 +391,7 @@ pub fn find_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
                     }
                 })),
         );
-    dialog("find-dialog", "关键词搜索", 960., body, foot, t, cx)
+    dialog("find-dialog", t!("关键词搜索"), 960., body, foot, t, cx)
 }
 
 // ---------------------------------------------------------------- AI 分析 confirmation
@@ -411,8 +413,8 @@ pub fn analyze_dialog(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                 .border_color(t.pop_line)
                 .text_size(px(13.))
                 .child(div().flex_1().min_w_0().truncate().child(it.title().to_string()))
-                .child(hint(format!("{} · {} 段", crate::core::model::fmt_duration(it.asset.duration), it.asset.segments.len()), t))
-                .child(div().w(px(70.)).flex().justify_end().text_color(t.text2).child(app.analyze_price(id).map(|c| format!("{c} 积分")).unwrap_or_else(|| "—".into()))),
+                .child(hint(t!("{dur} · {n} 段", dur = crate::core::model::fmt_duration(it.asset.duration), n = it.asset.segments.len()), t))
+                .child(div().w(px(70.)).flex().justify_end().text_color(t.text2).child(app.analyze_price(id).map(|c| t!("{c} 积分", c = c)).unwrap_or_else(|| "—".into()))),
         );
     }
     let balance = app.online.account.as_ref().map(|a| a.credits);
@@ -421,7 +423,7 @@ pub fn analyze_dialog(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(div().text_size(px(13.)).text_color(t.text2).child("分析后，每个片段都有画面描述、标签和口播文字，就能按「杯口冒热气的特写」这样的话搜到。结果存在素材库里，所有项目都能用，不用重复分析。"))
+        .child(div().text_size(px(13.)).text_color(t.text2).child(t!("分析后，每个片段都有画面描述、标签和口播文字，就能按「杯口冒热气的特写」这样的话搜到。结果存在素材库里，所有项目都能用，不用重复分析。")))
         .child(list)
         .child(
             div()
@@ -430,23 +432,23 @@ pub fn analyze_dialog(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                 .justify_between()
                 .text_size(px(13.))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(match total {
-                    Some(c) => format!("共 {} 条 · 预计 {c} 积分", ids.len()),
-                    None => format!("共 {} 条 · 价格读取中…", ids.len()),
+                    Some(c) => t!("共 {n} 条 · 预计 {c} 积分", n = ids.len(), c = c),
+                    None => t!("共 {n} 条 · 价格读取中…", n = ids.len()),
                 }))
-                .when_some(balance, |d, b| d.child(hint(format!("余额 {} 积分", group_digits(b)), t))),
+                .when_some(balance, |d, b| d.child(hint(t!("余额 {b} 积分", b = group_digits(b)), t))),
         )
-        .child(hint("只上传关键帧和压缩后的声音，不上传整条视频。失败自动退回积分。", t));
+        .child(hint(t!("只上传关键帧和压缩后的声音，不上传整条视频。失败自动退回积分。"), t));
     if short {
-        body = body.child(div().text_size(px(12.)).text_color(t.amber).child("积分不够，先少选几条，或者充值后再分析"));
+        body = body.child(div().text_size(px(12.)).text_color(t.amber).child(t!("积分不够，先少选几条，或者充值后再分析")));
     }
     let foot = div()
         .flex_1()
         .flex()
         .justify_end()
         .gap(px(10.))
-        .child(button("an-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
+        .child(button("an-cancel", t!("取消"), None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
         .child(
-            button("an-go", match total { Some(c) => format!("确认分析 · {c} 积分"), None => "确认分析".into() }, Some("sparkles"), BtnKind::Primary, BtnSize::Md, t)
+            button("an-go", match total { Some(c) => t!("确认分析 · {c} 积分", c = c), None => t!("确认分析").into() }, Some("sparkles"), BtnKind::Primary, BtnSize::Md, t)
                 .when(short, |b| b.opacity(0.5))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !short {
@@ -454,7 +456,7 @@ pub fn analyze_dialog(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                     }
                 })),
         );
-    dialog("analyze-dialog", "AI 分析素材", 560., body, foot, t, cx)
+    dialog("analyze-dialog", t!("AI 分析素材"), 560., body, foot, t, cx)
 }
 
 // ---------------------------------------------------------------- 任务中心
@@ -463,7 +465,7 @@ pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
     let st = &app.online;
     let running = st.tasks.iter().filter(|x| x.state.active()).count();
     let failed = st.tasks.iter().filter(|x| matches!(x.state, TaskState::Failed(_))).count();
-    let tabs = [("全部".to_string(), 0), (format!("进行中 {running}"), 1), ("已完成".into(), 2), (format!("失败 {failed}"), 3)];
+    let tabs = [(t!("全部").to_string(), 0), (t!("进行中 {running}", running = running), 1), (t!("已完成").into(), 2), (t!("失败 {failed}", failed = failed), 3)];
     let mut tabbar = div().flex().gap(px(6.)).px(px(18.)).pb(px(12.));
     for (label, i) in tabs {
         let on = st.task_tab == i;
@@ -501,12 +503,12 @@ pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
         let (state_text, color): (String, gpui::Rgba) = match &x.state {
             TaskState::Queued => {
                 let pos = st.tasks.iter().rev().filter(|y| y.kind == x.kind && y.state == TaskState::Queued).position(|y| y.id == x.id).unwrap_or(0) + 1;
-                (format!("排队第 {pos}"), t.text3)
+                (t!("排队第 {pos}", pos = pos), t.text3)
             }
-            TaskState::Running(_) => (if x.detail.is_empty() { "进行中".into() } else { x.detail.clone() }, t.text2),
-            TaskState::Done => (if x.detail.is_empty() { "完成".into() } else { format!("完成 · {}", x.detail) }, t.green),
-            TaskState::Failed(e) => (format!("失败：{e}"), t.amber),
-            TaskState::Canceled => ("已取消".into(), t.text3),
+            TaskState::Running(_) => (if x.detail.is_empty() { t!("进行中").into() } else { x.detail.clone() }, t.text2),
+            TaskState::Done => (if x.detail.is_empty() { t!("完成").into() } else { t!("完成 · {detail}", detail = x.detail) }, t.green),
+            TaskState::Failed(e) => (t!("失败：{e}", e = e), t.amber),
+            TaskState::Canceled => (t!("已取消").into(), t.text3),
         };
         let mut info = div()
             .flex_1()
@@ -520,25 +522,25 @@ pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
             info = info.child(div().h(px(3.)).rounded(px(2.)).bg(t.raised2).child(div().h_full().w(relative(p.max(0.02))).rounded(px(2.)).bg(t.accent)));
         }
         let credits = if x.credits_used > 0 {
-            format!("用了 {} 积分", x.credits_used)
+            t!("用了 {c} 积分", c = x.credits_used)
         } else if x.refunded && x.credits_est > 0 {
-            format!("{} 积分已退回", x.credits_est)
+            t!("{c} 积分已退回", c = x.credits_est)
         } else if x.credits_est > 0 {
-            format!("预计 {} 积分", x.credits_est)
+            t!("预计 {c} 积分", c = x.credits_est)
         } else {
             String::new()
         };
         let id = x.id.clone();
         let action: Option<gpui::Stateful<Div>> = match &x.state {
-            TaskState::Queued | TaskState::Running(_) => Some(div().id(SharedString::from(format!("tc-{id}"))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("取消").on_click(cx.listener({
+            TaskState::Queued | TaskState::Running(_) => Some(div().id(SharedString::from(format!("tc-{id}"))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child(t!("取消")).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.cancel_task(&id, cx)
             }))),
-            TaskState::Failed(_) | TaskState::Canceled => Some(div().id(SharedString::from(format!("tr-{id}"))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("重试").on_click(cx.listener({
+            TaskState::Failed(_) | TaskState::Canceled => Some(div().id(SharedString::from(format!("tr-{id}"))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child(t!("重试")).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.retry_task(&id, cx)
             }))),
-            TaskState::Done if x.item.is_some() => Some(div().id(SharedString::from(format!("tv-{id}"))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child("查看").on_click(cx.listener({
+            TaskState::Done if x.item.is_some() => Some(div().id(SharedString::from(format!("tv-{id}"))).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_color(t.accent).child(t!("查看")).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.show_task_item(&id, cx)
             }))),
@@ -568,7 +570,7 @@ pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
         );
     }
     if shown.is_empty() {
-        list = list.child(div().pt(px(80.)).flex().justify_center().child(hint("没有任务", t)));
+        list = list.child(div().pt(px(80.)).flex().justify_center().child(hint(t!("没有任务"), t)));
     }
     let panel = div()
         .id("tasks-drawer")
@@ -598,13 +600,13 @@ pub fn tasks_drawer(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("任务中心"))
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t!("任务中心")))
                 .child(div().id("tasks-close").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx)))),
         )
         .child(tabbar)
         .child(div().h(px(1.)).bg(t.pop_line))
         .child(list)
-        .child(div().flex_none().px(px(18.)).py(px(12.)).border_t_1().border_color(t.pop_line).child(hint("只保留最近 7 天 · 关掉软件，下次打开接着下", t)));
+        .child(div().flex_none().px(px(18.)).py(px(12.)).border_t_1().border_color(t.pop_line).child(hint(t!("只保留最近 7 天 · 关掉软件，下次打开接着下"), t)));
     div().absolute().inset_0().child(panel)
 }
 
@@ -633,7 +635,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
             this.open(next, cx)
         }))
         .child(icon("list", 15., t.text2))
-        .child("任务中心");
+        .child(t!("任务中心"));
     if n > 0 {
         tasks = tasks.child(div().min_w(px(18.)).h(px(18.)).px(px(5.)).rounded(px(9.)).bg(t.accent).text_color(t.on_accent).text_size(px(11.)).flex().items_center().justify_center().child(n.to_string()));
     }
@@ -658,7 +660,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::About), cx)))
                     .child(icon("download", 15., t.accent))
-                    .child(format!("新版本 {} · 重启安装", o.version)),
+                    .child(t!("新版本 {version} · 重启安装", version = o.version)),
             );
         }
         crate::update_ops::UpStatus::Available(o) if !app.settings.update.auto => {
@@ -679,7 +681,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(crate::app::SettingsCat::About), cx)))
                     .child(icon("download", 15., t.text2))
-                    .child(format!("有新版本 {}", o.version)),
+                    .child(t!("有新版本 {version}", version = o.version)),
             );
         }
         _ => {}
@@ -695,7 +697,7 @@ pub fn titlebar_items(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
                 .text_size(px(13.))
                 .text_color(t.text2)
                 .child(icon("sparkles", 14., t.text2))
-                .child(format!("{} 积分", group_digits(a.credits))),
+                .child(t!("{c} 积分", c = group_digits(a.credits))),
         );
     }
     let _ = soft;

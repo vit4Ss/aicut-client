@@ -80,7 +80,7 @@ fn candidates() -> Vec<std::path::PathBuf> {
 }
 
 fn load() -> Result<Api> {
-    let mut last = anyhow!("找不到 libmpv");
+    let mut last = anyhow!(t!("找不到 libmpv"));
     for path in candidates() {
         // SAFETY: loading a shared library runs its initialisers; libmpv's are well behaved
         let lib = match unsafe { libloading::Library::new(&path) } {
@@ -211,7 +211,7 @@ impl Mpv {
     /// Open `path` at `start` (paused: ready to play at once, its first frame rendered). Waits for libmpv to
     /// start up — call it off the UI thread.
     pub fn open(path: &Path, start: f64, size: (u32, u32), paused: bool) -> Result<Mpv> {
-        let api = api().ok_or_else(|| anyhow!("libmpv 不可用"))?;
+        let api = api().ok_or_else(|| anyhow!(t!("libmpv 不可用")))?;
         let (tx, rx) = channel();
         let wake = Arc::new(Wake::default());
         let shared = Arc::new(Shared::default());
@@ -231,7 +231,7 @@ impl Mpv {
         match ready_rx.recv_timeout(Duration::from_secs(10)) {
             Ok(Ok(())) => Ok(Mpv { tx, wake, shared, thread: Some(thread) }),
             Ok(Err(e)) => Err(e),
-            Err(_) => bail!("libmpv 没有响应"),
+            Err(_) => bail!(t!("libmpv 没有响应")),
         }
     }
 
@@ -295,7 +295,7 @@ fn run(api: &Api, path: &Path, start: f64, size: (u32, u32), paused: bool, rx: R
     unsafe {
         let mpv = (api.create)();
         if mpv.is_null() {
-            bail!("mpv_create 失败");
+            bail!(t!("mpv_create 失败"));
         }
         let opt = |k: &str, v: &str| (api.set_option_string)(mpv, c(k).as_ptr(), c(v).as_ptr());
         for (k, v) in [

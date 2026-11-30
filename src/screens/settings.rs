@@ -7,14 +7,16 @@ use crate::theme::{Theme, ThemeMode};
 use crate::ui::HoverFx as _;
 use crate::ui::{button, hint, icon, BtnKind, BtnSize};
 
-const CATS: [(SettingsCat, &str, &str); 6] = [
-    (SettingsCat::General, "cpu", "常规"),
-    (SettingsCat::Library, "folder_open", "素材库"),
-    (SettingsCat::Export, "download", "导出"),
-    (SettingsCat::Ai, "sparkles", "AI 与云端"),
-    (SettingsCat::Keys, "type", "快捷键"),
-    (SettingsCat::About, "info", "关于 AICut"),
-];
+fn cats() -> [(SettingsCat, &'static str, &'static str); 6] {
+    [
+        (SettingsCat::General, "cpu", t!("常规")),
+        (SettingsCat::Library, "folder_open", t!("素材库")),
+        (SettingsCat::Export, "download", t!("导出")),
+        (SettingsCat::Ai, "sparkles", t!("AI 与云端")),
+        (SettingsCat::Keys, "type", t!("快捷键")),
+        (SettingsCat::About, "info", t!("关于 AICut")),
+    ]
+}
 
 /// A miniature window used in the 外观 picker.
 fn mini(dark: bool, accent: Rgba) -> Div {
@@ -69,14 +71,14 @@ fn folder_controls(app: &AicutApp, loc: crate::core::store::Location, t: &Theme,
         .flex()
         .gap(px(8.))
         .child(
-            button(cid, if busy && loc != crate::core::store::Location::Projects { "正在移动…" } else { "更改" }, None, BtnKind::Secondary, BtnSize::Sm, t)
+            button(cid, if busy && loc != crate::core::store::Location::Projects { t!("正在移动…") } else { t!("更改") }, None, BtnKind::Secondary, BtnSize::Sm, t)
                 .when(!busy, |b| b.on_click(cx.listener(move |this, _, _, cx| this.change_location(loc, cx)))),
         )
         .child(open_folder(oid, app.store.dir(loc).to_path_buf(), t))
 }
 
 fn open_folder(id: &'static str, path: std::path::PathBuf, t: &Theme) -> gpui::Stateful<Div> {
-    button(id, "打开文件夹", Some("folder_open"), BtnKind::Secondary, BtnSize::Sm, t).on_click(move |_, _, cx| {
+    button(id, t!("打开文件夹"), Some("folder_open"), BtnKind::Secondary, BtnSize::Sm, t).on_click(move |_, _, cx| {
         std::fs::create_dir_all(&path).ok();
         cx.open_with_system(&path);
     })
@@ -127,7 +129,7 @@ fn switch(on: bool, t: &Theme) -> Div {
 }
 
 fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let opts: [(&str, Option<ThemeMode>); 3] = [("深色", Some(ThemeMode::Dark)), ("浅色", Some(ThemeMode::Light)), ("跟随系统", None)];
+    let opts: [(&str, Option<ThemeMode>); 3] = [(t!("深色"), Some(ThemeMode::Dark)), (t!("浅色"), Some(ThemeMode::Light)), (t!("跟随系统"), None)];
     let mut pick = div().flex().gap(px(12.));
     for (i, (name, mode)) in opts.into_iter().enumerate() {
         let on = match mode {
@@ -173,6 +175,7 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 crate::i18n::set(l);
                 log::info!("language: {l:?}");
                 this.update_settings(|s| s.language = l, cx);
+                this.relabel_inputs(cx);
             })),
         );
     }
@@ -187,20 +190,20 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                 .flex()
                 .flex_col()
                 .child(row(
-                    "新项目默认位置",
-                    Some(&format!("每个项目是一个文件夹，新建时默认放在这里（新建时也可以另选）：{}", app.store.projects_dir.display())),
+                    t!("新项目默认位置"),
+                    Some(&t!("每个项目是一个文件夹，新建时默认放在这里（新建时也可以另选）：{dir}", dir = app.store.projects_dir.display())),
                     folder_controls(app, crate::core::store::Location::Projects, t, cx),
                     false,
                     t,
                 ))
                 .child(row(
-                    "缓存",
-                    Some(&format!("缩略图、波形和预览文件，删掉会重新生成：{}", app.store.cache_dir.display())),
+                    t!("缓存"),
+                    Some(&t!("缩略图、波形和预览文件，删掉会重新生成：{dir}", dir = app.store.cache_dir.display())),
                     folder_controls(app, crate::core::store::Location::Cache, t, cx),
                     false,
                     t,
                 ))
-                .child(row("自动保存", Some("每次改动马上存进项目文件夹里的 .aicut 文件，不用手动保存"), div().text_size(px(12.)).text_color(t.text3).child("已开启"), true, t)),
+                .child(row(t!("自动保存"), Some(t!("每次改动马上存进项目文件夹里的 .aicut 文件，不用手动保存")), div().text_size(px(12.)).text_color(t.text3).child(t!("已开启")), true, t)),
         )
 }
 
@@ -212,7 +215,7 @@ fn ai_backend(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         Some(Ok(m)) => div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.green).child(icon("check_circle", 14., t.green)).child(m.clone()),
         Some(Err(m)) => div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.amber).child(icon("alert", 14., t.amber)).child(m.clone()),
     };
-    let env_note = std::env::var("AICUT_API_BASE").ok().filter(|v| !v.is_empty()).map(|v| format!("环境变量 AICUT_API_BASE={v} 正在生效，会覆盖这里的地址"));
+    let env_note = std::env::var("AICUT_API_BASE").ok().filter(|v| !v.is_empty()).map(|v| t!("环境变量 AICUT_API_BASE={v} 正在生效，会覆盖这里的地址", v = v));
     div()
         .flex()
         .flex_col()
@@ -222,17 +225,17 @@ fn ai_backend(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child("AICut 后端"))
-                .child(hint("素材理解、AI 初剪、配音、配乐、AI 补镜和参考片拆解都由后端完成。没连接时，生成初剪用本地规则（必用镜头优先、凑满时长，不写旁白）。", t)),
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t!("AICut 后端")))
+                .child(hint(t!("素材理解、AI 初剪、配音、配乐、AI 补镜和参考片拆解都由后端完成。没连接时，生成初剪用本地规则（必用镜头优先、凑满时长，不写旁白）。"), t)),
         )
-        .child(field("后端地址", crate::screens::assets_real::input_box(&app.inputs().api_base, 34., window, cx, t)))
-        .child(field("访问令牌", crate::screens::assets_real::input_box(&app.inputs().api_token, 34., window, cx, t)))
+        .child(field(t!("后端地址"), crate::screens::assets_real::input_box(&app.inputs().api_base, 34., window, cx, t)))
+        .child(field(t!("访问令牌"), crate::screens::assets_real::input_box(&app.inputs().api_token, 34., window, cx, t)))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(button("test-api", "测试连接", Some("link"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.test_backend(cx))))
+                .child(button("test-api", t!("测试连接"), Some("link"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.test_backend(cx))))
                 .child(status),
         )
         .when_some(env_note, |d, n| d.child(hint(n, t)))
@@ -254,26 +257,26 @@ fn library(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let items = app.lib.items();
     let missing = items.iter().filter(|i| i.missing).count();
     let owned = app.lib.lib.as_ref().map(|l| l.download_bytes()).unwrap_or(0);
-    let mut usage = format!("{} 条素材", items.len());
+    let mut usage = t!("{n} 条素材", n = items.len());
     if owned > 0 {
-        usage.push_str(&format!("；下载和复制进来的文件占 {}", human_bytes(owned)));
+        usage.push_str(&t!("；下载和复制进来的文件占 {size}", size = human_bytes(owned)));
     }
     if missing > 0 {
-        usage.push_str(&format!("；{missing} 条找不到文件"));
+        usage.push_str(&t!("；{missing} 条找不到文件", missing = missing));
     }
     let clean = if missing > 0 {
-        button("s-lib-missing", "移除找不到文件的记录", None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.lib_remove_missing(cx))).into_any_element()
+        button("s-lib-missing", t!("移除找不到文件的记录"), None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.lib_remove_missing(cx))).into_any_element()
     } else {
         div().into_any_element()
     };
-    let price = app.online.pricing.as_ref().and_then(|p| p.quote("analyze", 1.)).map(|c| format!("按价格表扣积分（1 分钟的视频约 {c} 积分）")).unwrap_or_else(|| "按价格表扣积分".into());
+    let price = app.online.pricing.as_ref().and_then(|p| p.quote("analyze", 1.)).map(|c| t!("按价格表扣积分（1 分钟的视频约 {c} 积分）", c = c)).unwrap_or_else(|| t!("按价格表扣积分").into());
     let auto_desc = if app.ai().is_remote() {
-        format!("新导入、新下载的视频读完片段后自动分析，之后就能按画面搜到。{price}")
+        t!("新导入、新下载的视频读完片段后自动分析，之后就能按画面搜到。{price}", price = price)
     } else {
-        "需要先在「AI 与云端」里连接后端".to_string()
+        t!("需要先在「AI 与云端」里连接后端").to_string()
     };
     let mut auto = div().flex().flex_col().child(row(
-        "导入后自动 AI 分析",
+        t!("导入后自动 AI 分析"),
         Some(&auto_desc),
         div().id("s-auto").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(switch(ls.auto_analyze, t)).on_click(cx.listener(|this, _, _, cx| this.update_settings(|s| s.library.auto_analyze = !s.library.auto_analyze, cx))),
         !ls.auto_analyze,
@@ -281,9 +284,9 @@ fn library(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     ));
     if ls.auto_analyze {
         auto = auto.child(row(
-            "每天最多自动分析",
-            Some("超过以后不再自动分析，可以勾选后手动分析"),
-            chips("s-daily", &[("10 条", 10), ("20 条", 20), ("50 条", 50), ("不限", 0)], ls.auto_daily, t, cx, |s, v| s.library.auto_daily = v),
+            t!("每天最多自动分析"),
+            Some(t!("超过以后不再自动分析，可以勾选后手动分析")),
+            chips("s-daily", &[(t!("10 条"), 10), (t!("20 条"), 20), (t!("50 条"), 50), (t!("不限"), 0)], ls.auto_daily, t, cx, |s, v| s.library.auto_daily = v),
             true,
             t,
         ));
@@ -291,21 +294,21 @@ fn library(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(row("素材库位置", Some(&app.store.library_dir.display().to_string()), folder_controls(app, crate::core::store::Location::Library, t, cx), false, t))
-        .child(row("占用", Some(&usage), clean, false, t))
+        .child(row(t!("素材库位置"), Some(&app.store.library_dir.display().to_string()), folder_controls(app, crate::core::store::Location::Library, t, cx), false, t))
+        .child(row(t!("占用"), Some(&usage), clean, false, t))
         .child(auto)
         .child(div().h(px(1.)).bg(t.pop_line))
         .child(row(
-            "导入本地文件时",
-            Some(if ls.copy_local { "复制一份到「素材库\\本地导入」，原文件挪走或删掉也不影响" } else { "原地引用，不复制；原文件挪走后可以重新定位" }),
-            chips("s-copy", &[("原地引用", false), ("复制进素材库", true)], ls.copy_local, t, cx, |s, v| s.library.copy_local = v),
+            t!("导入本地文件时"),
+            Some(if ls.copy_local { t!("复制一份到「素材库\\本地导入」，原文件挪走或删掉也不影响") } else { t!("原地引用，不复制；原文件挪走后可以重新定位") }),
+            chips("s-copy", &[(t!("原地引用"), false), (t!("复制进素材库"), true)], ls.copy_local, t, cx, |s, v| s.library.copy_local = v),
             false,
             t,
         ))
         .child(row(
-            "同时下载",
-            Some("抖音和正版素材同时下载几条"),
-            chips("s-dl", &[("1 条", 1), ("2 条", 2), ("3 条", 3), ("5 条", 5)], ls.downloads, t, cx, |s, v| s.library.downloads = v),
+            t!("同时下载"),
+            Some(t!("抖音和正版素材同时下载几条")),
+            chips("s-dl", &[(t!("1 条"), 1), (t!("2 条"), 2), (t!("3 条"), 3), (t!("5 条"), 5)], ls.downloads, t, cx, |s, v| s.library.downloads = v),
             true,
             t,
         ))
@@ -324,32 +327,32 @@ fn export(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .flex()
         .flex_col()
         .child(row(
-            "导出位置",
+            t!("导出位置"),
             Some(&match &app.settings.export_dir {
                 Some(d) => d.display().to_string(),
-                None => "每个项目文件夹里的「导出」".to_string(),
+                None => t!("每个项目文件夹里的「导出」").to_string(),
             }),
             div()
                 .flex()
                 .gap(px(8.))
-                .child(button("s-ex-dir", "更改", None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.choose_export_dir(cx))))
+                .child(button("s-ex-dir", t!("更改"), None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.choose_export_dir(cx))))
                 .child(open_folder("s-ex-open", dir.clone(), t)),
             false,
             t,
         ))
         .child(row(
-            "默认分辨率",
+            t!("默认分辨率"),
             None,
             chips("s-ex-res", &[("720P", Resolution::P720), ("1080P", Resolution::P1080), ("4K", Resolution::P2160)], d.resolution, t, cx, |s, v| s.export.resolution = v),
             false,
             t,
         ))
-        .child(row("默认帧率", None, chips("s-ex-fps", &[("24", 24u32), ("25", 25), ("30", 30), ("60", 60)], d.fps, t, cx, |s, v| s.export.fps = v), false, t))
-        .child(row("把旁白字幕烧录到画面", None, toggle("s-ex-burn", d.burn_subs, |s| s.export.burn_subs = !s.export.burn_subs, t, cx), false, t))
-        .child(row("同时导出 SRT 字幕文件", Some("和视频放在一起，方便平台上传"), toggle("s-ex-srt", d.srt, |s| s.export.srt = !s.export.srt, t, cx), false, t))
-        .child(row("响度统一", Some("-14 LUFS（抖音 / TikTok 推荐）"), toggle("s-ex-loud", d.loudnorm, |s| s.export.loudnorm = !s.export.loudnorm, t, cx), false, t))
-        .child(row("编码", Some("H.264，自动用显卡加速，不支持时换成软件编码"), div(), true, t))
-        .child(div().pt(px(12.)).child(hint("导出弹窗里改过的选项会记下来，下次导出默认就是它们。", t)))
+        .child(row(t!("默认帧率"), None, chips("s-ex-fps", &[("24", 24u32), ("25", 25), ("30", 30), ("60", 60)], d.fps, t, cx, |s, v| s.export.fps = v), false, t))
+        .child(row(t!("把旁白字幕烧录到画面"), None, toggle("s-ex-burn", d.burn_subs, |s| s.export.burn_subs = !s.export.burn_subs, t, cx), false, t))
+        .child(row(t!("同时导出 SRT 字幕文件"), Some(t!("和视频放在一起，方便平台上传")), toggle("s-ex-srt", d.srt, |s| s.export.srt = !s.export.srt, t, cx), false, t))
+        .child(row(t!("响度统一"), Some(t!("-14 LUFS（抖音 / TikTok 推荐）")), toggle("s-ex-loud", d.loudnorm, |s| s.export.loudnorm = !s.export.loudnorm, t, cx), false, t))
+        .child(row(t!("编码"), Some(t!("H.264，自动用显卡加速，不支持时换成软件编码")), div(), true, t))
+        .child(div().pt(px(12.)).child(hint(t!("导出弹窗里改过的选项会记下来，下次导出默认就是它们。"), t)))
 }
 
 fn keys(t: &Theme) -> Div {
@@ -376,19 +379,19 @@ fn keys(t: &Theme) -> Div {
         .flex_col()
         .gap(px(20.))
         .child(group(
-            "剪辑",
+            t!("剪辑"),
             &[
-                ("空格", "播放 / 暂停"),
-                ("← / →", "上一帧 / 下一帧"),
-                ("↑ / ↓", "上一个 / 下一个片段"),
-                ("Ctrl + B", "在播放头处分割"),
-                ("Delete", "删除选中的片段"),
-                ("Ctrl + Z", "撤销"),
-                ("Ctrl + Shift + Z / Ctrl + Y", "重做"),
+                (t!("空格"), t!("播放 / 暂停")),
+                ("← / →", t!("上一帧 / 下一帧")),
+                ("↑ / ↓", t!("上一个 / 下一个片段")),
+                ("Ctrl + B", t!("在播放头处分割")),
+                ("Delete", t!("删除选中的片段")),
+                ("Ctrl + Z", t!("撤销")),
+                ("Ctrl + Shift + Z / Ctrl + Y", t!("重做")),
             ],
         ))
-        .child(group("参考片", &[("空格", "播放 / 暂停"), ("← / →", "上一镜 / 下一镜")]))
-        .child(hint("首版只能查看，不能修改。", t))
+        .child(group(t!("参考片"), &[(t!("空格"), t!("播放 / 暂停")), ("← / →", t!("上一镜 / 下一镜"))]))
+        .child(hint(t!("首版只能查看，不能修改。"), t))
 }
 
 fn about(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
@@ -396,34 +399,34 @@ fn about(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     use crate::update_ops::{human_mb, UpStatus};
     let mut version = format!("AICut {}", update::current());
     if let Some(c) = update::commit() {
-        version.push_str(&format!("（{}）", &c[..c.len().min(7)]));
+        version.push_str(&t!("（{commit}）", commit = &c[..c.len().min(7)]));
     }
     let check = |label: &'static str| {
         button("s-up-check", label, Some("refresh"), BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.check_update(true, cx))).into_any_element()
     };
     let (desc, control) = match &app.up.status {
-        UpStatus::Idle => ("检查服务器上有没有新版本".to_string(), check("检查更新")),
-        UpStatus::Checking => ("正在检查…".to_string(), div().text_size(px(12.)).text_color(t.text2).child("检查中").into_any_element()),
+        UpStatus::Idle => (t!("检查服务器上有没有新版本").to_string(), check(t!("检查更新"))),
+        UpStatus::Checking => (t!("正在检查…").to_string(), div().text_size(px(12.)).text_color(t.text2).child(t!("检查中")).into_any_element()),
         UpStatus::Latest(at) => {
             let mins = at.elapsed().as_secs() / 60;
-            let when = if mins == 0 { "刚刚".to_string() } else { format!("{mins} 分钟前") };
-            (format!("已经是最新版本（{when}检查）"), check("再检查一次"))
+            let when = if mins == 0 { t!("刚刚").to_string() } else { t!("{mins} 分钟前", mins = mins) };
+            (t!("已经是最新版本（{when}检查）", when = when), check(t!("再检查一次")))
         }
         UpStatus::Available(o) => (
-            notes_line(&format!("发现新版本 {}", o.version), &o.notes),
-            button("s-up-dl", format!("下载（{}）", human_mb(o.size)), Some("download"), BtnKind::Primary, BtnSize::Sm, t)
+            notes_line(&t!("发现新版本 {version}", version = o.version), &o.notes),
+            button("s-up-dl", t!("下载（{size}）", size = human_mb(o.size)), Some("download"), BtnKind::Primary, BtnSize::Sm, t)
                 .on_click(cx.listener(|this, _, _, cx| this.download_update(cx)))
                 .into_any_element(),
         ),
         UpStatus::Downloading(o) => (
-            format!("正在下载 {}：{}%", o.version, app.up.percent()),
-            button("s-up-cancel", "取消", None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.cancel_update_download(cx))).into_any_element(),
+            t!("正在下载 {version}：{pct}%", version = o.version, pct = app.up.percent()),
+            button("s-up-cancel", t!("取消"), None, BtnKind::Secondary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.cancel_update_download(cx))).into_any_element(),
         ),
         UpStatus::Ready(o, _) => (
-            notes_line(&format!("新版本 {} 已下载好，安装时 AICut 会关掉再自己打开（项目已自动保存）", o.version), &o.notes),
-            button("s-up-install", "重启并安装", Some("refresh"), BtnKind::Primary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.install_update(cx))).into_any_element(),
+            notes_line(&t!("新版本 {version} 已下载好，安装时 AICut 会关掉再自己打开（项目已自动保存）", version = o.version), &o.notes),
+            button("s-up-install", t!("重启并安装"), Some("refresh"), BtnKind::Primary, BtnSize::Sm, t).on_click(cx.listener(|this, _, _, cx| this.install_update(cx))).into_any_element(),
         ),
-        UpStatus::Failed(e) => (e.clone(), check("重试")),
+        UpStatus::Failed(e) => (e.clone(), check(t!("重试"))),
     };
     let up = app.settings.update.clone();
     div()
@@ -431,16 +434,16 @@ fn about(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .flex_col()
         .child(row(&version, Some(&desc), control, false, t))
         .child(row(
-            "自动更新",
-            Some(if up.auto { "启动后和每隔几小时检查一次，有新版本就在后台下好；装不装由你点" } else { "只在你点「检查更新」时检查" }),
+            t!("自动更新"),
+            Some(if up.auto { t!("启动后和每隔几小时检查一次，有新版本就在后台下好；装不装由你点") } else { t!("只在你点「检查更新」时检查") }),
             div().id("s-up-auto").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(switch(up.auto, t)).on_click(cx.listener(|this, _, _, cx| this.update_settings(|s| s.update.auto = !s.update.auto, cx))),
             false,
             t,
         ))
         .child(row(
-            "更新通道",
-            Some(if up.channel == Channel::Beta { "内测版：每次构建都会推送，新功能先到，偶尔会有问题" } else { "正式版：只推送确认过的版本" }),
-            chips("s-up-ch", &[("正式版", Channel::Stable), ("内测版", Channel::Beta)], up.channel, t, cx, |s, v| s.update.channel = v),
+            t!("更新通道"),
+            Some(if up.channel == Channel::Beta { t!("内测版：每次构建都会推送，新功能先到，偶尔会有问题") } else { t!("正式版：只推送确认过的版本") }),
+            chips("s-up-ch", &[(t!("正式版"), Channel::Stable), (t!("内测版"), Channel::Beta)], up.channel, t, cx, |s, v| s.update.channel = v),
             true,
             t,
         ))
@@ -449,14 +452,14 @@ fn about(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
 /// "发现新版本 x：first line of the notes".
 fn notes_line(head: &str, notes: &str) -> String {
     match notes.lines().map(str::trim).find(|l| !l.is_empty()) {
-        Some(l) => format!("{head}：{}", l.chars().take(80).collect::<String>()),
+        Some(l) => t!("{head}：{notes}", head = head, notes = l.chars().take(80).collect::<String>()),
         None => head.to_string(),
     }
 }
 
 pub fn render(app: &AicutApp, cat: SettingsCat, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let mut nav = div().w(px(200.)).flex_none().flex().flex_col().gap(px(4.)).p(px(12.)).border_r_1().border_color(t.pop_line);
-    for (i, (c, ic, name)) in CATS.into_iter().enumerate() {
+    for (i, (c, ic, name)) in cats().into_iter().enumerate() {
         let on = c == cat;
         let mut item = div()
             .id(("settings-cat", i))
@@ -509,7 +512,7 @@ pub fn render(app: &AicutApp, cat: SettingsCat, window: &Window, t: &Theme, cx: 
                 .justify_between()
                 .border_b_1()
                 .border_color(t.pop_line)
-                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("设置"))
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t!("设置")))
                 .child(
                     div()
                         .id("settings-close")

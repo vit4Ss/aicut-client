@@ -22,9 +22,9 @@ pub enum HomeTab {
 impl HomeTab {
     pub fn title(self) -> &'static str {
         match self {
-            HomeTab::Home => "首页",
-            HomeTab::Projects => "我的项目",
-            HomeTab::Library => "素材库",
+            HomeTab::Home => t!("首页"),
+            HomeTab::Projects => t!("我的项目"),
+            HomeTab::Library => t!("素材库"),
         }
     }
 }
@@ -399,7 +399,7 @@ impl AicutApp {
                     .cursor_pointer()
                     // a click here, not a title bar drag (Windows)
                     .occlude()
-                    .tooltip(crate::ui::tip("回到首页"))
+                    .tooltip(crate::ui::tip(t!("回到首页")))
                     .hover_anim(|d, p| {
                         d.hover_overlay(7., t.hover_tint, p)
                             .child(logo(22. + 2. * p))
@@ -416,7 +416,7 @@ impl AicutApp {
                 tb_button("tb-menu", open)
                     .hover_anim(move |d, k| {
                         let c = crate::ui::mix(t.text2, t.text, k.max(open as u8 as f32));
-                        d.hover_overlay(7., t.hover_tint, k).text_color(c).child("菜单").child(icon(if open { "chev_up" } else { "chev_down" }, 13., c))
+                        d.hover_overlay(7., t.hover_tint, k).text_color(c).child(t!("菜单")).child(icon(if open { "chev_up" } else { "chev_down" }, 13., c))
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         let next = if this.overlay == Overlay::ProjectMenu { Overlay::None } else { Overlay::ProjectMenu };
@@ -449,7 +449,7 @@ impl AicutApp {
                     .rounded(px(7.))
                     .cursor_pointer()
                     .occlude()
-                    .tooltip(crate::ui::tip("点击重命名"))
+                    .tooltip(crate::ui::tip(t!("点击重命名")))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .hover_anim(|d, k| {
                         d.hover_overlay(7., t.hover_tint, k)
@@ -469,7 +469,7 @@ impl AicutApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().relative().flex().items_center().child(name).child(div().absolute().left_full().ml(px(4.)).whitespace_nowrap().text_size(px(11.)).text_color(t.text3).child("已自动保存")))
+                .child(div().relative().flex().items_center().child(name).child(div().absolute().left_full().ml(px(4.)).whitespace_nowrap().text_size(px(11.)).text_color(t.text3).child(t!("已自动保存"))))
         });
 
         let mut right = div().w(px(480.)).h_full().flex().items_center().justify_end().gap(px(8.));
@@ -479,7 +479,7 @@ impl AicutApp {
             right = right
                 .child(
                     tb_button("tb-layout", layout_open)
-                        .tooltip(crate::ui::tip("布局"))
+                        .tooltip(crate::ui::tip(t!("布局")))
                         .hover_anim(move |d, k| {
                             let c = crate::ui::mix(t.text2, t.text, k.max(layout_open as u8 as f32));
                             d.hover_overlay(7., t.hover_tint, k).child(icon("layout", 16., c)).child(icon("chev_down", 12., c))
@@ -491,13 +491,13 @@ impl AicutApp {
                 )
                 .child(
                     tb_button("tb-keys", false)
-                        .tooltip(crate::ui::tip("快捷键"))
+                        .tooltip(crate::ui::tip(t!("快捷键")))
                         .hover_anim(move |d, k| d.hover_overlay(7., t.hover_tint, k).child(icon("keyboard", 17., crate::ui::mix(t.text2, t.text, k))))
                         .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::Keys), cx))),
                 )
                 .child(div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(t.line))
                 .child(
-                    crate::ui::button("tb-export", "导出", Some("download"), crate::ui::BtnKind::Primary, crate::ui::BtnSize::Sm, t)
+                    crate::ui::button("tb-export", t!("导出"), Some("download"), crate::ui::BtnKind::Primary, crate::ui::BtnSize::Sm, t)
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, _, cx| this.open_export(cx))),
@@ -646,7 +646,7 @@ impl AicutApp {
                                     .ml(px(6.))
                                     .cursor_pointer().hover_fx(6., t.hover_tint)
                                     .text_color(t.accent)
-                                    .child("查看")
+                                    .child(t!("查看"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.notice = None;
                                         this.open(Overlay::Tasks, cx);
@@ -660,7 +660,7 @@ impl AicutApp {
                                     .ml(px(6.))
                                     .cursor_pointer().hover_fx(6., t.hover_tint)
                                     .text_color(t.accent)
-                                    .child("重启安装")
+                                    .child(t!("重启安装"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.notice = None;
                                         this.install_update(cx);

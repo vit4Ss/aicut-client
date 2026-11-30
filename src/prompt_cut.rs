@@ -137,15 +137,15 @@ impl AicutApp {
     /// A new empty line after `after` (or at the end); focus it when asked.
     pub fn add_prompt_line(&mut self, after: Option<usize>, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.pc.lines.len() >= MAX_LINES {
-            return self.notify_user(format!("一次最多 {MAX_LINES} 行"), false, cx);
+            return self.notify_user(t!("一次最多 {n} 行", n = MAX_LINES), false, cx);
         }
         let t = Theme::of(self.mode);
         let n = self.pc.lines.len();
         let ph = match n {
-            0 => "比如：远山日出 2 秒",
-            1 => "比如：营地桌上的咖啡套装",
-            2 => "比如：热水绕圈注入滤杯",
-            _ => "下一个画面，可以带时长",
+            0 => t!("比如：远山日出 2 秒"),
+            1 => t!("比如：营地桌上的咖啡套装"),
+            2 => t!("比如：热水绕圈注入滤杯"),
+            _ => t!("下一个画面，可以带时长"),
         };
         let input = cx.new(|cx| TextInput::new(cx, "", ph, &t));
         let sub = cx.subscribe_in(&input, window, |this, input, e: &InputEvent, window, cx| {
@@ -278,7 +278,7 @@ impl AicutApp {
         let Some(h) = self.ed.hits.get(i).cloned() else { return };
         self.add_to_project(std::slice::from_ref(&h.id), cx);
         let Some(aid) = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.lib.as_deref() == Some(h.id.as_str()))).map(|a| a.id.clone()) else {
-            return self.notify_user("片段没能加进项目", true, cx);
+            return self.notify_user(t!("片段没能加进项目"), true, cx);
         };
         if replace {
             self.replace_selected(aid, h.start, h.end, cx);
@@ -292,7 +292,7 @@ impl AicutApp {
         self.prompt_recompute();
         let chosen: Vec<(String, f64, f64)> = self.pc.picks.iter().filter_map(|p| p.chosen.as_ref().map(|(h, a, b)| (h.id.clone(), *a, *b))).collect();
         if chosen.is_empty() {
-            return self.notify_user("每行都还没有找到片段。写得具体一点，或者先给素材做 AI 分析", true, cx);
+            return self.notify_user(t!("每行都还没有找到片段。写得具体一点，或者先给素材做 AI 分析"), true, cx);
         }
         let skipped = self.pc.lines.iter().filter(|l| !l.text.trim().is_empty()).count() - chosen.len();
         let mut ids: Vec<String> = Vec::new();
@@ -311,7 +311,7 @@ impl AicutApp {
             })
             .collect();
         if clips.is_empty() {
-            return self.notify_user("片段没能加进项目", true, cx);
+            return self.notify_user(t!("片段没能加进项目"), true, cx);
         }
         let n = clips.len();
         let secs: f64 = clips.iter().map(|c| c.src_out - c.src_in).sum();
@@ -325,12 +325,12 @@ impl AicutApp {
         });
         self.reset_editor(cx);
         if !before.clips.is_empty() {
-            self.ed.history.record(&before, "按提示词出初剪"); // can be undone in the editor
+            self.ed.history.record(&before, t!("按提示词出初剪")); // can be undone in the editor
         }
         self.refresh_projects();
         self.open(Overlay::None, cx);
-        let more = if skipped > 0 { format!("；{skipped} 行没找到片段，跳过了") } else { String::new() };
-        self.notify_user(format!("按提示词剪好了：{n} 段，共 {secs:.1} 秒{more}"), skipped > 0, cx);
+        let more = if skipped > 0 { t!("；{n} 行没找到片段，跳过了", n = skipped) } else { String::new() };
+        self.notify_user(t!("按提示词剪好了：{n} 段，共 {secs} 秒{more}", n = n, secs = format!("{secs:.1}"), more = more), skipped > 0, cx);
         self.work(crate::app::Focus::Edit, cx);
     }
 }

@@ -20,9 +20,24 @@ pub const EFFECTS: [(&str, f64, &str); 8] = [
     ("提示", 0.5, "aevalsrc='0.45*(sin(2*PI*880*t)*exp(-8*t)+0.5*sin(2*PI*1760*t)*exp(-10*t))':d=0.5:s=48000"),
 ];
 
+/// An effect's name on screen (`EFFECTS` keeps the Chinese name: it is also the file name).
+pub fn label(name: &str) -> &str {
+    match name {
+        "叮" => t!("叮"),
+        "嗖" => t!("嗖"),
+        "啵" => t!("啵"),
+        "咚" => t!("咚"),
+        "叮咚" => t!("叮咚"),
+        "咔嚓" => t!("咔嚓"),
+        "金币" => t!("金币"),
+        "提示" => t!("提示"),
+        _ => name,
+    }
+}
+
 /// The effect's file in `dir` (made the first time).
 pub fn file(tools: &Tools, dir: &Path, k: usize) -> Result<PathBuf> {
-    let (name, _, src) = EFFECTS.get(k).copied().ok_or_else(|| anyhow::anyhow!("没有这个音效"))?;
+    let (name, _, src) = EFFECTS.get(k).copied().ok_or_else(|| anyhow::anyhow!(t!("没有这个音效")))?;
     let out = dir.join(format!("音效 {name}.wav"));
     if out.is_file() {
         return Ok(out);
@@ -35,7 +50,7 @@ pub fn file(tools: &Tools, dir: &Path, k: usize) -> Result<PathBuf> {
         .stderr(Stdio::piped())
         .output()?;
     if !o.status.success() || !out.is_file() {
-        bail!("音效做不出来：{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+        bail!(t!("音效做不出来：{err}", err = String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")));
     }
     Ok(out)
 }

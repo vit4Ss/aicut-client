@@ -68,15 +68,15 @@ fn rhythm_roles(shots: &mut [RefShot]) {
 /// Take a local video apart: probe, find the cuts, one thumbnail per shot (into `cache`).
 pub fn analyze_local(tools: &Tools, path: &Path, cache: &Path, progress: &dyn Fn(f32)) -> Result<Reference> {
     if !path.is_file() {
-        bail!("找不到文件：{}", path.display());
+        bail!(t!("找不到文件：{path}", path = path.display()));
     }
     if matches!(super::model::kind_for_path(path), Some(AssetKind::Image | AssetKind::Audio)) {
-        bail!("参考片需要是视频文件");
+        bail!(t!("参考片需要是视频文件"));
     }
     progress(0.05);
     let info = media::probe(tools, path)?;
     if !info.has_video || info.duration <= 0. {
-        bail!("读不到这个视频的画面");
+        bail!(t!("读不到这个视频的画面"));
     }
     let (w, h) = info.display_size();
     progress(0.15);
@@ -346,11 +346,11 @@ pub fn build_timeline(p: &Project, r: &Reference) -> Built {
 pub fn rhythm_summary(r: &Reference) -> String {
     let n = r.shots.len();
     if n == 0 {
-        return "没有拆出镜头".into();
+        return t!("没有拆出镜头").into();
     }
     let avg = r.duration / n as f64;
-    let pace = if avg < 1.5 { "快节奏" } else if avg < 3. { "中等节奏" } else { "慢节奏" };
-    format!("{n} 镜 · 平均 {avg:.1} 秒一切 · {pace}")
+    let pace = if avg < 1.5 { t!("快节奏") } else if avg < 3. { t!("中等节奏") } else { t!("慢节奏") };
+    t!("{n} 镜 · 平均 {avg} 秒一切 · {pace}", n = n, avg = format!("{avg:.1}"), pace = pace)
 }
 
 /// The longest shot (index, seconds) — usually where the reference slows down to sell.

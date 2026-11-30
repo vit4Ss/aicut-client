@@ -62,6 +62,8 @@ fn main() {
     env_logger::init();
     perf::start_sampler();
     let (mode, page, overlay) = parse_args();
+    // `--lang en`: this run in English (screenshots, CI); the saved choice is not changed
+    let lang_flag = std::env::args().skip_while(|a| a != "--lang").nth(1).map(|l| if l.starts_with("en") { i18n::Lang::En } else { i18n::Lang::Zh });
     let screen = std::env::args().skip_while(|a| a != "--screen").nth(1).unwrap_or_default();
     // `--import a.mp4 b.jpg …` creates a project with these files (used by CI to exercise the real pipeline).
     let import: Option<Vec<std::path::PathBuf>> = {
@@ -95,6 +97,9 @@ fn main() {
                 cursor::install(window);
                 cx.new(|cx| {
                     let mut app = AicutApp::new(mode, page, overlay, cx.focus_handle());
+                    if let Some(l) = lang_flag {
+                        i18n::set(l);
+                    }
                     // 「跟随系统」: start in Windows' mode and follow its changes. Decided before init(), which
                     // gives the text inputs their colours (light text on a light page otherwise).
                     if mode.is_none() && app.settings.theme == "system" {

@@ -86,9 +86,9 @@ impl Sort {
     pub const ALL: [Sort; 3] = [Sort::Newest, Sort::Name, Sort::Longest];
     pub fn label(self) -> &'static str {
         match self {
-            Sort::Newest => "最近导入",
-            Sort::Name => "名称",
-            Sort::Longest => "时长",
+            Sort::Newest => t!("最近导入"),
+            Sort::Name => t!("名称"),
+            Sort::Longest => t!("时长"),
         }
     }
 }
@@ -198,7 +198,7 @@ impl AicutApp {
     pub fn lib_update(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut LibItem)) {
         let Some(lib) = self.lib.lib.as_mut() else { return };
         if let Err(e) = lib.update(id, f) {
-            self.notify_user(format!("素材库保存失败：{e:#}"), true, cx);
+            self.notify_user(t!("素材库保存失败：{e}", e = format!("{e:#}")), true, cx);
         }
         if !self.lib.query.is_empty() {
             self.run_lib_search();
@@ -232,7 +232,7 @@ impl AicutApp {
             files: !folders,
             directories: folders,
             multiple: true,
-            prompt: Some(if folders { "导入文件夹".into() } else { "导入素材".into() }),
+            prompt: Some(if folders { t!("导入文件夹").into() } else { t!("导入素材").into() }),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
@@ -247,7 +247,7 @@ impl AicutApp {
     pub fn lib_import(&mut self, paths: Vec<PathBuf>, into_project: bool, cx: &mut Context<Self>) {
         if self.lib.lib.is_none() {
             let e = self.lib.error.clone().unwrap_or_default();
-            self.notify_user(format!("素材库打不开：{e}"), true, cx);
+            self.notify_user(t!("素材库打不开：{e}", e = e), true, cx);
             return;
         }
         self.lib.importing += 1;
@@ -318,18 +318,18 @@ impl AicutApp {
                 }
                 let mut msg = Vec::new();
                 if new > 0 {
-                    msg.push(format!("已导入 {new} 个素材"));
+                    msg.push(t!("已导入 {new} 个素材", new = new));
                 }
                 if existing > 0 {
-                    msg.push(format!("{existing} 个已在素材库，没有重复导入"));
+                    msg.push(t!("{existing} 个已在素材库，没有重复导入", existing = existing));
                 }
                 if !skipped.is_empty() {
-                    msg.push(format!("跳过（不是视频、图片或音频，或读不了）：{}", skipped.join("、")));
+                    msg.push(t!("跳过（不是视频、图片或音频，或读不了）：{names}", names = skipped.join(t!("、"))));
                 }
                 if msg.is_empty() {
-                    msg.push("没有找到视频、图片或音频文件".into());
+                    msg.push(t!("没有找到视频、图片或音频文件").into());
                 }
-                app.notify_user(msg.join("；"), !skipped.is_empty() || new + existing == 0, cx);
+                app.notify_user(msg.join(t!("；")), !skipped.is_empty() || new + existing == 0, cx);
                 app.kick_lib_analysis(cx);
                 cx.notify();
             })
@@ -374,11 +374,11 @@ impl AicutApp {
     pub fn add_to_other_project(&mut self, project_id: &str, ids: &[String], cx: &mut Context<Self>) {
         if let Some(name) = self.project.as_ref().filter(|p| p.id == project_id).map(|p| p.name.clone()) {
             let added = self.add_to_project(ids, cx);
-            self.notify_user(if added == 0 { format!("「{name}」里已经有这些素材了") } else { format!("已加入「{name}」：{added} 条素材") }, false, cx);
+            self.notify_user(if added == 0 { t!("「{name}」里已经有这些素材了", name = name) } else { t!("已加入「{name}」：{added} 条素材", name = name, added = added) }, false, cx);
             return;
         }
         let (Ok(mut p), Some(lib)) = (self.store.load_project(project_id), self.lib.lib.as_ref()) else {
-            self.notify_user("打不开这个项目", true, cx);
+            self.notify_user(t!("打不开这个项目"), true, cx);
             return;
         };
         let mut added = 0;
@@ -394,11 +394,11 @@ impl AicutApp {
         p.modified = chrono::Local::now();
         match self.store.save_project(&p) {
             Ok(()) => self.notify_user(
-                if added == 0 { format!("「{}」里已经有这些素材了", p.name) } else { format!("已加入「{}」：{added} 条素材", p.name) },
+                if added == 0 { t!("「{name}」里已经有这些素材了", name = p.name) } else { t!("已加入「{name}」：{added} 条素材", name = p.name, added = added) },
                 false,
                 cx,
             ),
-            Err(e) => self.notify_user(format!("保存项目失败：{e:#}"), true, cx),
+            Err(e) => self.notify_user(t!("保存项目失败：{e}", e = format!("{e:#}")), true, cx),
         }
         self.refresh_projects();
     }
@@ -414,7 +414,7 @@ impl AicutApp {
         }
         let Some(tools) = self.tools.clone() else {
             if self.lib.items().iter().any(|i| i.asset.status == AssetStatus::Queued) {
-                let msg = self.tools_error.clone().unwrap_or_else(|| "找不到 FFmpeg".into());
+                let msg = self.tools_error.clone().unwrap_or_else(|| t!("找不到 FFmpeg").into());
                 self.notify_user(msg, true, cx);
             }
             return;
@@ -470,7 +470,7 @@ impl AicutApp {
                         }
                         if let Some(e) = err {
                             let name = app.lib.get(&id).map(|i| i.title().to_string()).unwrap_or_default();
-                            app.notify_user(format!("「{name}」读取失败：{e}"), true, cx);
+                            app.notify_user(t!("「{name}」读取失败：{e}", name = name, e = e), true, cx);
                         } else if let Some(i) = app.lib.auto_ai.iter().position(|x| *x == id) {
                             app.lib.auto_ai.remove(i);
                             app.auto_analyze(&id, cx);
@@ -557,7 +557,7 @@ impl AicutApp {
         if ls.auto_daily > 0 && done >= ls.auto_daily {
             if self.lib.auto_cap_told != today {
                 self.lib.auto_cap_told = today;
-                self.notify_user(format!("今天已经自动分析了 {} 条，到了设置里的上限；其余的可以勾选后手动分析", ls.auto_daily), false, cx);
+                self.notify_user(t!("今天已经自动分析了 {n} 条，到了设置里的上限；其余的可以勾选后手动分析", n = ls.auto_daily), false, cx);
             }
             return;
         }
@@ -592,7 +592,7 @@ impl AicutApp {
         if self.lib.sel.as_ref().is_some_and(|s| ids.contains(s)) {
             self.lib.sel = None;
         }
-        self.notify_user(format!("已移除 {n} 条找不到文件的记录"), false, cx);
+        self.notify_user(t!("已移除 {n} 条找不到文件的记录", n = n), false, cx);
     }
 
     pub fn lib_retry(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -602,7 +602,7 @@ impl AicutApp {
 
     /// 重新定位: the user points at the moved file.
     pub fn lib_relocate(&mut self, id: &str, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("找到这个文件".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t!("找到这个文件").into()) });
         let id = id.to_string();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -621,7 +621,7 @@ impl AicutApp {
                     }
                 });
                 if !same {
-                    app.notify_user("这个文件和原来的内容不一样，已按新文件重新读取", false, cx);
+                    app.notify_user(t!("这个文件和原来的内容不一样，已按新文件重新读取"), false, cx);
                     app.kick_lib_analysis(cx);
                 }
             })
@@ -654,7 +654,7 @@ impl AicutApp {
                 self.lib.filter = Filter::Folder(id.clone());
                 self.start_folder_rename(&id, window, cx);
             }
-            Err(e) => self.notify_user(format!("新建文件夹失败：{e:#}"), true, cx),
+            Err(e) => self.notify_user(t!("新建文件夹失败：{e}", e = format!("{e:#}")), true, cx),
         }
     }
 
@@ -671,7 +671,7 @@ impl AicutApp {
         let Some(id) = self.lib.renaming_folder.take() else { return };
         if let Some(lib) = self.lib.lib.as_mut() {
             if let Err(e) = lib.rename_folder(&id, &name) {
-                self.notify_user(format!("改名失败：{e:#}"), true, cx);
+                self.notify_user(t!("改名失败：{e}", e = format!("{e:#}")), true, cx);
             }
         }
         cx.notify();
@@ -679,7 +679,7 @@ impl AicutApp {
 
     pub fn lib_delete_folder(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.lib.lib.as_ref().and_then(|l| l.folders.iter().find(|f| f.id == id)).map(|f| f.name.clone()).unwrap_or_default();
-        let answer = window.prompt(PromptLevel::Warning, &format!("删除文件夹「{name}」？"), Some("里面的素材还留在素材库里。"), &["删除", "取消"], cx);
+        let answer = window.prompt(PromptLevel::Warning, &t!("删除文件夹「{name}」？", name = name), Some(t!("里面的素材还留在素材库里。")), &[t!("删除"), t!("取消")], cx);
         let id = id.to_string();
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
@@ -701,12 +701,12 @@ impl AicutApp {
     pub fn lib_move_to_folder(&mut self, ids: &[String], folder: &str, cx: &mut Context<Self>) {
         if let Some(lib) = self.lib.lib.as_mut() {
             if let Err(e) = lib.set_folder(ids, folder, true) {
-                self.notify_user(format!("保存失败：{e:#}"), true, cx);
+                self.notify_user(t!("保存失败：{e}", e = format!("{e:#}")), true, cx);
             }
         }
         let name = self.lib.lib.as_ref().and_then(|l| l.folders.iter().find(|f| f.id == folder)).map(|f| f.name.clone()).unwrap_or_default();
         self.lib.menu = LibMenu::None;
-        self.notify_user(format!("已放进「{name}」：{} 条", ids.len()), false, cx);
+        self.notify_user(t!("已放进「{name}」：{n} 条", name = name, n = ids.len()), false, cx);
     }
 
     pub fn lib_remove_from_folder(&mut self, ids: &[String], folder: &str, cx: &mut Context<Self>) {
@@ -724,16 +724,16 @@ impl AicutApp {
         }
         let used: Vec<&str> = ids.iter().filter(|id| self.projects.iter().any(|p| p.libs.iter().any(|l| l == *id))).map(|s| s.as_str()).collect();
         let title = if ids.len() == 1 {
-            format!("从素材库删除「{}」？", self.lib.get(&ids[0]).map(|i| i.title().to_string()).unwrap_or_default())
+            t!("从素材库删除「{name}」？", name = self.lib.get(&ids[0]).map(|i| i.title().to_string()).unwrap_or_default())
         } else {
-            format!("从素材库删除这 {} 条素材？", ids.len())
+            t!("从素材库删除这 {n} 条素材？", n = ids.len())
         };
         let detail = if used.is_empty() {
-            "本地文件不会被删除；下载到素材库的文件会一起删除。".to_string()
+            t!("本地文件不会被删除；下载到素材库的文件会一起删除。").to_string()
         } else {
-            format!("其中 {} 条有项目在用，这些项目还能继续用（文件保留）。本地文件不会被删除。", used.len())
+            t!("其中 {n} 条有项目在用，这些项目还能继续用（文件保留）。本地文件不会被删除。", n = used.len())
         };
-        let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &["删除", "取消"], cx);
+        let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &[t!("删除"), t!("取消")], cx);
         let used: Vec<String> = used.into_iter().map(String::from).collect();
         cx.spawn(async move |this, cx| {
             if answer.await != Ok(0) {
@@ -754,7 +754,7 @@ impl AicutApp {
                 if app.lib.sel.as_ref().is_some_and(|s| ids.contains(s)) {
                     app.lib.sel = None;
                 }
-                app.notify_user(format!("已删除 {} 条素材", ids.len()), false, cx);
+                app.notify_user(t!("已删除 {n} 条素材", n = ids.len()), false, cx);
             })
             .ok();
         })
@@ -770,10 +770,10 @@ impl AicutApp {
         }
         let Some(it) = self.lib.get(id) else { return };
         let Some(tools) = self.tools.clone() else {
-            return self.notify_user("找不到 FFmpeg，无法播放", true, cx);
+            return self.notify_user(t!("找不到 FFmpeg，无法播放"), true, cx);
         };
         if it.missing {
-            return self.notify_user("文件找不到了，先重新定位", true, cx);
+            return self.notify_user(t!("文件找不到了，先重新定位"), true, cx);
         }
         let a = &it.asset;
         let mut p = self.preview_project(a);
@@ -861,7 +861,7 @@ impl AicutApp {
             }
             Tick::Failed(e) => {
                 self.lib_stop(cx);
-                self.notify_user(format!("播放失败：{e}"), true, cx);
+                self.notify_user(t!("播放失败：{e}", e = e), true, cx);
                 false
             }
         }

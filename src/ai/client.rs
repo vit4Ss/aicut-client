@@ -107,7 +107,7 @@ impl RemoteAi {
             let st = self.task(&created.task_id)?;
             match st.status.as_str() {
                 "succeeded" => {
-                    let url = st.result_url.filter(|u| !u.trim().is_empty()).ok_or_else(|| AiError::BadResponse("任务完成了，但没有返回视频地址".into()))?;
+                    let url = st.result_url.filter(|u| !u.trim().is_empty()).ok_or_else(|| AiError::BadResponse(t!("任务完成了，但没有返回视频地址").into()))?;
                     self.download(&url, out)?;
                     progress(1., created.credits_estimated);
                     return Ok(if st.credits_used > 0 { st.credits_used } else { created.credits_estimated });
@@ -116,7 +116,7 @@ impl RemoteAi {
                 _ => progress(st.progress.clamp(0., 0.99), created.credits_estimated),
             }
             if Instant::now() > deadline {
-                return Err(AiError::TaskFailed("等了 15 分钟还没生成完".into()));
+                return Err(AiError::TaskFailed(t!("等了 15 分钟还没生成完").into()));
             }
         }
     }
@@ -134,7 +134,7 @@ impl RemoteAi {
         drop(f);
         if n == 0 {
             std::fs::remove_file(&tmp).ok();
-            return Err(AiError::BadResponse("下载到的文件是空的".into()));
+            return Err(AiError::BadResponse(t!("下载到的文件是空的").into()));
         }
         std::fs::rename(&tmp, out).map_err(|e| AiError::Network(e.to_string()))?;
         Ok(n)

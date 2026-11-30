@@ -450,7 +450,7 @@ impl AicutApp {
     fn selected_locked(&mut self, cx: &mut Context<Self>) -> bool {
         let locked = self.ed.sel_clip.and_then(|i| self.timeline().and_then(|t| t.clips.get(i))).is_some_and(|c| c.locked);
         if locked {
-            self.notify_user("这个镜头已锁定，先解锁才能改画面（旁白仍可编辑）", true, cx);
+            self.notify_user(t!("这个镜头已锁定，先解锁才能改画面（旁白仍可编辑）"), true, cx);
         }
         locked
     }
@@ -460,16 +460,16 @@ impl AicutApp {
         let Some(tl) = self.timeline() else { return };
         let Some((i, _)) = tlops::clip_at(tl, t) else { return };
         if tl.clips[i].locked {
-            self.notify_user("这个镜头已锁定，先解锁才能分割", true, cx);
+            self.notify_user(t!("这个镜头已锁定，先解锁才能分割"), true, cx);
             return;
         }
         let mut copy = tl.clone();
         if tlops::split(&mut copy, t).is_none() {
-            self.notify_user("离镜头边缘太近，不能在这里分割", true, cx);
+            self.notify_user(t!("离镜头边缘太近，不能在这里分割"), true, cx);
             return;
         }
         let mut new_index = None;
-        self.edit_timeline("分割", cx, |tl| new_index = tlops::split(tl, t));
+        self.edit_timeline(t!("分割"), cx, |tl| new_index = tlops::split(tl, t));
         self.ed.sel_clip = new_index;
         self.ed.sel_more.clear();
         cx.notify();
@@ -496,7 +496,7 @@ impl AicutApp {
             return;
         }
         let first = sel[0];
-        let label = if sel.len() > 1 { format!("删除 {} 个镜头", sel.len() - locked) } else { "删除镜头".to_string() };
+        let label = if sel.len() > 1 { t!("删除 {n} 个镜头", n = sel.len() - locked) } else { t!("删除镜头").to_string() };
         self.edit_timeline(&label, cx, |tl| {
             tlops::remove_many(tl, &sel);
         });
@@ -504,7 +504,7 @@ impl AicutApp {
         let n = self.timeline().map(|t| t.clips.len()).unwrap_or(0);
         self.ed.sel_clip = if n == 0 { None } else { Some(first.min(n - 1)) };
         if locked > 0 {
-            self.notify_user(format!("{locked} 个锁定的镜头没有删除"), false, cx);
+            self.notify_user(t!("{locked} 个锁定的镜头没有删除", locked = locked), false, cx);
         }
         cx.notify();
     }
@@ -512,13 +512,13 @@ impl AicutApp {
     pub fn move_selected(&mut self, dir: i32, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_clip else { return };
         let mut to = i;
-        self.edit_timeline("移动镜头", cx, |tl| to = tlops::shift(tl, i, dir));
+        self.edit_timeline(t!("移动镜头"), cx, |tl| to = tlops::shift(tl, i, dir));
         self.select_clip(to, cx);
     }
 
     pub fn toggle_lock(&mut self, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_clip else { return };
-        self.edit_timeline("锁定镜头", cx, |tl| {
+        self.edit_timeline(t!("锁定镜头"), cx, |tl| {
             if let Some(c) = tl.clips.get_mut(i) {
                 c.locked = !c.locked;
                 c.by_ai = false; // locking it is a decision about it
@@ -532,7 +532,7 @@ impl AicutApp {
         let Some(tl) = self.timeline() else { return };
         self.ed.clipboard = sel.iter().filter_map(|&i| tl.clips.get(i).cloned()).collect();
         if !self.ed.clipboard.is_empty() {
-            self.notify_user(format!("已复制 {} 个镜头，Ctrl+V 粘贴到选中镜头后面", self.ed.clipboard.len()), false, cx);
+            self.notify_user(t!("已复制 {n} 个镜头，Ctrl+V 粘贴到选中镜头后面", n = self.ed.clipboard.len()), false, cx);
         }
     }
 
@@ -544,7 +544,7 @@ impl AicutApp {
         let clips = self.ed.clipboard.clone();
         let at = self.selected().last().map(|i| i + 1).unwrap_or(usize::MAX);
         let mut r = 0..0;
-        self.edit_timeline("粘贴", cx, |tl| r = tlops::insert_clips(tl, at, &clips));
+        self.edit_timeline(t!("粘贴"), cx, |tl| r = tlops::insert_clips(tl, at, &clips));
         self.ed.sel_more = r.clone().collect();
         if let Some(last) = r.clone().last() {
             self.ed.sel_more.remove(&last);
@@ -616,26 +616,26 @@ impl AicutApp {
         match on {
             DropOn::Main => {
                 if a.kind == AssetKind::Audio {
-                    return self.notify_user("声音请拖到下面的音频轨", true, cx);
+                    return self.notify_user(t!("声音请拖到下面的音频轨"), true, cx);
                 }
                 if self.track_locked("main", cx) {
                     return;
                 }
                 let at = self.timeline().map(|tl| tlops::drop_index(tl, t)).unwrap_or(0);
                 let clip = crate::core::model::Clip { id: new_id("c"), asset_id: a.id.clone(), src_in: d.start, src_out: end, locked: false, ai: false, by_ai: false, look: Default::default(), transition: None, reversed_from: None };
-                self.edit_timeline("添加片段", cx, |tl| tl.clips.insert(at.min(tl.clips.len()), clip));
+                self.edit_timeline(t!("添加片段"), cx, |tl| tl.clips.insert(at.min(tl.clips.len()), clip));
                 self.select_clip(at, cx);
                 self.request_preview(cx);
             }
             DropOn::Pip(tr) => {
                 if a.kind == AssetKind::Audio {
-                    return self.notify_user("声音请拖到下面的音频轨", true, cx);
+                    return self.notify_user(t!("声音请拖到下面的音频轨"), true, cx);
                 }
                 self.add_placed(true, a.id.clone(), d.start, end, t, Some(tr), cx);
             }
             DropOn::Sound(tr) => {
                 if a.kind == AssetKind::Image || (a.kind == AssetKind::Video && !a.has_audio) {
-                    return self.notify_user("这段没有声音", true, cx);
+                    return self.notify_user(t!("这段没有声音"), true, cx);
                 }
                 self.add_placed(false, a.id.clone(), d.start, d.end.max(d.start + tlops::MIN_CLIP), t, Some(tr), cx);
             }
@@ -647,14 +647,14 @@ impl AicutApp {
     pub fn track_locked(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let locked = self.timeline().is_some_and(|tl| tl.track(key).locked);
         if locked {
-            self.notify_user("这条轨道已锁定，点轨道左边的锁解开", true, cx);
+            self.notify_user(t!("这条轨道已锁定，点轨道左边的锁解开"), true, cx);
         }
         locked
     }
 
     /// 静音 / 隐藏 / 锁定 a whole track (`what`: 0 静音, 1 隐藏, 2 锁定).
     pub fn toggle_track(&mut self, key: String, what: u8, cx: &mut Context<Self>) {
-        let label = ["轨道静音", "隐藏轨道", "锁定轨道"][what.min(2) as usize];
+        let label = [t!("轨道静音"), t!("隐藏轨道"), t!("锁定轨道")][what.min(2) as usize];
         self.edit_timeline(label, cx, |tl| {
             let st = tl.tracks.entry(key).or_default();
             match what {
@@ -670,10 +670,10 @@ impl AicutApp {
     pub fn start_player_drag(&mut self, d: PlayerDrag, cx: &mut Context<Self>) {
         self.stop_play(cx);
         let label = match d {
-            PlayerDrag::PipMove { .. } => "移动画中画",
-            PlayerDrag::PipScale { .. } => "调整画中画大小",
-            PlayerDrag::MainPan { .. } => "调整位置",
-            PlayerDrag::MainZoom { .. } => "放大画面",
+            PlayerDrag::PipMove { .. } => t!("移动画中画"),
+            PlayerDrag::PipScale { .. } => t!("调整画中画大小"),
+            PlayerDrag::MainPan { .. } => t!("调整位置"),
+            PlayerDrag::MainZoom { .. } => t!("放大画面"),
         };
         if let Some(tl) = self.timeline().cloned() {
             self.ed.history.record(&tl, label);
@@ -740,13 +740,13 @@ impl AicutApp {
     /// 踩点: find the 配乐's beats (in the background) and mark them on its track; edges snap to them.
     pub fn detect_beats(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.timeline().and_then(|t| t.music.clone()) else {
-            return self.notify_user("先选一段配乐", true, cx);
+            return self.notify_user(t!("先选一段配乐"), true, cx);
         };
         let (Some(path), Some(tools)) = (m.path.clone().filter(|f| f.is_file()), self.tools.clone()) else {
-            return self.notify_user("配乐文件找不到了", true, cx);
+            return self.notify_user(t!("配乐文件找不到了"), true, cx);
         };
         let total = self.timeline().map(|t| t.duration()).unwrap_or(60.);
-        self.notify_user("正在找节拍…", false, cx);
+        self.notify_user(t!("正在找节拍…"), false, cx);
         let job = cx.background_executor().spawn(async move { crate::core::beats::detect(&tools, &path, total + 1.) });
         cx.spawn(async move |this, cx| {
             let r = job.await;
@@ -754,14 +754,14 @@ impl AicutApp {
                 Ok(b) if b.len() >= 2 => {
                     let bpm = 60. / ((b[b.len() - 1] - b[0]) / (b.len() - 1) as f64);
                     let n = b.len();
-                    app.edit_timeline("踩点", cx, |tl| {
+                    app.edit_timeline(t!("踩点"), cx, |tl| {
                         if let Some(m) = tl.music.as_mut() {
                             m.beats = b;
                         }
                     });
-                    app.notify_user(format!("找到 {n} 个节拍点（约 {bpm:.0} BPM），拖镜头边缘会吸附到节拍；也可以「按节拍对齐镜头」"), false, cx);
+                    app.notify_user(t!("找到 {n} 个节拍点（约 {bpm} BPM），拖镜头边缘会吸附到节拍；也可以「按节拍对齐镜头」", n = n, bpm = format!("{bpm:.0}")), false, cx);
                 }
-                Ok(_) => app.notify_user("这段音乐里没找到清楚的节拍", true, cx),
+                Ok(_) => app.notify_user(t!("这段音乐里没找到清楚的节拍"), true, cx),
                 Err(e) => app.notify_user(format!("{e:#}"), true, cx),
             })
             .ok();
@@ -774,14 +774,14 @@ impl AicutApp {
     pub fn align_to_beats(&mut self, cx: &mut Context<Self>) {
         let Some(p) = self.project.as_ref() else { return };
         let Some(beats) = p.timeline.music.as_ref().map(|m| m.beats.clone()).filter(|b| b.len() >= 2) else {
-            return self.notify_user("先给配乐「踩点」", true, cx);
+            return self.notify_user(t!("先给配乐「踩点」"), true, cx);
         };
         if p.timeline.track("main").locked {
-            return self.notify_user("主轨已锁定", true, cx);
+            return self.notify_user(t!("主轨已锁定"), true, cx);
         }
         let lens: Vec<f64> = p.timeline.clips.iter().map(|c| tlops::source_len(p, &c.asset_id)).collect();
         let mut moved = 0;
-        self.edit_timeline("按节拍对齐镜头", cx, |tl| {
+        self.edit_timeline(t!("按节拍对齐镜头"), cx, |tl| {
             for i in 0..tl.clips.len().saturating_sub(1) {
                 if tl.clips[i].locked {
                     continue;
@@ -799,7 +799,7 @@ impl AicutApp {
                 }
             }
         });
-        self.notify_user(if moved > 0 { format!("{moved} 个切点对齐到了节拍上") } else { "切点已经在节拍上了".to_string() }, false, cx);
+        self.notify_user(if moved > 0 { t!("{moved} 个切点对齐到了节拍上", moved = moved) } else { t!("切点已经在节拍上了").to_string() }, false, cx);
         self.request_preview(cx);
     }
 
@@ -832,20 +832,20 @@ impl AicutApp {
 
     /// 导入 LUT: a .cube file, copied into the project folder (「LUT」), on the selected clips.
     pub fn pick_lut(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择 LUT（.cube）".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t!("选择 LUT（.cube）").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(path) = paths.into_iter().next() {
                     this.update(cx, |app, cx| {
                         let ok = std::fs::read_to_string(&path).ok().and_then(|t| crate::core::decode::read_cube(&t)).is_some();
                         if !ok {
-                            return app.notify_user("读不了这个 LUT：请选 .cube 格式的 3D LUT", true, cx);
+                            return app.notify_user(t!("读不了这个 LUT：请选 .cube 格式的 3D LUT"), true, cx);
                         }
                         let Some(pid) = app.project.as_ref().map(|p| p.id.clone()) else { return };
                         let dir = app.store.project_dir(&pid).join("LUT");
                         let dest = dir.join(path.file_name().unwrap_or_default());
                         if std::fs::create_dir_all(&dir).and_then(|_| if dest != path { std::fs::copy(&path, &dest).map(|_| ()) } else { Ok(()) }).is_err() {
-                            return app.notify_user("LUT 复制不进项目文件夹", true, cx);
+                            return app.notify_user(t!("LUT 复制不进项目文件夹"), true, cx);
                         }
                         app.set_look("LUT", cx, move |l| l.lut = Some(dest.clone()));
                     })
@@ -858,18 +858,18 @@ impl AicutApp {
 
     /// 封面: a frame of the cut (its time), a picture, or none.
     pub fn set_cover(&mut self, c: Option<crate::core::model::Cover>, cx: &mut Context<Self>) {
-        self.edit_timeline(if c.is_some() { "设置封面" } else { "去掉封面" }, cx, |tl| tl.cover = c);
+        self.edit_timeline(if c.is_some() { t!("设置封面") } else { t!("去掉封面") }, cx, |tl| tl.cover = c);
         cx.notify();
     }
 
     pub fn pick_cover_image(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择封面图片".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t!("选择封面图片").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(path) = paths.into_iter().next() {
                     this.update(cx, |app, cx| {
                         if kind_for_path(&path) != Some(AssetKind::Image) {
-                            return app.notify_user("请选一张图片（jpg、png、webp）", true, cx);
+                            return app.notify_user(t!("请选一张图片（jpg、png、webp）"), true, cx);
                         }
                         app.set_cover(Some(crate::core::model::Cover::Image(path)), cx);
                     })
@@ -883,8 +883,8 @@ impl AicutApp {
     /// 联动 on / off.
     pub fn toggle_linked(&mut self, cx: &mut Context<Self>) {
         let on = self.timeline().is_some_and(|tl| tl.unlinked);
-        self.edit_timeline(if on { "打开联动" } else { "关闭联动" }, cx, |tl| tl.unlinked = !tl.unlinked);
-        self.notify_user(if on { "联动已打开：上面的画中画、文字、声音跟着主轨的镜头走" } else { "联动已关闭：移动主轨的镜头时，其他轨道不动" }, false, cx);
+        self.edit_timeline(if on { t!("打开联动") } else { t!("关闭联动") }, cx, |tl| tl.unlinked = !tl.unlinked);
+        self.notify_user(if on { t!("联动已打开：上面的画中画、文字、声音跟着主轨的镜头走") } else { t!("联动已关闭：移动主轨的镜头时，其他轨道不动") }, false, cx);
     }
 
     /// Put a piece of an asset on a 画中画 (`pip`) or 音频 track at `at` seconds: on `track` if it fits there,
@@ -893,7 +893,7 @@ impl AicutApp {
         let Some(tl) = self.timeline() else { return };
         let total = tl.duration();
         if total <= 0. {
-            return self.notify_user("先在主轨放一个镜头", true, cx);
+            return self.notify_user(t!("先在主轨放一个镜头"), true, cx);
         }
         let at = at.clamp(0., (total - 0.1).max(0.));
         let len = (src_out - src_in).min(total - at).max(0.2);
@@ -910,7 +910,7 @@ impl AicutApp {
         let mut item = probe;
         item.track = track;
         let mut idx = 0;
-        self.edit_timeline(if pip { "添加画中画" } else { "添加声音" }, cx, |tl| {
+        self.edit_timeline(if pip { t!("添加画中画") } else { t!("添加声音") }, cx, |tl| {
             let list = if pip { &mut tl.overlays } else { &mut tl.sounds };
             list.push(item);
             idx = list.len() - 1;
@@ -935,7 +935,7 @@ impl AicutApp {
         if self.track_locked(&key, cx) {
             return;
         }
-        self.edit_timeline(if pip { "删除画中画" } else { "删除声音" }, cx, |tl| {
+        self.edit_timeline(if pip { t!("删除画中画") } else { t!("删除声音") }, cx, |tl| {
             let list = if pip { &mut tl.overlays } else { &mut tl.sounds };
             if idx < list.len() {
                 list.remove(idx);
@@ -966,7 +966,7 @@ impl AicutApp {
         let Some(c) = p.timeline.clips.get(i).cloned() else { return };
         let has = p.assets.iter().find(|a| a.id == c.asset_id).is_some_and(|a| a.has_audio && a.kind == AssetKind::Video);
         if !has || c.look.volume <= 0.001 {
-            return self.notify_user("这个镜头没有声音可以分离", true, cx);
+            return self.notify_user(t!("这个镜头没有声音可以分离"), true, cx);
         }
         let start = tlops::starts(&p.timeline)[i];
         let track = tlops::free_track(&p.timeline.sounds, start, c.duration(), None);
@@ -976,23 +976,23 @@ impl AicutApp {
         s.look.fade_in = c.look.fade_in;
         s.look.fade_out = c.look.fade_out;
         let mut idx = 0;
-        self.edit_timeline("分离音频", cx, |tl| {
+        self.edit_timeline(t!("分离音频"), cx, |tl| {
             tl.clips[i].look.volume = 0.;
             tl.sounds.push(s);
             idx = tl.sounds.len() - 1;
         });
         self.pick_placed(false, idx, cx);
-        self.notify_user("声音已分离到音频轨，镜头本身静音", false, cx);
+        self.notify_user(t!("声音已分离到音频轨，镜头本身静音"), false, cx);
     }
 
     /// 镜像 the selected clips (what is shown flips left to right).
     pub fn mirror_clips(&mut self, cx: &mut Context<Self>) {
-        self.set_look("镜像", cx, |l| l.mirror());
+        self.set_look(t!("镜像"), cx, |l| l.mirror());
     }
 
     /// 旋转 the selected clips a quarter turn clockwise.
     pub fn turn_clips(&mut self, cx: &mut Context<Self>) {
-        self.set_look("旋转", cx, |l| l.turn());
+        self.set_look(t!("旋转"), cx, |l| l.turn());
     }
 
     /// 向左裁剪 (Q) / 向右裁剪 (W): cut the clip under the playhead away before (or after) it; the rest closes up.
@@ -1002,17 +1002,17 @@ impl AicutApp {
         let tl = &p.timeline;
         let Some((i, off)) = tlops::clip_at(tl, t) else { return };
         if tl.clips[i].locked {
-            self.notify_user("这个镜头已锁定，先解锁才能裁剪", true, cx);
+            self.notify_user(t!("这个镜头已锁定，先解锁才能裁剪"), true, cx);
             return;
         }
         let d = tl.clips[i].duration();
         if off < tlops::MIN_CLIP || d - off < tlops::MIN_CLIP {
-            self.notify_user("播放头离镜头边缘太近", true, cx);
+            self.notify_user(t!("播放头离镜头边缘太近"), true, cx);
             return;
         }
         let len = tlops::source_len(p, &tl.clips[i].asset_id);
         let start = tlops::starts(tl)[i];
-        self.edit_timeline(if left { "向左裁剪" } else { "向右裁剪" }, cx, |tl| {
+        self.edit_timeline(if left { t!("向左裁剪") } else { t!("向右裁剪") }, cx, |tl| {
             if left {
                 tlops::trim_in(tl, i, off, len);
             } else {
@@ -1034,13 +1034,13 @@ impl AicutApp {
         let t = self.ed.playhead;
         let Some(p) = self.project.as_ref() else { return };
         let Some((i, src_t)) = tlops::source_time_at(&p.timeline, t) else {
-            self.notify_user("把播放头放到要定格的镜头上", true, cx);
+            self.notify_user(t!("把播放头放到要定格的镜头上"), true, cx);
             return;
         };
         let clip = p.timeline.clips[i].clone();
         let Some(a) = p.assets.iter().find(|a| a.id == clip.asset_id).cloned() else { return };
         let Some(tools) = self.tools.clone() else {
-            self.notify_user("没有找到 FFmpeg", true, cx);
+            self.notify_user(t!("没有找到 FFmpeg"), true, cx);
             return;
         };
         let at = if a.kind == AssetKind::Video { src_t } else { 0. };
@@ -1060,14 +1060,14 @@ impl AicutApp {
                 }
                 let file = match r {
                     Ok(f) => f,
-                    Err(e) => return app.notify_user(format!("定格失败：{e:#}"), true, cx),
+                    Err(e) => return app.notify_user(t!("定格失败：{e}", e = format!("{e:#}")), true, cx),
                 };
                 let Ok(asset) = media::new_asset(&file) else { return };
                 let aid = asset.id.clone();
                 app.edit_project(cx, |p| p.assets.push(asset));
                 app.kick_analysis(cx);
                 let mut at_idx = 0;
-                app.edit_timeline("定格", cx, |tl| {
+                app.edit_timeline(t!("定格"), cx, |tl| {
                     let Some(i) = tl.clips.iter().position(|c| c.id == clip_id) else { return };
                     let start = tlops::starts(tl)[i];
                     let off = t - start;
@@ -1088,7 +1088,7 @@ impl AicutApp {
                     tl.clips.insert(at_idx, still);
                 });
                 app.select_clip(at_idx, cx);
-                app.notify_user("已定格 3 秒，可以拖它的边改长短", false, cx);
+                app.notify_user(t!("已定格 3 秒，可以拖它的边改长短"), false, cx);
             })
             .ok();
         })
@@ -1099,12 +1099,12 @@ impl AicutApp {
     /// mirrored and turned like the clip, with its current crop.
     pub fn open_crop(&mut self, _window: &mut gpui::Window, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_clip else {
-            return self.notify_user("先在时间线上选一个镜头", true, cx);
+            return self.notify_user(t!("先在时间线上选一个镜头"), true, cx);
         };
         let Some(p) = self.project.as_ref() else { return };
         let Some(clip) = p.timeline.clips.get(i).cloned() else { return };
         if clip.locked {
-            return self.notify_user("这个镜头已锁定，先解锁才能裁剪", true, cx);
+            return self.notify_user(t!("这个镜头已锁定，先解锁才能裁剪"), true, cx);
         }
         let Some(a) = p.assets.iter().find(|a| a.id == clip.asset_id).cloned() else { return };
         let s = tlops::starts(&p.timeline)[i];
@@ -1173,7 +1173,7 @@ impl AicutApp {
         if apply {
             let rect = crate::core::model::clamp_crop(e.rect);
             let keep = rect[2] < 0.999 || rect[3] < 0.999;
-            self.edit_timeline("裁剪", cx, |tl| {
+            self.edit_timeline(t!("裁剪"), cx, |tl| {
                 if let Some(c) = tl.clips.get_mut(e.clip) {
                     c.look.crop = keep.then_some(rect);
                     c.by_ai = false;
@@ -1190,13 +1190,13 @@ impl AicutApp {
         let Some(p) = self.project.as_ref() else { return };
         let Some(clip) = p.timeline.clips.get(i).cloned() else { return };
         if clip.locked {
-            self.notify_user("这个镜头已锁定，先解锁才能倒放", true, cx);
+            self.notify_user(t!("这个镜头已锁定，先解锁才能倒放"), true, cx);
             return;
         }
         // already reversed: back to the original part of the file (a piece of a reversed clip maps back too)
         if let Some((orig, o_in, o_out)) = clip.reversed_from.clone() {
             let (a, b) = ((o_out - clip.src_out).max(o_in), (o_out - clip.src_in).min(o_out));
-            self.edit_timeline("取消倒放", cx, |tl| {
+            self.edit_timeline(t!("取消倒放"), cx, |tl| {
                 if let Some(c) = tl.clips.get_mut(i) {
                     c.asset_id = orig;
                     c.src_in = a;
@@ -1208,23 +1208,23 @@ impl AicutApp {
             return;
         }
         if self.ed.reversing.is_some() {
-            self.notify_user("正在倒放另一个镜头，稍等", true, cx);
+            self.notify_user(t!("正在倒放另一个镜头，稍等"), true, cx);
             return;
         }
         let Some(a) = p.assets.iter().find(|a| a.id == clip.asset_id).cloned() else { return };
         if a.kind != AssetKind::Video {
-            self.notify_user("图片不用倒放", true, cx);
+            self.notify_user(t!("图片不用倒放"), true, cx);
             return;
         }
         let Some(tools) = self.tools.clone() else {
-            self.notify_user("没有找到 FFmpeg", true, cx);
+            self.notify_user(t!("没有找到 FFmpeg"), true, cx);
             return;
         };
         let dir = self.store.project_dir(&p.id).join("倒放");
         let stem = a.name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&a.name).to_string();
         let out = crate::core::render::unique_path(&dir, &format!("倒放 {stem} {:.1}-{:.1}s", clip.src_in, clip.src_out), "mp4");
         if std::fs::create_dir_all(&dir).is_err() {
-            return self.notify_user("项目文件夹里建不了「倒放」文件夹", true, cx);
+            return self.notify_user(t!("项目文件夹里建不了「倒放」文件夹"), true, cx);
         }
         let (pid, cid, orig) = (p.id.clone(), clip.id.clone(), (clip.asset_id.clone(), clip.src_in, clip.src_out));
         self.ed.reversing = Some((cid.clone(), 0.));
@@ -1271,7 +1271,7 @@ impl AicutApp {
                 app.edit_project(cx, |p| p.assets.push(asset));
                 app.kick_analysis(cx);
                 let mut found = false;
-                app.edit_timeline("倒放", cx, |tl| {
+                app.edit_timeline(t!("倒放"), cx, |tl| {
                     if let Some(c) = tl.clips.iter_mut().find(|c| c.id == cid) {
                         c.asset_id = aid.clone();
                         c.src_in = 0.;
@@ -1283,7 +1283,7 @@ impl AicutApp {
                 });
                 if found {
                     app.request_preview(cx);
-                    app.notify_user("已倒放；再点一次「倒放」恢复正常播放", false, cx);
+                    app.notify_user(t!("已倒放；再点一次「倒放」恢复正常播放"), false, cx);
                 }
             })
             .ok();
@@ -1323,16 +1323,16 @@ impl AicutApp {
             }
         }
         if caps.is_empty() {
-            return self.notify_user("未识别到原声，请先对素材执行「AI 切分」（需连接后端）", true, cx);
+            return self.notify_user(t!("未识别到原声，请先对素材执行「AI 切分」（需连接后端）"), true, cx);
         }
         let n = caps.len();
-        self.edit_timeline("识别原声字幕", cx, |tl| tl.captions = caps);
-        self.notify_user(format!("已生成 {n} 条字幕，点时间线上的字幕可以改字"), false, cx);
+        self.edit_timeline(t!("识别原声字幕"), cx, |tl| tl.captions = caps);
+        self.notify_user(t!("已生成 {n} 条字幕，点时间线上的字幕可以改字", n = n), false, cx);
     }
 
     /// 导入 SRT as the 字幕 (replacing them).
     pub fn import_srt(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择字幕文件（.srt）".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t!("选择字幕文件（.srt）").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(path) = paths.into_iter().next() {
@@ -1341,12 +1341,12 @@ impl AicutApp {
                         let text = String::from_utf8(raw.clone()).unwrap_or_else(|_| String::from_utf8_lossy(&raw).into_owned());
                         let cues = crate::core::render::parse_srt(&text);
                         if cues.is_empty() {
-                            return app.notify_user("这个文件里没有读到字幕（要 .srt 格式，UTF-8 编码）", true, cx);
+                            return app.notify_user(t!("这个文件里没有读到字幕（要 .srt 格式，UTF-8 编码）"), true, cx);
                         }
                         let n = cues.len();
                         let caps = cues.into_iter().map(|(a, b, t)| crate::core::model::Caption { id: new_id("cap"), start: a, end: b, text: t }).collect();
-                        app.edit_timeline("导入字幕", cx, |tl| tl.captions = caps);
-                        app.notify_user(format!("已导入 {n} 条字幕"), false, cx);
+                        app.edit_timeline(t!("导入字幕"), cx, |tl| tl.captions = caps);
+                        app.notify_user(t!("已导入 {n} 条字幕", n = n), false, cx);
                     })
                     .ok();
                 }
@@ -1357,7 +1357,7 @@ impl AicutApp {
 
     pub fn clear_captions(&mut self, cx: &mut Context<Self>) {
         self.ed.sel_caption = None;
-        self.edit_timeline("清空字幕", cx, |tl| tl.captions.clear());
+        self.edit_timeline(t!("清空字幕"), cx, |tl| tl.captions.clear());
     }
 
     pub fn pick_caption(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -1393,7 +1393,7 @@ impl AicutApp {
 
     pub fn delete_caption(&mut self, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_caption.take() else { return };
-        self.edit_timeline("删除字幕", cx, |tl| {
+        self.edit_timeline(t!("删除字幕"), cx, |tl| {
             if i < tl.captions.len() {
                 tl.captions.remove(i);
             }
@@ -1408,15 +1408,15 @@ impl AicutApp {
             return;
         }
         let words = match style {
-            crate::core::model::TextStyle::Title => "输入标题",
-            crate::core::model::TextStyle::Price => "到手价 ¥99",
-            crate::core::model::TextStyle::Point => "输入卖点",
-            crate::core::model::TextStyle::Plain => "输入文字",
+            crate::core::model::TextStyle::Title => t!("输入标题"),
+            crate::core::model::TextStyle::Price => t!("到手价 ¥99"),
+            crate::core::model::TextStyle::Point => t!("输入卖点"),
+            crate::core::model::TextStyle::Plain => t!("输入文字"),
         };
         let mut item = crate::core::model::TextItem::new(style, at.min((total - 0.5).max(0.)), words);
         item.duration = item.duration.min(total - item.start).max(0.3);
         let mut idx = 0;
-        self.edit_timeline("添加文字", cx, |tl| {
+        self.edit_timeline(t!("添加文字"), cx, |tl| {
             tl.texts.push(item);
             idx = tl.texts.len() - 1;
         });
@@ -1475,7 +1475,7 @@ impl AicutApp {
 
     pub fn delete_text(&mut self, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_text.take() else { return };
-        self.edit_timeline("删除文字", cx, |tl| {
+        self.edit_timeline(t!("删除文字"), cx, |tl| {
             if i < tl.texts.len() {
                 tl.texts.remove(i);
             }
@@ -1497,9 +1497,9 @@ impl AicutApp {
     /// Set (or clear, None = 硬切) the 转场 into clip `i`; `all`: at every cut.
     pub fn set_transition(&mut self, i: usize, t: Option<crate::core::model::Transition>, all: bool, cx: &mut Context<Self>) {
         let label = match (t, all) {
-            (None, _) => "去掉转场",
-            (Some(_), true) => "全部用这个转场",
-            (Some(_), false) => "设置转场",
+            (None, _) => t!("去掉转场"),
+            (Some(_), true) => t!("全部用这个转场"),
+            (Some(_), false) => t!("设置转场"),
         };
         let keep = self.ed.sel_transition;
         self.edit_timeline(label, cx, |tl| {
@@ -1550,7 +1550,7 @@ impl AicutApp {
         }
         let Some(p) = self.project.as_ref() else { return };
         let len = tlops::source_len(p, &p.timeline.clips[i].asset_id);
-        self.edit_timeline("裁剪", cx, |tl| {
+        self.edit_timeline(t!("裁剪"), cx, |tl| {
             if which_in {
                 tlops::trim_in(tl, i, delta, len);
             } else {
@@ -1647,7 +1647,7 @@ impl AicutApp {
                 }
                 if !moving {
                     if let Some(tl) = self.timeline().cloned() {
-                        self.ed.history.record(&tl, if is_end { "调整文字时长" } else { "移动文字" });
+                        self.ed.history.record(&tl, if is_end { t!("调整文字时长") } else { t!("移动文字") });
                     }
                 }
                 self.ed.drag = Some(if is_end { Drag::TextEnd { idx, x0, orig, moving: true } } else { Drag::Text { idx, x0, orig, moving: true } });
@@ -1683,7 +1683,7 @@ impl AicutApp {
                 }
                 if !moving {
                     if let Some(tl) = self.timeline().cloned() {
-                        self.ed.history.record(&tl, "移动旁白");
+                        self.ed.history.record(&tl, t!("移动旁白"));
                     }
                 }
                 self.ed.drag = Some(Drag::Line { line, x0, orig, moving: true });
@@ -1714,7 +1714,7 @@ impl AicutApp {
                 }
                 if !moving {
                     if let Some(tl) = self.timeline().cloned() {
-                        self.ed.history.record(&tl, if pip { "移动画中画" } else { "移动声音" });
+                        self.ed.history.record(&tl, if pip { t!("移动画中画") } else { t!("移动声音") });
                     }
                 }
                 self.ed.drag = Some(Drag::Placed { pip, idx, x0, y0, orig, moving: true });
@@ -1806,7 +1806,7 @@ impl AicutApp {
         self.stop_play(cx);
         if matches!(d, Drag::TrimIn { .. } | Drag::TrimOut { .. } | Drag::PlacedIn { .. } | Drag::PlacedOut { .. }) {
             if let Some(tl) = self.timeline().cloned() {
-                self.ed.history.record(&tl, "裁剪");
+                self.ed.history.record(&tl, t!("裁剪"));
             }
         }
         self.ed.drag = Some(d);
@@ -1845,7 +1845,7 @@ impl AicutApp {
             let to = self.ed.drop_at.take().unwrap_or(clip);
             if to != clip && to != clip + 1 {
                 let mut at = clip;
-                self.edit_timeline("移动镜头", cx, |tl| at = tlops::move_clip(tl, clip, to));
+                self.edit_timeline(t!("移动镜头"), cx, |tl| at = tlops::move_clip(tl, clip, to));
                 self.ed.sel_more.clear();
                 self.select_after_edit(at, cx);
             }
@@ -1863,7 +1863,7 @@ impl AicutApp {
         let Some(tl) = self.timeline() else { return };
         let Some(c) = tl.clips.get(clip).cloned() else { return };
         if tl.clips.len() < 2 || c.locked || tl.track("main").locked {
-            return self.notify_user("主轨道需至少保留一个片段", true, cx);
+            return self.notify_user(t!("主轨道需至少保留一个片段"), true, cx);
         }
         let len = c.duration();
         // the same picture as on the main track: filling the frame (cut off at the sides) or all of it
@@ -1882,7 +1882,7 @@ impl AicutApp {
             .unwrap_or(1.)
             .clamp(0.05, 4.);
         let mut idx = 0;
-        self.edit_timeline("移到画中画轨", cx, |tl| {
+        self.edit_timeline(t!("移到画中画轨"), cx, |tl| {
             tl.clips.remove(clip);
             let total = tl.duration();
             let start = start.clamp(0., (total - 0.1).max(0.));
@@ -1899,7 +1899,7 @@ impl AicutApp {
     pub fn pip_to_main(&mut self, idx: usize, at: usize, cx: &mut Context<Self>) {
         let Some(o) = self.timeline().and_then(|tl| tl.overlays.get(idx)).cloned() else { return };
         let mut i = at;
-        self.edit_timeline("移到主轨", cx, |tl| {
+        self.edit_timeline(t!("移到主轨"), cx, |tl| {
             tl.overlays.remove(idx);
             i = at.min(tl.clips.len());
             tl.clips.insert(i, Clip { id: new_id("c"), asset_id: o.asset_id.clone(), src_in: o.src_in, src_out: o.src_out, locked: false, ai: false, by_ai: false, look: o.look.clone(), transition: None, reversed_from: None });
@@ -1915,7 +1915,7 @@ impl AicutApp {
         let after = self.ed.sel_clip.filter(|i| self.timeline().is_some_and(|tl| *i < tl.clips.len()));
         let b = end.max(start + tlops::MIN_CLIP);
         let mut idx = 0;
-        self.edit_timeline("添加片段", cx, |tl| idx = tlops::insert(tl, after, &asset_id, start, b));
+        self.edit_timeline(t!("添加片段"), cx, |tl| idx = tlops::insert(tl, after, &asset_id, start, b));
         self.select_clip(idx, cx);
         self.refresh_projects();
     }
@@ -1926,7 +1926,7 @@ impl AicutApp {
         self.ed.sel_clip = n.checked_sub(1);
         self.add_segment(asset_id, start, end, cx);
         let n = self.timeline().map(|tl| tl.clips.len()).unwrap_or(0);
-        self.notify_user(format!("已添加到时间线（共 {n} 个片段）"), false, cx);
+        self.notify_user(t!("已添加到时间线（共 {n} 个片段）", n = n), false, cx);
     }
 
     pub fn replace_selected(&mut self, asset_id: String, start: f64, end: f64, cx: &mut Context<Self>) {
@@ -1934,7 +1934,7 @@ impl AicutApp {
         if self.selected_locked(cx) {
             return;
         }
-        self.edit_timeline("替换镜头", cx, |tl| {
+        self.edit_timeline(t!("替换镜头"), cx, |tl| {
             tlops::replace(tl, i, &asset_id, start, end);
             tl.clips[i].by_ai = false;
         });
@@ -1947,7 +1947,7 @@ impl AicutApp {
             self.edit_project(cx, |p| p.timeline = prev);
             self.clamp_editor(cx);
             self.sync_line_input(cx);
-            self.notify_user(format!("已撤销：{label}"), false, cx);
+            self.notify_user(t!("已撤销：{label}", label = label), false, cx);
         }
     }
 
@@ -1957,7 +1957,7 @@ impl AicutApp {
             self.edit_project(cx, |p| p.timeline = next);
             self.clamp_editor(cx);
             self.sync_line_input(cx);
-            self.notify_user(format!("已重做：{label}"), false, cx);
+            self.notify_user(t!("已重做：{label}", label = label), false, cx);
         }
     }
 
@@ -2031,7 +2031,7 @@ impl AicutApp {
         let Some(tl) = self.timeline() else { return };
         let start = tlops::starts(tl)[i] + 0.1;
         let mut idx = 0;
-        self.edit_timeline("添加旁白", cx, |tl| {
+        self.edit_timeline(t!("添加旁白"), cx, |tl| {
             tl.voice.push(VoiceLine { id: new_id("v"), start, text: String::new(), duration: 0., audio: None, by_ai: false });
             tl.voice.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
             idx = tl.voice.iter().position(|v| (v.start - start).abs() < 1e-9 && v.text.is_empty()).unwrap_or(0);
@@ -2042,7 +2042,7 @@ impl AicutApp {
 
     pub fn delete_line(&mut self, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_line else { return };
-        self.edit_timeline("删除旁白", cx, |tl| {
+        self.edit_timeline(t!("删除旁白"), cx, |tl| {
             if i < tl.voice.len() {
                 tl.voice.remove(i);
             }
@@ -2069,7 +2069,7 @@ impl AicutApp {
         let Some(i) = self.ed.sel_line else { return };
         let Some(text) = self.timeline().and_then(|t| t.voice.get(i)).map(|v| v.text.clone()) else { return };
         let crate::ai::Ai::Remote(remote) = self.ai() else {
-            return self.notify_user("AI 改短要先在「设置 · AI 与云端」里连接后端", true, cx);
+            return self.notify_user(t!("AI 改短要先在「设置 · AI 与云端」里连接后端"), true, cx);
         };
         if self.ed.shortening.is_some() || text.trim().is_empty() {
             return;
@@ -2095,14 +2095,14 @@ impl AicutApp {
                             }
                         });
                         if let Some(b) = before {
-                            app.ed.history.record(&b, "AI 改短"); // 改短 can be undone
+                            app.ed.history.record(&b, t!("AI 改短")); // 改短 can be undone
                         }
                         app.ed.sel_line = keep;
                         app.sync_line_input(cx);
-                        app.notify_user(format!("已改短：{}（约 {:.1} 秒）", resp.text, resp.estimated_seconds), false, cx);
+                        app.notify_user(t!("已改短：{text}（约 {s} 秒）", text = resp.text, s = format!("{:.1}", resp.estimated_seconds)), false, cx);
                     }
                     Ok(_) => {}
-                    Err(e) => app.notify_user(format!("AI 改短没有成功：{e}"), true, cx),
+                    Err(e) => app.notify_user(t!("AI 改短没有成功：{e}", e = e), true, cx),
                 }
                 cx.notify();
             })
@@ -2115,7 +2115,7 @@ impl AicutApp {
     /// project folder (voice/<line id>.wav) and its real length replaces the estimate.
     pub fn voice_lines(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if !self.ai().is_remote() {
-            return self.notify_user("配音要先在「设置 · AI 与云端」里连接后端", true, cx);
+            return self.notify_user(t!("配音要先在「设置 · AI 与云端」里连接后端"), true, cx);
         }
         if self.ed.voicing.is_some() || ids.is_empty() {
             return;
@@ -2131,9 +2131,9 @@ impl AicutApp {
             let ok = job.total - job.failed.len();
             self.refresh_account(cx);
             if job.failed.is_empty() {
-                self.notify_user(format!("配音完成：{ok} 句。播放就能听到，导出时一起混进去"), false, cx);
+                self.notify_user(t!("配音完成：{ok} 句。播放就能听到，导出时一起混进去", ok = ok), false, cx);
             } else {
-                self.notify_user(format!("配音完成 {ok} 句，{} 句没成功：{}", job.failed.len(), job.failed.join("；")), true, cx);
+                self.notify_user(t!("配音完成 {ok} 句，{failed} 句没成功：{why}", ok = ok, failed = job.failed.len(), why = job.failed.join(t!("；"))), true, cx);
             }
             return cx.notify();
         }
@@ -2151,7 +2151,7 @@ impl AicutApp {
         let task = cx.background_executor().spawn(async move {
             let req = crate::ai::types::SynthesizeRequest { text: line.text.clone(), voice: "zh_female_natural".into(), speed: 1.0 };
             let resp = remote.synthesize(&req).map_err(|e| e.to_string())?;
-            let bytes = base64::engine::general_purpose::STANDARD.decode(resp.audio_base64.as_bytes()).map_err(|e| format!("声音数据不对：{e}"))?;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(resp.audio_base64.as_bytes()).map_err(|e| t!("声音数据不对：{e}", e = e))?;
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let ext = if resp.format.is_empty() { "wav".to_string() } else { resp.format.clone() };
             let path = dir.join(format!("{}.{ext}", line.id));
@@ -2327,7 +2327,7 @@ impl AicutApp {
     // ------------------------------------------------------------------ music
 
     pub fn pick_music(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择配乐".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t!("选择配乐").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(path) = paths.into_iter().next() {
@@ -2341,16 +2341,16 @@ impl AicutApp {
     /// Lay a local audio file under the whole timeline (looped if shorter).
     pub fn set_music(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if kind_for_path(&path) != Some(AssetKind::Audio) {
-            self.notify_user("请选择音频文件（mp3、wav、m4a、aac、flac、ogg）", true, cx);
+            self.notify_user(t!("请选择音频文件（mp3、wav、m4a、aac、flac、ogg）"), true, cx);
             return;
         }
-        let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "配乐".into());
-        self.edit_timeline("选择配乐", cx, |tl| tl.music = Some(MusicTrack { name, path: Some(path), duck_db: 0., beats: Vec::new() }));
-        self.notify_user("已加入配乐，预览和导出都会带上", false, cx);
+        let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| t!("配乐").into());
+        self.edit_timeline(t!("选择配乐"), cx, |tl| tl.music = Some(MusicTrack { name, path: Some(path), duck_db: 0., beats: Vec::new() }));
+        self.notify_user(t!("已加入配乐，预览和导出都会带上"), false, cx);
     }
 
     pub fn remove_music(&mut self, cx: &mut Context<Self>) {
-        self.edit_timeline("移除配乐", cx, |tl| tl.music = None);
+        self.edit_timeline(t!("移除配乐"), cx, |tl| tl.music = None);
     }
 
     // ------------------------------------------------------------------ playback
@@ -2369,11 +2369,11 @@ impl AicutApp {
         let Some(p) = self.project.as_ref() else { return };
         let total = p.timeline.duration();
         if p.timeline.clips.is_empty() {
-            self.notify_user("时间线是空的，先生成初剪或加几个镜头", true, cx);
+            self.notify_user(t!("时间线是空的，先生成初剪或加几个镜头"), true, cx);
             return;
         }
         let Some(tools) = self.tools.clone() else {
-            self.notify_user("找不到 FFmpeg，无法播放", true, cx);
+            self.notify_user(t!("找不到 FFmpeg，无法播放"), true, cx);
             return;
         };
         // at the end: play again from the start

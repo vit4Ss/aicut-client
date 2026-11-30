@@ -23,7 +23,7 @@ pub fn detect(tools: &Tools, path: &Path, max_secs: f64) -> Result<Vec<f64>> {
         .stderr(Stdio::piped())
         .output()?;
     if !o.status.success() {
-        bail!("读不了这段声音：{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+        bail!(t!("读不了这段声音：{err}", err = String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")));
     }
     let pcm: Vec<f32> = o.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     Ok(beats_in(&pcm))

@@ -50,8 +50,8 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
             .items_center()
             .justify_center()
             .gap(px(12.))
-            .child(hint("没有打开的项目", t))
-            .child(button("wf-home", "回到首页", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Home), cx))))
+            .child(hint(t!("没有打开的项目"), t))
+            .child(button("wf-home", t!("回到首页"), None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Home), cx))))
             .into_any_element();
     };
     let page = PageKind::Workspace;
@@ -76,25 +76,25 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     };
     let side_tabs = tab_row(
         vec![
-            ("side-assets", "素材".into(), app.side_tab == SideTab::Assets, |a, cx| a.set_side_tab(SideTab::Assets, cx)),
-            ("side-audio", "音频".into(), app.side_tab == SideTab::Audio, |a, cx| a.set_side_tab(SideTab::Audio, cx)),
-            ("side-text", "文本".into(), app.side_tab == SideTab::Text, |a, cx| a.set_side_tab(SideTab::Text, cx)),
-            ("side-trans", "转场".into(), app.side_tab == SideTab::Transition, |a, cx| a.set_side_tab(SideTab::Transition, cx)),
-            ("side-filter", "滤镜".into(), app.side_tab == SideTab::Filter, |a, cx| a.set_side_tab(SideTab::Filter, cx)),
-            ("side-ref", "参考片".into(), app.side_tab == SideTab::Reference, |a, cx| a.set_side_tab(SideTab::Reference, cx)),
-            ("side-brief", "宣传任务".into(), app.side_tab == SideTab::Brief, |a, cx| a.set_side_tab(SideTab::Brief, cx)),
+            ("side-assets", t!("素材").into(), app.side_tab == SideTab::Assets, |a, cx| a.set_side_tab(SideTab::Assets, cx)),
+            ("side-audio", t!("音频").into(), app.side_tab == SideTab::Audio, |a, cx| a.set_side_tab(SideTab::Audio, cx)),
+            ("side-text", t!("文本").into(), app.side_tab == SideTab::Text, |a, cx| a.set_side_tab(SideTab::Text, cx)),
+            ("side-trans", t!("转场").into(), app.side_tab == SideTab::Transition, |a, cx| a.set_side_tab(SideTab::Transition, cx)),
+            ("side-filter", t!("滤镜").into(), app.side_tab == SideTab::Filter, |a, cx| a.set_side_tab(SideTab::Filter, cx)),
+            ("side-ref", t!("参考片").into(), app.side_tab == SideTab::Reference, |a, cx| a.set_side_tab(SideTab::Reference, cx)),
+            ("side-brief", t!("宣传任务").into(), app.side_tab == SideTab::Brief, |a, cx| a.set_side_tab(SideTab::Brief, cx)),
         ],
         t,
         cx,
     );
     let side_title = match app.side_tab {
-        SideTab::Assets => "素材",
-        SideTab::Audio => "音频",
-        SideTab::Text => "文本",
-        SideTab::Transition => "转场",
-        SideTab::Filter => "滤镜",
-        SideTab::Reference => "参考片",
-        SideTab::Brief => "宣传任务",
+        SideTab::Assets => t!("素材"),
+        SideTab::Audio => t!("音频"),
+        SideTab::Text => t!("文本"),
+        SideTab::Transition => t!("转场"),
+        SideTab::Filter => t!("滤镜"),
+        SideTab::Reference => t!("参考片"),
+        SideTab::Brief => t!("宣传任务"),
     };
     let side = Panel::new("side", side_title, "film", side_body).tabs(side_tabs);
 
@@ -112,19 +112,19 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         }
     };
     let mut views: Vec<(&'static str, SharedString, bool, TabAction)> = vec![
-        ("view-source", "原片".into(), focus == Focus::Source, |a, cx| a.work(Focus::Source, cx)),
-        ("view-edit", "成片".into(), focus == Focus::Edit, |a, cx| a.work(Focus::Edit, cx)),
+        ("view-source", t!("原片").into(), focus == Focus::Source, |a, cx| a.work(Focus::Source, cx)),
+        ("view-edit", t!("成片").into(), focus == Focus::Edit, |a, cx| a.work(Focus::Edit, cx)),
     ];
     if reference.is_some() {
-        views.push(("view-ref", "参考片".into(), focus == Focus::Reference, |a, cx| a.work(Focus::Reference, cx)));
+        views.push(("view-ref", t!("参考片").into(), focus == Focus::Reference, |a, cx| a.work(Focus::Reference, cx)));
     }
-    let center = Panel::new("player", "播放器", "play", player).note(player_note).tabs(tab_row(views, t, cx));
+    let center = Panel::new("player", t!("播放器"), "play", player).note(player_note).tabs(tab_row(views, t, cx));
 
     // ---- right: what is selected
     let inspect = match (focus, &reference) {
-        (Focus::Source, _) => Panel::new("inspect", "片段", "film", crate::screens::assets_real::segment_pane(app, &p, t, cx)),
-        (Focus::Reference, Some(r)) => Panel::new("inspect", "镜头与节奏", "clock", crate::screens::reference_real::shot_props(app, &p, r, t, cx)),
-        _ => Panel::new("inspect", "属性", "wand", crate::screens::editor_real::props_pane(app, &p, window, t, cx)),
+        (Focus::Source, _) => Panel::new("inspect", t!("片段"), "film", crate::screens::assets_real::segment_pane(app, &p, t, cx)),
+        (Focus::Reference, Some(r)) => Panel::new("inspect", t!("镜头与节奏"), "clock", crate::screens::reference_real::shot_props(app, &p, r, t, cx)),
+        _ => Panel::new("inspect", t!("属性"), "wand", crate::screens::editor_real::props_pane(app, &p, window, t, cx)),
     };
 
     // ---- bottom: the timeline that goes with the player
@@ -147,11 +147,11 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
             (tl, String::new())
         }
     };
-    let mut bottom = Panel::new("timeline", "时间线", "scissors", timeline).note(tl_note);
+    let mut bottom = Panel::new("timeline", t!("时间线"), "scissors", timeline).note(tl_note);
     if reference.is_some() {
         let tl_tabs: Vec<(&'static str, SharedString, bool, TabAction)> = vec![
-            ("tl-edit", "时间线".into(), focus != Focus::Reference, |a, cx| a.work(Focus::Edit, cx)),
-            ("tl-ref", "分镜对照".into(), focus == Focus::Reference, |a, cx| a.work(Focus::Reference, cx)),
+            ("tl-edit", t!("时间线").into(), focus != Focus::Reference, |a, cx| a.work(Focus::Edit, cx)),
+            ("tl-ref", t!("分镜对照").into(), focus == Focus::Reference, |a, cx| a.work(Focus::Reference, cx)),
         ];
         bottom = bottom.tabs(tab_row(tl_tabs, t, cx));
     }

@@ -13,11 +13,11 @@ use crate::ui::{badge, button, hint, icon, BtnKind, BtnSize};
 fn greeting() -> &'static str {
     use chrono::Timelike;
     match chrono::Local::now().hour() {
-        0..=4 => "夜深了",
-        5..=10 => "早上好",
-        11..=12 => "中午好",
-        13..=17 => "下午好",
-        _ => "晚上好",
+        0..=4 => t!("夜深了"),
+        5..=10 => t!("早上好"),
+        11..=12 => t!("中午好"),
+        13..=17 => t!("下午好"),
+        _ => t!("晚上好"),
     }
 }
 
@@ -172,7 +172,7 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
         .justify_center()
         .rounded(px(8.))
         .cursor_pointer()
-        .tooltip(crate::ui::tip(if folded { "展开侧边栏" } else { "收起侧边栏" }))
+        .tooltip(crate::ui::tip(if folded { t!("展开侧边栏") } else { t!("收起侧边栏") }))
         .hover_anim(|d, p| {
             d.hover_overlay(8., t.hover_tint, p)
                 .child(icon("sidebar", 17., crate::ui::mix(t.text3, t.text, p)).with_transformation(gpui::Transformation::scale(gpui::size(1. + 0.12 * p, 1. + 0.12 * p))))
@@ -199,7 +199,7 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
         .child(div().flex_1())
         .child(account)
         .child(
-            nav_item("nav-settings", "cpu", "设置", matches!(app.overlay, Overlay::Settings(_)), fold, t)
+            nav_item("nav-settings", "cpu", t!("设置"), matches!(app.overlay, Overlay::Settings(_)), fold, t)
                 .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::General), cx))),
         );
     // the line on its right: drag it to make the bar wider or narrower (far enough left, it folds to icons);
@@ -216,7 +216,7 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
         .flex()
         .justify_center()
         .cursor(CursorStyle::ResizeLeftRight)
-        .tooltip(crate::ui::tip("拖动调整宽度，双击恢复默认"))
+        .tooltip(crate::ui::tip(t!("拖动调整宽度，双击恢复默认")))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -244,17 +244,17 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
 fn account_name(app: &AicutApp) -> String {
     match (&app.online.account, app.ai().is_remote()) {
         (Some(a), _) => a.name.clone(),
-        (None, true) => "AICut 后端".into(),
-        (None, false) => "未连接后端".into(),
+        (None, true) => t!("AICut 后端").into(),
+        (None, false) => t!("未连接后端").into(),
     }
 }
 
 fn account_line(app: &AicutApp) -> String {
     match (&app.online.account, app.ai().is_remote()) {
-        (Some(a), _) if a.plan.is_empty() => format!("积分 {}", a.credits),
-        (Some(a), _) => format!("{} · 积分 {}", a.plan, a.credits),
-        (None, true) => "正在读取账户…".into(),
-        (None, false) => "连接后端以启用 AI 功能".into(),
+        (Some(a), _) if a.plan.is_empty() => t!("积分 {n}", n = a.credits),
+        (Some(a), _) => t!("{plan} · 积分 {n}", plan = a.plan, n = a.credits),
+        (None, true) => t!("正在读取账户…").into(),
+        (None, false) => t!("连接后端以启用 AI 功能").into(),
     }
 }
 
@@ -328,8 +328,8 @@ pub fn project_card(app: &AicutApp, s: &ProjectSummary, width: Option<f32>, wind
     } else {
         cover = cover.child(div().size_full().flex().items_center().justify_center().child(icon("film", 28. + 4. * p, crate::ui::mix(t.text3, t.text2, p))));
     }
-    let tag = if s.duration > 0. { "已有初剪" } else if s.asset_count > 0 { "素材已导入" } else { "空项目" };
-    let meta = if s.missing { format!("原来在 {}", s.dir.display()) } else { format!("{} · {} 个素材 · {}", s.aspect.label(), s.asset_count, friendly_time(&s.modified)) };
+    let tag = if s.duration > 0. { t!("已有初剪") } else if s.asset_count > 0 { t!("素材已导入") } else { t!("空项目") };
+    let meta = if s.missing { t!("原来在 {dir}", dir = s.dir.display()) } else { t!("{aspect} · {n} 个素材 · {time}", aspect = s.aspect.label(), n = s.asset_count, time = friendly_time(&s.modified)) };
     let name = s.name.clone();
     cover = cover.child(badge(tag).absolute().top(px(8.)).left(px(8.)));
     if s.missing {
@@ -346,8 +346,8 @@ pub fn project_card(app: &AicutApp, s: &ProjectSummary, width: Option<f32>, wind
                 .text_color(gpui::rgb(0xffffff))
                 .text_size(px(12.))
                 .child(icon("alert", 22., t.amber))
-                .child("找不到项目文件夹")
-                .child(div().text_color(gpui::rgba(0xffffffb3)).child("点一下重新找到它")),
+                .child(t!("找不到项目文件夹"))
+                .child(div().text_color(gpui::rgba(0xffffffb3)).child(t!("点一下重新找到它"))),
         );
     }
     if s.duration > 0. {
@@ -434,11 +434,11 @@ fn no_projects(id: &'static str, t: &Theme, cx: &mut Context<AicutApp>) -> gpui:
         .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(soft))
         .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.new_project_with_files(paths.paths().to_vec(), cx)))
         .child(div().size(px(52.)).rounded_full().bg(t.raised).flex().items_center().justify_center().child(icon("upload", 24., t.text2)))
-        .child(div().mt(px(14.)).text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("暂无项目"))
-        .child(div().mt(px(6.)).child(hint("将视频、图片、音频或文件夹拖到此处，新建项目并导入", t)))
+        .child(div().mt(px(14.)).text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(t!("暂无项目")))
+        .child(div().mt(px(6.)).child(hint(t!("将视频、图片、音频或文件夹拖到此处，新建项目并导入"), t)))
         .child(
             div().mt(px(18.)).child(
-                button(SharedString::from(format!("{id}-pick")), "导入素材", Some("folder_plus"), BtnKind::Outline, BtnSize::Md, t)
+                button(SharedString::from(format!("{id}-pick")), t!("导入素材"), Some("folder_plus"), BtnKind::Outline, BtnSize::Md, t)
                     .on_click(cx.listener(|this, _, _, cx| this.pick_files_for_new_project(cx))),
             ),
         )
@@ -451,11 +451,11 @@ fn no_projects(id: &'static str, t: &Theme, cx: &mut Context<AicutApp>) -> gpui:
                 .flex()
                 .items_start()
                 .gap(px(14.))
-                .child(step("1", "导入素材", "视频、图片、音频"))
+                .child(step("1", t!("导入素材"), t!("视频、图片、音频")))
                 .child(arrow())
-                .child(step("2", "填写卖点，生成初剪", "AI 匹配镜头、文案与配乐"))
+                .child(step("2", t!("填写卖点，生成初剪"), t!("AI 匹配镜头、文案与配乐")))
                 .child(arrow())
-                .child(step("3", "精剪并导出", "在时间线上调整后导出")),
+                .child(step("3", t!("精剪并导出"), t!("在时间线上调整后导出"))),
         )
 }
 
@@ -475,17 +475,17 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
         .gap(px(28.))
         .px(px(40.))
         .py(px(32.))
-        .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(format!("{}，今天做哪条宣传片？", greeting())))
+        .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t!("{greeting}，今天做哪条宣传片？", greeting = greeting())))
         .child(
             div()
                 .flex()
                 .gap(px(16.))
                 .child(
-                    start_card("start-new", "plus", "新建宣传片", "导入素材并填写卖点，生成可编辑的初剪", true, t)
+                    start_card("start-new", "plus", t!("新建宣传片"), t!("导入素材并填写卖点，生成可编辑的初剪"), true, t)
                         .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
                 )
                 .child(
-                    start_card("start-remix", "film", "复刻热门视频", "粘贴抖音 / TikTok 链接，按原视频节奏复刻", false, t)
+                    start_card("start-remix", "film", t!("复刻热门视频"), t!("粘贴抖音 / TikTok 链接，按原视频节奏复刻"), false, t)
                         .on_click(cx.listener(|this, _, _, cx| this.new_project_at(crate::app::Focus::Reference, cx))),
                 ),
         )
@@ -504,8 +504,8 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
                                 .flex()
                                 .items_end()
                                 .gap(px(10.))
-                                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("最近项目"))
-                                .child(hint(format!("{count} 个"), t)),
+                                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t!("最近项目")))
+                                .child(hint(t!("{count} 个", count = count), t)),
                         )
                         .child(
                             div().flex().items_center().gap(px(18.)).child(
@@ -520,7 +520,7 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
                                     .hover_anim(|d, p| d.text_color(crate::ui::mix(t.text2, t.text, p)))
                                     .on_click(cx.listener(|this, _, _, cx| this.open_project_dialog(cx)))
                                     .child(icon("folder_open", 14., t.text2))
-                                    .child("打开项目"),
+                                    .child(t!("打开项目")),
                             ).child(
                             div()
                                 .id("all-projects")
@@ -532,7 +532,7 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
                                 .cursor_pointer()
                                 .hover_anim(|d, p| {
                                     d.text_color(crate::ui::mix(t.text2, t.text, p))
-                                        .child("全部项目")
+                                        .child(t!("全部项目"))
                                         .child(div().pl(px(3. * p)).child(icon("chev_right", 14., crate::ui::mix(t.text2, t.text, p))))
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Projects), cx))),
@@ -555,11 +555,11 @@ fn projects_page(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
         let mut actions = div().flex().gap(px(14.)).text_size(px(12.));
         if !s.missing {
             actions = actions
-                .child(link(format!("rename-{rid}").into(), "重命名", t.accent).on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rid, window, cx))))
-                .child(link(format!("reveal-{}", s.id).into(), "打开文件夹", t.text2).on_click(move |_, _, cx| cx.open_with_system(&dir)));
+                .child(link(format!("rename-{rid}").into(), t!("重命名"), t.accent).on_click(cx.listener(move |this, _, window, cx| this.start_rename(&rid, window, cx))))
+                .child(link(format!("reveal-{}", s.id).into(), t!("打开文件夹"), t.text2).on_click(move |_, _, cx| cx.open_with_system(&dir)));
         }
         actions = actions.child(
-            link(format!("delete-{did}").into(), if s.missing { "从列表移除" } else { "删除" }, t.text3)
+            link(format!("delete-{did}").into(), if s.missing { t!("从列表移除") } else { t!("删除") }, t.text3)
                 .on_click(cx.listener(move |this, _, window, cx| this.confirm_delete(did.clone(), window, cx))),
         );
         let place = if s.missing { None } else { Some(hint(s.dir.display().to_string(), t).truncate()) };
@@ -591,18 +591,18 @@ fn projects_page(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                                 .flex()
                                 .items_end()
                                 .gap(px(12.))
-                                .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("我的项目"))
-                                .child(hint(format!("{} 个", app.projects.len()), t)),
+                                .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(t!("我的项目")))
+                                .child(hint(t!("{count} 个", count = app.projects.len()), t)),
                         )
-                        .child(hint("每个项目是一个文件夹，放在哪里都可以。拷到别的电脑上，用「打开项目」就能接着剪。", t)),
+                        .child(hint(t!("每个项目是一个文件夹，放在哪里都可以。拷到别的电脑上，用「打开项目」就能接着剪。"), t)),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_none()
                         .gap(px(8.))
-                        .child(button("open-project", "打开项目", Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open_project_dialog(cx))))
-                        .child(button("new-proj", "新建宣传片", Some("plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.new_project(cx)))),
+                        .child(button("open-project", t!("打开项目"), Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open_project_dialog(cx))))
+                        .child(button("new-proj", t!("新建宣传片"), Some("plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.new_project(cx)))),
                 ),
         )
         .when(empty, |d| d.child(no_projects("projects-drop", t, cx)))
@@ -619,9 +619,9 @@ pub fn new_project_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut C
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(field("项目名称", crate::screens::assets_real::input_box(&app.inputs().new_name, 38., window, cx, t)))
+        .child(field(t!("项目名称"), crate::screens::assets_real::input_box(&app.inputs().new_name, 38., window, cx, t)))
         .child(field(
-            "保存位置",
+            t!("保存位置"),
             div()
                 .flex()
                 .items_center()
@@ -641,7 +641,7 @@ pub fn new_project_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut C
                         .child(icon("folder_open", 15., t.text3))
                         .child(div().min_w_0().truncate().child(app.np.parent.display().to_string())),
                 )
-                .child(button("np-parent", "更改…", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.choose_new_project_parent(cx)))),
+                .child(button("np-parent", t!("更改…"), None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.choose_new_project_parent(cx)))),
         ))
         .child(
             div()
@@ -654,7 +654,7 @@ pub fn new_project_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut C
                 .text_size(px(12.))
                 .text_color(t.text2)
                 .child(icon("folder_open", 15., t.accent))
-                .child(div().flex_1().min_w_0().child(format!("会新建文件夹 {}，项目文件、配音、AI 补镜和导出的成片都放在里面。", folder.display()))),
+                .child(div().flex_1().min_w_0().child(t!("会新建文件夹 {folder}，项目文件、配音、AI 补镜和导出的成片都放在里面。", folder = folder.display()))),
         );
     if let Some(e) = &app.np.error {
         body = body.child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.amber).child(icon("alert", 14., t.amber)).child(e.clone()));
@@ -664,9 +664,9 @@ pub fn new_project_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut C
         .flex()
         .justify_end()
         .gap(px(10.))
-        .child(button("np-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
-        .child(button("np-create", "创建", None, BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.create_from_dialog(cx))));
-    crate::screens::online::dialog("new-project", "新建宣传片", 520., body, foot, t, cx)
+        .child(button("np-cancel", t!("取消"), None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
+        .child(button("np-create", t!("创建"), None, BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.create_from_dialog(cx))));
+    crate::screens::online::dialog("new-project", t!("新建宣传片"), 520., body, foot, t, cx)
 }
 
 pub fn render(app: &AicutApp, tab: HomeTab, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
@@ -763,8 +763,8 @@ pub fn project_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
     let close = |this: &mut AicutApp| this.overlay = Overlay::None;
     let history = &app.ed.history;
     let undo = match history.undo_label() {
-        Some(l) => SharedString::from(format!("撤销「{l}」")),
-        None => "撤销".into(),
+        Some(l) => SharedString::from(t!("撤销「{l}」", l = l)),
+        None => t!("撤销").into(),
     };
     let mut menu = div()
         .id("project-menu")
@@ -781,10 +781,10 @@ pub fn project_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
                 .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).truncate().child(p.name.clone()))
                 .child(hint(dir.display().to_string(), t).truncate()),
         )
-        .child(menu_item("pm-home", "grid", "回到首页".into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Home), cx))))
+        .child(menu_item("pm-home", "grid", t!("回到首页").into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Home), cx))))
         .child(sep())
-        .child(menu_item("pm-new", "plus", "新建宣传片…".into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.new_project(cx))))
-        .child(menu_item("pm-open", "folder_plus", "打开项目…".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+        .child(menu_item("pm-new", "plus", t!("新建宣传片…").into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.new_project(cx))))
+        .child(menu_item("pm-open", "folder_plus", t!("打开项目…").into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
             close(this);
             this.open_project_dialog(cx);
         })));
@@ -797,15 +797,15 @@ pub fn project_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
     }
     menu = menu
         .child(sep())
-        .child(menu_item("pm-import", "upload", "导入素材…".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+        .child(menu_item("pm-import", "upload", t!("导入素材…").into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
             close(this);
             this.pick_files(cx);
         })))
-        .child(menu_item("pm-srt", "captions", "导入字幕（SRT）…".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+        .child(menu_item("pm-srt", "captions", t!("导入字幕（SRT）…").into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
             close(this);
             this.import_srt(cx);
         })))
-        .child(menu_item("pm-export", "download", "导出…".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+        .child(menu_item("pm-export", "download", t!("导出…").into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
             close(this);
             this.open_export(cx);
         })))
@@ -814,22 +814,22 @@ pub fn project_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
             close(this);
             this.undo(cx);
         })))
-        .child(menu_item("pm-redo", "redo", "重做".into(), Some("Ctrl+Y"), history.can_redo(), t).on_click(cx.listener(move |this, _, _, cx| {
+        .child(menu_item("pm-redo", "redo", t!("重做").into(), Some("Ctrl+Y"), history.can_redo(), t).on_click(cx.listener(move |this, _, _, cx| {
             close(this);
             this.redo(cx);
         })))
         .child(sep())
-        .child(menu_item("pm-rename", "pencil", "重命名项目".into(), None, true, t).on_click(cx.listener(move |this, _, window, cx| {
+        .child(menu_item("pm-rename", "pencil", t!("重命名项目").into(), None, true, t).on_click(cx.listener(move |this, _, window, cx| {
             close(this);
             this.start_rename(&pid, window, cx);
         })))
-        .child(menu_item("pm-folder", "folder_open", "打开项目文件夹".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+        .child(menu_item("pm-folder", "folder_open", t!("打开项目文件夹").into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
             this.open(Overlay::None, cx);
             cx.open_with_system(&dir);
         })))
         .child(sep())
-        .child(menu_item("pm-keys", "keyboard", "快捷键".into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::Keys), cx))))
-        .child(menu_item("pm-settings", "cpu", "设置".into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::General), cx))));
+        .child(menu_item("pm-keys", "keyboard", t!("快捷键").into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::Keys), cx))))
+        .child(menu_item("pm-settings", "cpu", t!("设置").into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::General), cx))));
     title_menu("project-menu-backdrop", menu, t, cx)
 }
 
@@ -840,8 +840,8 @@ pub fn layout_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
     use crate::dock::PageKind;
     let pk = PageKind::Workspace;
     let l = app.layout(pk);
-    let mut menu = div().id("layout-menu").right(px(284.)).w(px(220.)).child(div().px(px(10.)).pt(px(4.)).pb(px(4.)).child(hint("面板", t)));
-    for (key, label) in [("side", "素材面板"), ("inspect", "属性面板"), ("timeline", "时间线")] {
+    let mut menu = div().id("layout-menu").right(px(284.)).w(px(220.)).child(div().px(px(10.)).pt(px(4.)).pb(px(4.)).child(hint(t!("面板"), t)));
+    for (key, label) in [("side", t!("素材面板")), ("inspect", t!("属性面板")), ("timeline", t!("时间线"))] {
         // the panel in the middle cannot fold (the player usually is there)
         let slot = l.slot_of(key).filter(|s| *s != Slot::Center);
         let shown = slot.is_none_or(|s| !l.is_folded(s));
@@ -866,7 +866,7 @@ pub fn layout_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
     }
     let changed = app.layout_changed(pk);
     menu = menu.child(div().h(px(1.)).my(px(5.)).mx(px(4.)).bg(t.pop_line)).child(
-        menu_item("lm-reset", "refresh", "恢复默认布局".into(), None, changed, t).on_click(cx.listener(move |this, _, _, cx| {
+        menu_item("lm-reset", "refresh", t!("恢复默认布局").into(), None, changed, t).on_click(cx.listener(move |this, _, _, cx| {
             this.overlay = Overlay::None;
             this.reset_layout(pk, cx);
         })),
@@ -897,12 +897,12 @@ pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
     if let Some(a) = &acc {
         sub = a.plan.clone();
         if let Some(e) = a.plan_expires.as_deref().filter(|e| !e.is_empty()) {
-            sub = format!("{sub} · {e} 到期");
+            sub = t!("{sub} · {e} 到期", sub = sub, e = e);
         }
     }
     let card: Div = match &acc {
         Some(a) => {
-            let price = app.online.pricing.as_ref().and_then(|p| p.quote("analyze", 1.)).map(|c| format!("AI 分析素材约 {c} 积分 / 分钟")).unwrap_or_default();
+            let price = app.online.pricing.as_ref().and_then(|p| p.quote("analyze", 1.)).map(|c| t!("AI 分析素材约 {c} 积分 / 分钟", c = c)).unwrap_or_default();
             div()
                 .flex()
                 .flex_col()
@@ -910,17 +910,17 @@ pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
                 .p(px(14.))
                 .rounded(px(12.))
                 .bg(card_bg)
-                .child(div().text_size(px(12.)).text_color(t.text2).child("AI 积分"))
+                .child(div().text_size(px(12.)).text_color(t.text2).child(t!("AI 积分")))
                 .child(
                     div()
                         .flex()
                         .items_end()
                         .gap(px(10.))
                         .child(div().text_size(px(24.)).font_weight(FontWeight::SEMIBOLD).child(format!("{}", a.credits)))
-                        .when(a.frozen > 0, |d| d.child(hint(format!("另有 {} 冻结中", a.frozen), t))),
+                        .when(a.frozen > 0, |d| d.child(hint(t!("另有 {n} 冻结中", n = a.frozen), t))),
                 )
                 .when(!price.is_empty(), |d| d.child(hint(price, t)))
-                .child(hint("积分由管理员在后台调整", t))
+                .child(hint(t!("积分由管理员在后台调整"), t))
         }
         None => div()
             .flex()
@@ -929,10 +929,10 @@ pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
             .p(px(14.))
             .rounded(px(12.))
             .bg(card_bg)
-            .child(div().text_size(px(13.)).text_color(t.text2).child(if app.ai().is_remote() { "正在读取账户和积分…" } else { "AI 分析、链接导入、关键词搜索都需要先连接 AICut 后端。" }))
+            .child(div().text_size(px(13.)).text_color(t.text2).child(if app.ai().is_remote() { t!("正在读取账户和积分…") } else { t!("AI 分析、链接导入、关键词搜索都需要先连接 AICut 后端。") }))
             .when(!app.ai().is_remote(), |d| {
                 d.child(
-                    button("acc-connect", "连接后端", Some("link"), BtnKind::Primary, BtnSize::Sm, t)
+                    button("acc-connect", t!("连接后端"), Some("link"), BtnKind::Primary, BtnSize::Sm, t)
                         .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::Ai), cx))),
                 )
             }),
@@ -975,13 +975,13 @@ pub fn avatar_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div
             div()
                 .flex()
                 .flex_col()
-                .child(item("m-tasks", "list", "任务中心").on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Tasks, cx))))
+                .child(item("m-tasks", "list", t!("任务中心")).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Tasks, cx))))
                 .child(
-                    item("m-backend", "link", "AI 与云端")
+                    item("m-backend", "link", t!("AI 与云端"))
                         .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::Ai), cx))),
                 )
                 .child(
-                    item("m-settings", "cpu", "设置")
+                    item("m-settings", "cpu", t!("设置"))
                         .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::General), cx))),
                 ),
         );

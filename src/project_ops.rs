@@ -77,6 +77,33 @@ pub struct Notice {
 
 impl AicutApp {
     /// Second-stage setup that needs the entity context (inputs + their subscriptions).
+    /// The inputs' grey hints in the interface language: when they are made, and again when the language changes.
+    pub fn relabel_inputs(&mut self, cx: &mut Context<Self>) {
+        let Some(i) = self.inputs.as_ref() else { return };
+        let all: [(gpui::Entity<TextInput>, &'static str); 17] = [
+            (i.product.clone(), t!("例如：RIDGE 随行咖啡套装")),
+            (i.audience.clone(), t!("例如：周末露营的城市上班族，在意颜值和便携")),
+            (i.point.clone(), t!("输入卖点，回车添加")),
+            (i.rename.clone(), t!("项目名称")),
+            (i.api_base.clone(), t!("https://api.你的域名.com")),
+            (i.api_token.clone(), t!("后端发给这台电脑的访问令牌")),
+            (i.line.clone(), t!("输入这句旁白")),
+            (i.lib_search.clone(), t!("描述你要的画面，比如：杯口冒热气的特写，3 秒以内")),
+            (i.ed_search.clone(), t!("按画面找片段，比如：杯口冒热气的特写")),
+            (i.text_item.clone(), t!("输入画面上的文字")),
+            (i.caption.clone(), t!("字幕的文字")),
+            (i.folder_name.clone(), t!("文件夹名称")),
+            (i.link_text.clone(), t!("粘贴抖音分享文本，比如：7.43 复制打开抖音，看看【…的作品】… https://v.douyin.com/…/")),
+            (i.find_query.clone(), t!("输入关键词，比如：露营咖啡")),
+            (i.export_name.clone(), t!("成片文件名")),
+            (i.ref_link.clone(), t!("粘贴抖音 / TikTok 分享链接")),
+            (i.new_name.clone(), t!("项目名称")),
+        ];
+        for (input, hint) in all {
+            input.update(cx, |x, cx| x.set_placeholder(hint, cx));
+        }
+    }
+
     pub fn init(&mut self, cx: &mut Context<Self>) {
         // libmpv loads in the background from the start; the 原片 on screen gets its player once it is there
         crate::core::mpv::preload();
@@ -88,25 +115,26 @@ impl AicutApp {
         })
         .detach();
         let t = Theme::of(self.mode);
+        // their grey hints come from relabel_inputs (in the interface language)
         let mk = |cx: &mut Context<Self>, ph: &'static str| cx.new(|cx| TextInput::new(cx, "", ph, &t));
         let inputs = Inputs {
-            product: mk(cx, "例如：RIDGE 随行咖啡套装"),
-            audience: mk(cx, "例如：周末露营的城市上班族，在意颜值和便携"),
-            point: mk(cx, "输入卖点，回车添加"),
-            rename: mk(cx, "项目名称"),
-            api_base: cx.new(|cx| TextInput::new(cx, self.settings.api.base_url.clone(), "https://api.你的域名.com", &t)),
-            api_token: cx.new(|cx| TextInput::new(cx, self.settings.api.token.clone(), "后端发给这台电脑的访问令牌", &t).masked()),
-            line: mk(cx, "输入这句旁白"),
-            lib_search: mk(cx, "描述你要的画面，比如：杯口冒热气的特写，3 秒以内"),
-            ed_search: mk(cx, "按画面找片段，比如：杯口冒热气的特写"),
-            text_item: mk(cx, "输入画面上的文字"),
-            caption: mk(cx, "字幕的文字"),
-            folder_name: mk(cx, "文件夹名称"),
-            link_text: mk(cx, "粘贴抖音分享文本，比如：7.43 复制打开抖音，看看【…的作品】… https://v.douyin.com/…/"),
-            find_query: mk(cx, "输入关键词，比如：露营咖啡"),
-            export_name: mk(cx, "成片文件名"),
-            ref_link: mk(cx, "粘贴抖音 / TikTok 分享链接"),
-            new_name: mk(cx, "项目名称"),
+            product: mk(cx, ""),
+            audience: mk(cx, ""),
+            point: mk(cx, ""),
+            rename: mk(cx, ""),
+            api_base: cx.new(|cx| TextInput::new(cx, self.settings.api.base_url.clone(), "", &t)),
+            api_token: cx.new(|cx| TextInput::new(cx, self.settings.api.token.clone(), "", &t).masked()),
+            line: mk(cx, ""),
+            lib_search: mk(cx, ""),
+            ed_search: mk(cx, ""),
+            text_item: mk(cx, ""),
+            caption: mk(cx, ""),
+            folder_name: mk(cx, ""),
+            link_text: mk(cx, ""),
+            find_query: mk(cx, ""),
+            export_name: mk(cx, ""),
+            ref_link: mk(cx, ""),
+            new_name: mk(cx, ""),
         };
         self.subs.push(cx.subscribe(&inputs.new_name, |this, _, e: &InputEvent, cx| match e {
             InputEvent::Submit(_) => this.create_from_dialog(cx),
@@ -219,6 +247,7 @@ impl AicutApp {
             }
         }));
         self.inputs = Some(inputs);
+        self.relabel_inputs(cx);
         self.refresh_projects();
         self.register_old_projects(cx);
         self.kick_lib_analysis(cx);
@@ -317,7 +346,7 @@ impl AicutApp {
     pub fn new_project_with_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_dir() || crate::core::model::kind_for_path(p).is_some()).collect();
         if paths.is_empty() {
-            self.notify_user("不支持的文件类型".to_string(), true, cx);
+            self.notify_user(t!("不支持的文件类型").to_string(), true, cx);
             return;
         }
         self.ask_new_project(AfterCreate::Import(paths), cx);
@@ -325,7 +354,7 @@ impl AicutApp {
 
     /// 「选择素材…」 on the empty 最近项目.
     pub fn pick_files_for_new_project(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("选择素材".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t!("选择素材").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 this.update(cx, |app, cx| app.new_project_with_files(paths, cx)).ok();
@@ -336,7 +365,7 @@ impl AicutApp {
 
     /// 新建宣传片 · 位置 「更改」.
     pub fn choose_new_project_parent(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择放项目的位置".into()) });
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t!("选择放项目的位置").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(p) = paths.into_iter().next() {
@@ -397,11 +426,11 @@ impl AicutApp {
                 let dir = self.store.project_dir(&p.id);
                 self.refresh_projects();
                 self.set_project(p, cx);
-                self.notify_user(format!("已新建项目「{name}」，保存在 {}", dir.display()), false, cx);
+                self.notify_user(t!("已新建项目「{name}」，保存在 {dir}", name = name, dir = dir.display()), false, cx);
                 true
             }
             Err(e) => {
-                self.notify_user(format!("新建项目失败：{e:#}"), true, cx);
+                self.notify_user(t!("新建项目失败：{e}", e = format!("{e:#}")), true, cx);
                 false
             }
         }
@@ -410,7 +439,7 @@ impl AicutApp {
     pub fn open_project(&mut self, id: &str, cx: &mut Context<Self>) {
         match self.store.load_project(id) {
             Ok(p) => self.show_project(p, cx),
-            Err(e) => self.notify_user(format!("打不开这个项目：{e:#}"), true, cx),
+            Err(e) => self.notify_user(t!("打不开这个项目：{e}", e = format!("{e:#}")), true, cx),
         }
     }
 
@@ -440,9 +469,9 @@ impl AicutApp {
         }
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("找不到「{}」的项目文件夹", s.name),
-            Some(&format!("原来在 {}\n可能被移动、改了名、删掉了，或者在没插上的硬盘里。", s.dir.display())),
-            &["重新找到它…", "从列表移除", "取消"],
+            &t!("找不到「{name}」的项目文件夹", name = s.name),
+            Some(&t!("原来在 {dir}\n可能被移动、改了名、删掉了，或者在没插上的硬盘里。", dir = s.dir.display())),
+            &[t!("重新找到它…"), t!("从列表移除"), t!("取消")],
             cx,
         );
         let id = id.to_string();
@@ -465,7 +494,7 @@ impl AicutApp {
 
     /// 打开项目: pick a project folder anywhere (one copied from another computer, a moved one…).
     pub fn open_project_dialog(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("打开项目文件夹".into()) });
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t!("打开项目文件夹").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(p) = paths.into_iter().next() {
@@ -506,7 +535,7 @@ impl AicutApp {
         f(p);
         p.modified = Local::now();
         if let Err(e) = self.store.save_project(p) {
-            self.notify_user(format!("保存失败：{e:#}"), true, cx);
+            self.notify_user(t!("保存失败：{e}", e = format!("{e:#}")), true, cx);
         }
         cx.notify();
     }
@@ -538,7 +567,7 @@ impl AicutApp {
                     self.project = Some(p);
                 }
             }
-            Err(e) => self.notify_user(format!("改名失败：{e:#}"), true, cx),
+            Err(e) => self.notify_user(t!("改名失败：{e}", e = format!("{e:#}")), true, cx),
         }
         self.refresh_projects();
         cx.notify();
@@ -548,12 +577,12 @@ impl AicutApp {
         let Some(s) = self.projects.iter().find(|p| p.id == id).cloned() else { return };
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("删除项目「{}」？", s.name),
-            Some(&format!(
-                "「移到回收站」会把项目文件夹 {} 整个移到回收站（你放进去的文件也在里面，可以从回收站还原）。\n「只从列表移除」不动任何文件，以后可以用「打开项目」找回来。",
-                s.dir.display()
+            &t!("删除项目「{name}」？", name = s.name),
+            Some(&t!(
+                "「移到回收站」会把项目文件夹 {dir} 整个移到回收站（你放进去的文件也在里面，可以从回收站还原）。\n「只从列表移除」不动任何文件，以后可以用「打开项目」找回来。",
+                dir = s.dir.display()
             )),
-            &["移到回收站", "只从列表移除", "取消"],
+            &[t!("移到回收站"), t!("只从列表移除"), t!("取消")],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -570,7 +599,7 @@ impl AicutApp {
                     app.go(Page::Home(HomeTab::Projects), cx);
                 }
                 if let Err(e) = app.store.remove_project(&id, delete_files) {
-                    app.notify_user(format!("删除失败：{e:#}"), true, cx);
+                    app.notify_user(t!("删除失败：{e}", e = format!("{e:#}")), true, cx);
                 }
                 app.refresh_projects();
                 cx.notify();
@@ -583,7 +612,7 @@ impl AicutApp {
     // ------------------------------------------------------------------ import + analysis
 
     pub fn pick_files(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("导入素材".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t!("导入素材").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 this.update(cx, |app, cx| app.import_paths(paths, cx)).ok();
@@ -617,7 +646,7 @@ impl AicutApp {
         }
         let Some(tools) = self.tools.clone() else {
             if self.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| a.status == AssetStatus::Queued && a.lib.is_none())) {
-                let msg = self.tools_error.clone().unwrap_or_else(|| "找不到 FFmpeg".into());
+                let msg = self.tools_error.clone().unwrap_or_else(|| t!("找不到 FFmpeg").into());
                 self.notify_user(msg, true, cx);
             }
             return;
@@ -688,7 +717,7 @@ impl AicutApp {
                         app.store.save_project(&p).ok();
                     }
                     if let Err(e) = &outcome {
-                        app.notify_user(format!("有一个文件分析失败：{e:#}"), true, cx);
+                        app.notify_user(t!("有一个文件分析失败：{e}", e = format!("{e:#}")), true, cx);
                     }
                     app.refresh_projects();
                 });
@@ -779,7 +808,7 @@ impl AicutApp {
         }
         let Some(p) = self.project.clone() else { return };
         if !p.assets.iter().any(|a| a.is_ready()) {
-            self.notify_user("先导入素材，等分析完成后再生成初剪", true, cx);
+            self.notify_user(t!("先导入素材，等分析完成后再生成初剪"), true, cx);
             return;
         }
         let ai = self.ai();
@@ -815,19 +844,19 @@ impl AicutApp {
                         });
                         app.reset_editor(cx);
                         if !before.clips.is_empty() {
-                            app.ed.history.record(&before, "生成初剪"); // 重新生成 can be undone
+                            app.ed.history.record(&before, t!("生成初剪")); // 重新生成 can be undone
                         }
                         app.refresh_projects();
                         let how = match (&fallback, remote) {
-                            (Some(why), _) => format!("。AI 初剪没成功（{why}），先用本地规则剪了一版，没写旁白"),
-                            (None, true) => format!("，旁白 {lines} 句"),
-                            (None, false) => "（本地规则，未写旁白）".into(),
+                            (Some(why), _) => t!("。AI 初剪没成功（{why}），先用本地规则剪了一版，没写旁白", why = why),
+                            (None, true) => t!("，旁白 {lines} 句", lines = lines),
+                            (None, false) => t!("（本地规则，未写旁白）").into(),
                         };
-                        app.notify_user(format!("初剪已生成：{n} 个镜头，共 {secs:.1} 秒{how}"), fallback.is_some(), cx);
+                        app.notify_user(t!("初剪已生成：{n} 个镜头，共 {secs} 秒{how}", n = n, secs = format!("{secs:.1}"), how = how), fallback.is_some(), cx);
                         app.work(Focus::Edit, cx);
                     }
-                    Ok(_) => app.notify_user("没有可用的片段生成初剪", true, cx),
-                    Err(e) => app.notify_user(format!("生成初剪失败：{e}"), true, cx),
+                    Ok(_) => app.notify_user(t!("没有可用的片段生成初剪"), true, cx),
+                    Err(e) => app.notify_user(t!("生成初剪失败：{e}", e = e), true, cx),
                 }
             })
             .ok();
@@ -842,14 +871,14 @@ impl AicutApp {
             cx.notify();
             return;
         };
-        self.api_status = Some(Ok("正在连接…".into()));
+        self.api_status = Some(Ok(t!("正在连接…").into()));
         cx.notify();
         let task = cx.background_executor().spawn(async move { r.account() });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |app, cx| {
                 app.api_status = Some(match r {
-                    Ok(a) => Ok(format!("已连接：{} · {} · AI 积分 {}", a.name, if a.plan.is_empty() { "—" } else { &a.plan }, a.credits)),
+                    Ok(a) => Ok(t!("已连接：{name} · {plan} · AI 积分 {credits}", name = a.name, plan = if a.plan.is_empty() { "—" } else { &a.plan }, credits = a.credits)),
                     Err(e) => Err(e.to_string()),
                 });
                 cx.notify();
@@ -861,7 +890,7 @@ impl AicutApp {
 
     /// 设置 · 「更改」: pick a new folder for projects' files, the 素材库 or the cache, and move it there.
     pub fn change_location(&mut self, loc: crate::core::store::Location, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择新位置".into()) });
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t!("选择新位置").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(p) = paths.into_iter().next() {
@@ -877,7 +906,7 @@ impl AicutApp {
         if loc == Location::Projects {
             // projects are folders of their own; this is only where new ones go
             match self.store.set_projects_dir(&picked) {
-                Ok(()) => self.notify_user(format!("新项目会放在 {}", picked.display()), false, cx),
+                Ok(()) => self.notify_user(t!("新项目会放在 {dir}", dir = picked.display()), false, cx),
                 Err(e) => self.notify_user(format!("{e:#}"), true, cx),
             }
             cx.notify();
@@ -897,7 +926,7 @@ impl AicutApp {
             self.lib.lib = None;
         }
         self.moving_location = true;
-        self.notify_user(format!("正在移动到 {} …", target.display()), false, cx);
+        self.notify_user(t!("正在移动到 {dir} …", dir = target.display()), false, cx);
         let mut store = self.store.clone();
         let to = target.clone();
         let task = cx.background_executor().spawn(async move { store.move_location(loc, &to).map(|_| store) });
@@ -908,9 +937,9 @@ impl AicutApp {
                 match r {
                     Ok(st) => {
                         app.store = st;
-                        app.notify_user(format!("已移动到 {}", target.display()), false, cx);
+                        app.notify_user(t!("已移动到 {dir}", dir = target.display()), false, cx);
                     }
-                    Err(e) => app.notify_user(format!("没有移动成功：{e:#}"), true, cx),
+                    Err(e) => app.notify_user(t!("没有移动成功：{e}", e = format!("{e:#}")), true, cx),
                 }
                 if app.lib.lib.is_none() {
                     app.open_library();

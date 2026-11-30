@@ -349,9 +349,9 @@ impl Store {
         let name = valid_name(name)?;
         let folder = parent.join(&name);
         if folder.is_file() || (folder.is_dir() && fs::read_dir(&folder)?.next().is_some()) {
-            bail!("{} 里已经有「{name}」了，换个名字或位置", parent.display());
+            bail!(t!("{parent} 里已经有「{name}」了，换个名字或位置", parent = parent.display(), name = name));
         }
-        fs::create_dir_all(&folder).with_context(|| format!("创建项目文件夹失败：{}", folder.display()))?;
+        fs::create_dir_all(&folder).with_context(|| t!("创建项目文件夹失败：{path}", path = folder.display()))?;
         let now = Local::now();
         let p = Project {
             version: PROJECT_VERSION,
@@ -383,21 +383,21 @@ impl Store {
              on conflict (id) do update set file = excluded.file, name = excluded.name, touched = excluded.touched, summary = excluded.summary",
             params![p.id, file.to_string_lossy(), p.name, Local::now().to_rfc3339(), summary],
         )
-        .context("保存项目列表失败")?;
+        .context(t!("保存项目列表失败"))?;
         Ok(())
     }
 
     pub fn save_project(&self, p: &Project) -> Result<()> {
-        let file = self.project_file(&p.id).with_context(|| format!("「{}」不在项目列表里", p.name))?;
+        let file = self.project_file(&p.id).with_context(|| t!("「{name}」不在项目列表里", name = p.name))?;
         if let Some(dir) = file.parent() {
-            fs::create_dir_all(dir).with_context(|| format!("项目文件夹不见了，也没法重新创建：{}", dir.display()))?;
+            fs::create_dir_all(dir).with_context(|| t!("项目文件夹不见了，也没法重新创建：{path}", path = dir.display()))?;
         }
         write_project_file(&file, p)?;
         self.register(p, &file)
     }
 
     pub fn load_project(&self, id: &str) -> Result<Project> {
-        let file = self.project_file(id).with_context(|| format!("没有这个项目：{id}"))?;
+        let file = self.project_file(id).with_context(|| t!("没有这个项目：{id}", id = id))?;
         read_project_file(&file)
     }
 
@@ -425,7 +425,7 @@ impl Store {
                 let own_folder = folder.file_name().is_some() && folder.file_name() == file.file_stem() && folder != self.projects_dir;
                 let target = if own_folder { folder } else { file };
                 if target.exists() {
-                    trash::delete(&target).with_context(|| format!("没能把 {} 移到回收站", target.display()))?;
+                    trash::delete(&target).with_context(|| t!("没能把 {path} 移到回收站", path = target.display()))?;
                 }
             }
         }
@@ -438,7 +438,7 @@ impl Store {
     /// holds them); paths inside the folder follow. Returns the project as saved.
     pub fn rename_project(&self, id: &str, name: &str) -> Result<Project> {
         let name = valid_name(name)?;
-        let file = self.project_file(id).with_context(|| format!("没有这个项目：{id}"))?;
+        let file = self.project_file(id).with_context(|| t!("没有这个项目：{id}", id = id))?;
         let mut p = read_project_file(&file)?;
         p.name = name.clone();
         p.modified = Local::now();
@@ -489,7 +489,7 @@ impl Store {
 
     /// Where new projects go (设置 · 新项目默认位置, and the last place picked when creating one).
     pub fn set_projects_dir(&mut self, dir: &Path) -> Result<()> {
-        fs::create_dir_all(dir).with_context(|| format!("创建文件夹失败：{}", dir.display()))?;
+        fs::create_dir_all(dir).with_context(|| t!("创建文件夹失败：{path}", path = dir.display()))?;
         self.set_kv(Location::Projects.key(), &dir.to_string_lossy())?;
         self.projects_dir = dir.to_path_buf();
         Ok(())
@@ -542,10 +542,10 @@ impl Store {
             return Ok(());
         }
         if to.starts_with(&from) {
-            bail!("新位置不能在原来的文件夹里面");
+            bail!(t!("新位置不能在原来的文件夹里面"));
         }
         if to.is_dir() && fs::read_dir(to)?.next().is_some() {
-            bail!("请选一个空文件夹（新位置里已经有文件）：{}", to.display());
+            bail!(t!("请选一个空文件夹（新位置里已经有文件）：{path}", path = to.display()));
         }
         if from.is_dir() {
             if to.is_dir() {
@@ -556,7 +556,7 @@ impl Store {
             }
             if fs::rename(&from, to).is_err() {
                 // another drive: copy, then remove the old folder
-                copy_dir(&from, to).with_context(|| format!("复制到 {} 失败", to.display()))?;
+                copy_dir(&from, to).with_context(|| t!("复制到 {path} 失败", path = to.display()))?;
                 fs::remove_dir_all(&from).ok();
             }
         } else {
@@ -605,13 +605,13 @@ const BAD_CHARS: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 pub fn valid_name(name: &str) -> Result<String> {
     let n = name.trim().trim_end_matches('.').trim().to_string();
     if n.is_empty() {
-        bail!("项目名称不能为空");
+        bail!(t!("项目名称不能为空"));
     }
     if n.contains(BAD_CHARS) || n.chars().any(char::is_control) {
-        bail!("项目名称里不能有 \\ / : * ? \" < > | 这些字符");
+        bail!(t!("项目名称里不能有 \\ / : * ? \" < > | 这些字符"));
     }
     if n.chars().count() > 80 {
-        bail!("项目名称太长了（最多 80 个字）");
+        bail!(t!("项目名称太长了（最多 80 个字）"));
     }
     Ok(n)
 }
@@ -628,34 +628,34 @@ fn clean_name(name: &str) -> String {
 pub fn write_project_file(file: &Path, p: &Project) -> Result<()> {
     let folder = file.parent().unwrap_or(Path::new("."));
     let data = serde_json::to_string(p)?;
-    let c = Connection::open(file).with_context(|| format!("打不开项目文件：{}", file.display()))?;
+    let c = Connection::open(file).with_context(|| t!("打不开项目文件：{path}", path = file.display()))?;
     // no WAL: project folders get copied around, sometimes onto network drives
     c.execute_batch("pragma journal_mode = delete; create table if not exists project (key text primary key, value text not null);")
-        .with_context(|| format!("写不了项目文件：{}", file.display()))?;
+        .with_context(|| t!("写不了项目文件：{path}", path = file.display()))?;
     let tx = c.unchecked_transaction()?;
     let root = folder.to_string_lossy().to_string();
     for (k, v) in [("data", data.as_str()), ("root", root.as_str()), ("format", "1"), ("app", crate::core::update::current())] {
         tx.execute("insert into project (key, value) values (?1, ?2) on conflict (key) do update set value = excluded.value", params![k, v])?;
     }
-    tx.commit().with_context(|| format!("保存项目失败：{}", file.display()))?;
+    tx.commit().with_context(|| t!("保存项目失败：{path}", path = file.display()))?;
     Ok(())
 }
 
 /// Reads a project file. When the folder was moved or renamed since it was saved, paths into it follow.
 pub fn read_project_file(file: &Path) -> Result<Project> {
     if !file.is_file() {
-        bail!("找不到项目文件：{}", file.display());
+        bail!(t!("找不到项目文件：{path}", path = file.display()));
     }
-    let c = Connection::open(file).with_context(|| format!("打不开项目文件：{}", file.display()))?;
+    let c = Connection::open(file).with_context(|| t!("打不开项目文件：{path}", path = file.display()))?;
     let get = |k: &str| c.query_row("select value from project where key = ?1", [k], |r| r.get::<_, String>(0)).optional();
-    let mut data = get("data").ok().flatten().with_context(|| format!("不是 AICut 项目文件：{}", file.display()))?;
+    let mut data = get("data").ok().flatten().with_context(|| t!("不是 AICut 项目文件：{path}", path = file.display()))?;
     let folder = file.parent().unwrap_or(Path::new("."));
     if let Some(root) = get("root").ok().flatten().map(PathBuf::from) {
         if root != folder {
             data = rewrite_root(&data, &root, folder);
         }
     }
-    serde_json::from_str(&data).with_context(|| format!("项目文件损坏：{}", file.display()))
+    serde_json::from_str(&data).with_context(|| t!("项目文件损坏：{path}", path = file.display()))
 }
 
 /// The project file for a picked path: the .aicut file itself, or the (newest) one in a folder.
@@ -665,16 +665,16 @@ pub fn find_project_file(path: &Path) -> Result<PathBuf> {
         if is_project(path) {
             return Ok(path.to_path_buf());
         }
-        bail!("这不是 AICut 项目文件（.aicut）：{}", path.display());
+        bail!(t!("这不是 AICut 项目文件（.aicut）：{path}", path = path.display()));
     }
     let mut found: Vec<PathBuf> = fs::read_dir(path)
-        .with_context(|| format!("打不开文件夹：{}", path.display()))?
+        .with_context(|| t!("打不开文件夹：{path}", path = path.display()))?
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_file() && is_project(p))
         .collect();
     found.sort_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
-    found.pop().with_context(|| format!("这个文件夹里没有 AICut 项目（.aicut 文件）：{}", path.display()))
+    found.pop().with_context(|| t!("这个文件夹里没有 AICut 项目（.aicut 文件）：{path}", path = path.display()))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {

@@ -79,7 +79,7 @@ impl AicutApp {
     }
 
     pub fn choose_export_dir(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("选择导出位置".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t!("选择导出位置").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(dir) = paths.into_iter().next() {
@@ -99,11 +99,11 @@ impl AicutApp {
         let Some(p) = self.project.clone() else { return };
         let unconfirmed = unconfirmed_in_cut(self, &p);
         if !unconfirmed.is_empty() {
-            self.notify_user(format!("先确认 {} 条网上素材的授权，或者换掉它们", unconfirmed.len()), true, cx);
+            self.notify_user(t!("先确认 {n} 条网上素材的授权，或者换掉它们", n = unconfirmed.len()), true, cx);
             return;
         }
         let Some(tools) = self.tools.clone() else {
-            self.xp.phase = ExportPhase::Failed(self.tools_error.clone().unwrap_or_else(|| "找不到 FFmpeg".into()));
+            self.xp.phase = ExportPhase::Failed(self.tools_error.clone().unwrap_or_else(|| t!("找不到 FFmpeg").into()));
             cx.notify();
             return;
         };
@@ -214,10 +214,10 @@ fn chips<T: Copy + PartialEq + 'static>(items: &[(T, String)], cur: T, t: &Theme
 
 fn history(app: &AicutApp, t: &Theme) -> Div {
     let Some(p) = &app.project else { return div() };
-    let mut col = div().flex().flex_col().gap(px(8.)).child(crate::ui::label("历史样片", t));
+    let mut col = div().flex().flex_col().gap(px(8.)).child(crate::ui::label(t!("历史样片"), t));
     let recent: Vec<&ExportRecord> = p.exports.iter().rev().take(3).collect();
     if recent.is_empty() {
-        return col.child(hint("还没有导出过", t));
+        return col.child(hint(t!("还没有导出过"), t));
     }
     for (i, r) in recent.into_iter().enumerate() {
         let (open, exists) = (r.path.clone(), r.path.is_file());
@@ -234,9 +234,9 @@ fn history(app: &AicutApp, t: &Theme) -> Div {
                         .flex()
                         .flex_col()
                         .child(div().text_size(px(12.)).truncate().child(r.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))
-                        .child(hint(format!("{} · {} · {}{}", r.spec, human_size(r.size_bytes), friendly_time(&r.time), if exists { "" } else { " · 文件已不在" }), t)),
+                        .child(hint(format!("{} · {} · {}{}", r.spec, human_size(r.size_bytes), friendly_time(&r.time), if exists { "" } else { t!(" · 文件已不在") }), t)),
                 )
-                .when(exists, |d| d.child(div().id(("hist-open", i)).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.accent).child("打开").on_click(move |_, _, cx| cx.open_with_system(&open)))),
+                .when(exists, |d| d.child(div().id(("hist-open", i)).cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).text_size(px(12.)).text_color(t.accent).child(t!("打开")).on_click(move |_, _, cx| cx.open_with_system(&open)))),
         );
     }
     col
@@ -281,8 +281,8 @@ fn license_check(app: &AicutApp, items: &[(String, String, String, usize)], t: &
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(div().flex().items_center().gap(px(8.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(icon("alert", 15., t.amber)).child(format!("成片里有 {} 条网上的素材还没确认授权", items.len())))
-        .child(hint("确认是你自己的作品或已获授权后才能导出；也可以回到剪辑把这些片段换掉。", t));
+        .child(div().flex().items_center().gap(px(8.)).text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(icon("alert", 15., t.amber)).child(t!("成片里有 {n} 条网上的素材还没确认授权", n = items.len())))
+        .child(hint(t!("确认是你自己的作品或已获授权后才能导出；也可以回到剪辑把这些片段换掉。"), t));
     for (i, (id, title, author, n)) in items.iter().enumerate() {
         let (a, b2) = (id.clone(), id.clone());
         let who = if author.is_empty() { String::new() } else { format!(" · @{author}") };
@@ -292,11 +292,11 @@ fn license_check(app: &AicutApp, items: &[(String, String, String, usize)], t: &
                 .items_center()
                 .gap(px(8.))
                 .text_size(px(12.))
-                .child(div().flex_1().min_w_0().truncate().child(format!("{title}{who} · 用在 {n} 个镜头")))
-                .child(button(("lic-mine", i), "是我自己的作品", None, BtnKind::Secondary, BtnSize::Sm, t).bg(t.pop_ctl).on_click(cx.listener(move |this, _, _, cx| {
+                .child(div().flex_1().min_w_0().truncate().child(t!("{title}{who} · 用在 {n} 个镜头", title = title, who = who, n = n)))
+                .child(button(("lic-mine", i), t!("是我自己的作品"), None, BtnKind::Secondary, BtnSize::Sm, t).bg(t.pop_ctl).on_click(cx.listener(move |this, _, _, cx| {
                     this.lib_set_license(&[a.clone()], crate::core::library::License::MyWork, cx)
                 })))
-                .child(button(("lic-auth", i), "已获授权", None, BtnKind::Secondary, BtnSize::Sm, t).bg(t.pop_ctl).on_click(cx.listener(move |this, _, _, cx| {
+                .child(button(("lic-auth", i), t!("已获授权"), None, BtnKind::Secondary, BtnSize::Sm, t).bg(t.pop_ctl).on_click(cx.listener(move |this, _, _, cx| {
                     this.lib_set_license(&[b2.clone()], crate::core::library::License::Authorized { note: String::new() }, cx)
                 }))),
         );
@@ -332,7 +332,7 @@ fn settings_body(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .child(div().w(px(270.)).flex_none().flex().flex_col().items_center().gap(px(10.)).pl(px(24.)).py(px(20.)).child(cover(app, 220., 391., t)).child(hint(format!("{} 个镜头 · {:.1} 秒", p.timeline.clips.len(), total), t)))
+                .child(div().w(px(270.)).flex_none().flex().flex_col().items_center().gap(px(10.)).pl(px(24.)).py(px(20.)).child(cover(app, 220., 391., t)).child(hint(t!("{n} 个镜头 · {d} 秒", n = p.timeline.clips.len(), d = format!("{:.1}", total)), t)))
                 .child(
                     div()
                         .flex_1()
@@ -342,33 +342,33 @@ fn settings_body(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                         .pl(px(28.))
                         .pr(px(28.))
                         .py(px(16.))
-                        .child(field("作品名称", input_box(&app.inputs().export_name, 34., window, cx, t).flex_1()))
+                        .child(field(t!("作品名称"), input_box(&app.inputs().export_name, 34., window, cx, t).flex_1()))
                         .child(field(
-                            "导出至",
+                            t!("导出至"),
                             div()
                                 .flex_1()
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
                                 .child(div().flex_1().min_w_0().h(px(34.)).px(px(12.)).flex().items_center().rounded(px(8.)).bg(t.pop_ctl).text_size(px(12.)).child(div().truncate().child(dir.display().to_string())))
-                                .child(button("ex-dir", "更改", None, BtnKind::Secondary, BtnSize::Sm, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.choose_export_dir(cx)))),
+                                .child(button("ex-dir", t!("更改"), None, BtnKind::Secondary, BtnSize::Sm, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.choose_export_dir(cx)))),
                         ))
                         .child(div().h(px(1.)).my(px(6.)).bg(t.pop_line))
-                        .child(field("分辨率", chips(&res, app.xp.resolution, t, cx, |a, v| a.xp.resolution = v).child(hint(format!("{w}×{h} · {}", p.brief.aspect.label()), t))))
-                        .child(field("帧率", chips(&fps, app.xp.fps, t, cx, |a, v| a.xp.fps = v)))
-                        .child(field("编码", div().text_size(px(12.)).text_color(t.text2).child("H.264 · 自动选用显卡加速，不支持时自动换成软件编码")))
+                        .child(field(t!("分辨率"), chips(&res, app.xp.resolution, t, cx, |a, v| a.xp.resolution = v).child(hint(format!("{w}×{h} · {}", p.brief.aspect.label()), t))))
+                        .child(field(t!("帧率"), chips(&fps, app.xp.fps, t, cx, |a, v| a.xp.fps = v)))
+                        .child(field(t!("编码"), div().text_size(px(12.)).text_color(t.text2).child(t!("H.264 · 自动选用显卡加速，不支持时自动换成软件编码"))))
                         .child(div().h(px(1.)).my(px(6.)).bg(t.pop_line))
                         .child(
-                            toggle_row("t-burn", app.xp.burn_subs, "字幕", if cues == 0 { "没有旁白字幕".into() } else { format!("把 {cues} 句旁白烧录到画面") }, t).on_click(cx.listener(|this, _, _, cx| {
+                            toggle_row("t-burn", app.xp.burn_subs, t!("字幕"), if cues == 0 { t!("没有旁白字幕").into() } else { t!("把 {cues} 句旁白烧录到画面", cues = cues) }, t).on_click(cx.listener(|this, _, _, cx| {
                                 this.xp.burn_subs = !this.xp.burn_subs;
                                 cx.notify();
                             })),
                         )
-                        .child(toggle_row("t-srt", app.xp.srt, "SRT 字幕文件", "和视频放在一起，方便平台上传".into(), t).on_click(cx.listener(|this, _, _, cx| {
+                        .child(toggle_row("t-srt", app.xp.srt, t!("SRT 字幕文件"), t!("和视频放在一起，方便平台上传").into(), t).on_click(cx.listener(|this, _, _, cx| {
                             this.xp.srt = !this.xp.srt;
                             cx.notify();
                         })))
-                        .child(toggle_row("t-loud", app.xp.loudnorm, "响度统一", "-14 LUFS（抖音 / TikTok 推荐）".into(), t).on_click(cx.listener(|this, _, _, cx| {
+                        .child(toggle_row("t-loud", app.xp.loudnorm, t!("响度统一"), t!("-14 LUFS（抖音 / TikTok 推荐）").into(), t).on_click(cx.listener(|this, _, _, cx| {
                             this.xp.loudnorm = !this.xp.loudnorm;
                             cx.notify();
                         })))
@@ -385,7 +385,7 @@ fn settings_body(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                                     .items_center()
                                     .gap(px(8.))
                                     .child(icon("cloud", 15., t.text3))
-                                    .child(hint(if backend { "云备份将在后端支持后提供" } else { "同时备份到云端：需要连接 AICut 后端" }, t)),
+                                    .child(hint(if backend { t!("云备份将在后端支持后提供") } else { t!("同时备份到云端：需要连接 AICut 后端") }, t)),
                             )
                         }),
                 ),
@@ -400,13 +400,13 @@ fn settings_body(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Ai
                 .justify_between()
                 .border_t_1()
                 .border_color(t.pop_line)
-                .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.text3).child(icon("hdd", 14., t.text3)).child(format!("预估大小约 {est_mb:.0} MB · 在本机用 FFmpeg 导出，不占 AI 积分")))
+                .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(t.text3).child(icon("hdd", 14., t.text3)).child(t!("预估大小约 {mb} MB · 在本机用 FFmpeg 导出，不占 AI 积分", mb = format!("{est_mb:.0}"))))
                 .child(
                     div()
                         .flex()
                         .gap(px(8.))
-                        .child(button("ex-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).w(px(88.)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
-                        .child(button("ex-go", "导出", None, BtnKind::Primary, BtnSize::Md, t).w(px(96.)).when(blocked, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| this.start_export(cx)))),
+                        .child(button("ex-cancel", t!("取消"), None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).w(px(88.)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
+                        .child(button("ex-go", t!("导出"), None, BtnKind::Primary, BtnSize::Md, t).w(px(96.)).when(blocked, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| this.start_export(cx)))),
                 ),
         )
 }
@@ -415,29 +415,29 @@ fn progress_body(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let (title, main): (&str, Div) = match &app.xp.phase {
         ExportPhase::Running { progress, encoder } => {
             let enc_label = match encoder.as_str() {
-                "h264_nvenc" => "NVIDIA 显卡编码",
-                "h264_qsv" => "Intel 核显编码",
-                "h264_amf" => "AMD 显卡编码",
-                "h264_mf" => "Windows 系统编码",
-                "libx264" => "软件编码",
-                "" => "准备中",
-                _ => "兼容编码",
+                "h264_nvenc" => t!("NVIDIA 显卡编码"),
+                "h264_qsv" => t!("Intel 核显编码"),
+                "h264_amf" => t!("AMD 显卡编码"),
+                "h264_mf" => t!("Windows 系统编码"),
+                "libx264" => t!("软件编码"),
+                "" => t!("准备中"),
+                _ => t!("兼容编码"),
             };
             (
-                "正在导出",
+                t!("正在导出"),
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(12.))
                     .child(div().h(px(6.)).rounded(px(3.)).bg(t.pop_ctl).child(div().h_full().w(relative(*progress)).rounded(px(3.)).bg(t.accent)))
                     .child(div().flex().justify_between().text_size(px(12.)).child(div().text_color(t.text2).child(format!("{}%", (progress * 100.) as u32))).child(hint(enc_label, t)))
-                    .child(hint("导出时可以关掉这个窗口继续剪辑；取消会删掉未完成的文件", t)),
+                    .child(hint(t!("导出时可以关掉这个窗口继续剪辑；取消会删掉未完成的文件"), t)),
             )
         }
         ExportPhase::Done(r) => {
             let (open, reveal) = (r.path.clone(), r.path.clone());
             (
-                "导出完成",
+                t!("导出完成"),
                 div()
                     .flex()
                     .flex_col()
@@ -448,21 +448,21 @@ fn progress_body(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
                         div()
                             .flex()
                             .gap(px(8.))
-                            .child(button("open-new", "打开本次成片", Some("play"), BtnKind::Primary, BtnSize::Md, t).on_click(move |_, _, cx| cx.open_with_system(&open)))
-                            .child(button("open-folder", "打开所在文件夹", Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(move |_, _, cx| cx.reveal_path(&reveal))),
+                            .child(button("open-new", t!("打开本次成片"), Some("play"), BtnKind::Primary, BtnSize::Md, t).on_click(move |_, _, cx| cx.open_with_system(&open)))
+                            .child(button("open-folder", t!("打开所在文件夹"), Some("folder_open"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(move |_, _, cx| cx.reveal_path(&reveal))),
                     )
-                    .when_some(r.srt.clone(), |d, s| d.child(hint(format!("字幕文件：{}", s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), t)))
-                    .when_some(r.cover.clone(), |d, c| d.child(hint(format!("封面：{}", c.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), t))),
+                    .when_some(r.srt.clone(), |d, s| d.child(hint(t!("字幕文件：{name}", name = s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), t)))
+                    .when_some(r.cover.clone(), |d, c| d.child(hint(t!("封面：{name}", name = c.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), t))),
             )
         }
         ExportPhase::Failed(e) => (
-            "导出失败",
+            t!("导出失败"),
             div()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
                 .child(div().px(px(12.)).py(px(9.)).rounded(px(8.)).bg(t.amber_soft).flex().items_start().gap(px(6.)).text_size(px(12.)).text_color(t.amber).child(icon("alert", 14., t.amber)).child(e.clone()))
-                .child(button("retry-export", "回到导出设置", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| {
+                .child(button("retry-export", t!("回到导出设置"), None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| {
                     this.xp.phase = ExportPhase::Settings;
                     cx.notify();
                 }))),
@@ -488,9 +488,9 @@ fn progress_body(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         )
         .child(
             div().h(px(60.)).flex_none().px(px(20.)).flex().items_center().justify_end().gap(px(8.)).border_t_1().border_color(t.pop_line).child(if running {
-                button("cancel-export", "取消导出", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.cancel_export(cx)))
+                button("cancel-export", t!("取消导出"), None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.cancel_export(cx)))
             } else {
-                button("ex-close", "关闭", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| {
+                button("ex-close", t!("关闭"), None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| {
                     this.xp.phase = ExportPhase::Settings;
                     this.open(Overlay::None, cx)
                 }))
@@ -501,8 +501,8 @@ fn progress_body(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
 pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let p = app.project.as_ref().expect("real project");
     let body = if p.timeline.clips.is_empty() {
-        div().w(px(480.)).p(px(24.)).flex().flex_col().gap(px(12.)).child(hint("时间线是空的：先生成初剪，或者把素材里的片段「+」加进来", t)).child(
-            button("to-editor", "回到剪辑", Some("arrow_left"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.work(crate::app::Focus::Edit, cx))),
+        div().w(px(480.)).p(px(24.)).flex().flex_col().gap(px(12.)).child(hint(t!("时间线是空的：先生成初剪，或者把素材里的片段「+」加进来"), t)).child(
+            button("to-editor", t!("回到剪辑"), Some("arrow_left"), BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.work(crate::app::Focus::Edit, cx))),
         )
     } else {
         match app.xp.phase {
@@ -531,7 +531,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                 .justify_between()
                 .border_b_1()
                 .border_color(t.pop_line)
-                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("导出"))
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t!("导出")))
                 .child(div().id("ex-x").cursor_pointer().hover_anim(|d, p| d.opacity(1. - 0.32 * p)).child(icon("x", 18., t.text3)).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx)))),
         )
         .child(body);

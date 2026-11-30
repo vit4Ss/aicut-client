@@ -36,13 +36,13 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
     for (i, line) in pc.lines.iter().enumerate() {
         let pick = pc.picks.get(i).cloned().unwrap_or_default();
         let found: Div = match (&pick.chosen, line.text.trim().is_empty()) {
-            (_, true) => div().flex_1().min_w_0().text_size(px(12.)).text_color(t.text3).child("写一个画面"),
-            (None, false) => div().flex_1().min_w_0().text_size(px(12.)).text_color(t.amber).child("没找到合适的片段，换个说法试试"),
+            (_, true) => div().flex_1().min_w_0().text_size(px(12.)).text_color(t.text3).child(t!("写一个画面")),
+            (None, false) => div().flex_1().min_w_0().text_size(px(12.)).text_color(t.amber).child(t!("没找到合适的片段，换个说法试试")),
             (Some((h, a, b)), false) => {
                 let it = app.lib.get(&h.id);
                 let seg = it.and_then(|it| it.asset.segments.iter().find(|s| s.id == h.seg));
                 let pic = seg.and_then(|s| s.thumb.clone()).or_else(|| it.and_then(|it| it.asset.poster.clone()));
-                let label = seg.map(|s| if s.described() { s.description.clone() } else { s.label.clone() }).unwrap_or_default();
+                let label = seg.map(|s| if s.described() { s.description.clone() } else { crate::core::segments::shown_label(&s.label) }).unwrap_or_default();
                 let title = it.map(|it| it.title().to_string()).unwrap_or_default();
                 let thumb = match pic {
                     Some(p) => div().w(px(80.)).h(px(46.)).flex_none().rounded(px(5.)).overflow_hidden().bg(t.stage).child(img(p).size_full().rounded(px(5.)).object_fit(ObjectFit::Cover)),
@@ -64,7 +64,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                             .flex_col()
                             .gap(px(2.))
                             .child(div().text_size(px(12.)).truncate().child(label))
-                            .child(div().text_size(px(11.)).text_color(t.text3).truncate().child(format!("{title} · {}–{} · {:.1} 秒", fmt_secs(*a), fmt_secs(*b), b - a)))
+                            .child(div().text_size(px(11.)).text_color(t.text3).truncate().child(t!("{title} · {a}–{b} · {d} 秒", title = title, a = fmt_secs(*a), b = fmt_secs(*b), d = format!("{:.1}", b - a))))
                             .child(div().text_size(px(11.)).text_color(t.text3).truncate().child(h.why(&pick.q))),
                     )
                     .when(pick.cands.len() > 1, |d| {
@@ -83,7 +83,7 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                                 .cursor_pointer()
                                 .hover_fx(7., t.hover_tint)
                                 .child(icon("refresh", 12., t.text2))
-                                .child(format!("换一个 {rank}/{}", pick.cands.len()))
+                                .child(t!("换一个 {rank}/{total}", rank = rank, total = pick.cands.len()))
                                 .on_click(cx.listener(move |this, _, _, cx| this.next_prompt_choice(i, cx))),
                         )
                     })
@@ -117,20 +117,20 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
         .flex()
         .flex_col()
         .gap(px(12.))
-        .child(div().text_size(px(13.)).text_color(t.text2).child("每行写一个画面，可以带时长，比如「远山日出 2 秒」。程序按顺序给每行找最合适的片段，同一段不重复用；没写时长的每行最多用 5 秒。在一行里按回车，下面加一行。"))
+        .child(div().text_size(px(13.)).text_color(t.text2).child(t!("每行写一个画面，可以带时长，比如「远山日出 2 秒」。程序按顺序给每行找最合适的片段，同一段不重复用；没写时长的每行最多用 5 秒。在一行里按回车，下面加一行。")))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(hint("从哪里找", t))
-                .child(chip("pc-scope-p", "本项目的素材", !pc.whole_library, t).on_click(cx.listener(|this, _, _, cx| this.set_prompt_scope(false, cx))))
-                .child(chip("pc-scope-l", "整个素材库", pc.whole_library, t).on_click(cx.listener(|this, _, _, cx| this.set_prompt_scope(true, cx)))),
+                .child(hint(t!("从哪里找"), t))
+                .child(chip("pc-scope-p", t!("本项目的素材"), !pc.whole_library, t).on_click(cx.listener(|this, _, _, cx| this.set_prompt_scope(false, cx))))
+                .child(chip("pc-scope-l", t!("整个素材库"), pc.whole_library, t).on_click(cx.listener(|this, _, _, cx| this.set_prompt_scope(true, cx)))),
         )
         .child(rows)
         .child(
             div().flex().child(
-                button("pc-add", "加一行", Some("plus"), BtnKind::Secondary, BtnSize::Sm, t)
+                button("pc-add", t!("加一行"), Some("plus"), BtnKind::Secondary, BtnSize::Sm, t)
                     .bg(t.pop_ctl)
                     .on_click(cx.listener(|this, _, window, cx| this.add_prompt_line(None, true, window, cx))),
             ),
@@ -147,13 +147,13 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                 .bg(t.raised)
                 .text_size(px(12.))
                 .child(icon("info", 14., t.text3))
-                .child(div().flex_1().text_color(t.text2).child(format!("{n} 条素材还没 AI 分析，按画面找不到，只能按名称找")))
+                .child(div().flex_1().text_color(t.text2).child(t!("{n} 条素材还没 AI 分析，按画面找不到，只能按名称找", n = n)))
                 .child(
                     div()
                         .id("pc-analyze")
                         .cursor_pointer().hover_fx(6., t.hover_tint)
                         .text_color(t.accent)
-                        .child(format!("AI 分析这 {n} 条"))
+                        .child(t!("AI 分析这 {n} 条", n = n))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let ids = this.prompt_unanalyzed();
                             this.ask_analyze(ids, cx);
@@ -174,13 +174,13 @@ pub fn render(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<Aicut
                 .flex_1()
                 .text_size(px(12.))
                 .text_color(t.text2)
-                .child(if chosen.is_empty() { "还没有找到片段".to_string() } else { format!("{} 段，共 {:.1} 秒{}", chosen.len(), total, if has_cut { " · 会替换现在的剪辑，可以撤销" } else { "" }) }),
+                .child(if chosen.is_empty() { t!("还没有找到片段").to_string() } else { t!("{n} 段，共 {d} 秒{more}", n = chosen.len(), d = format!("{:.1}", total), more = if has_cut { t!(" · 会替换现在的剪辑，可以撤销") } else { "" }) }),
         )
-        .child(button("pc-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.open(crate::app::Overlay::None, cx))))
+        .child(button("pc-cancel", t!("取消"), None, BtnKind::Secondary, BtnSize::Md, t).bg(t.pop_ctl).on_click(cx.listener(|this, _, _, cx| this.open(crate::app::Overlay::None, cx))))
         .child(
-            button("pc-go", "生成初剪", Some("sparkles"), BtnKind::Primary, BtnSize::Md, t)
+            button("pc-go", t!("生成初剪"), Some("sparkles"), BtnKind::Primary, BtnSize::Md, t)
                 .when(chosen.is_empty(), |b| b.opacity(0.5))
                 .on_click(cx.listener(|this, _, _, cx| this.generate_prompt_cut(cx))),
         );
-    dialog("pc-dialog", "按提示词出初剪", 900., body.font_weight(FontWeight::NORMAL), foot, t, cx)
+    dialog("pc-dialog", t!("按提示词出初剪"), 900., body.font_weight(FontWeight::NORMAL), foot, t, cx)
 }

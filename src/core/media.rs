@@ -66,7 +66,7 @@ fn find_tool(name: &str) -> Result<PathBuf> {
             }
         }
     }
-    bail!("找不到 {file}。请把 FFmpeg 放在 AICut 程序旁边，或加入系统 PATH。")
+    bail!(t!("找不到 {file}。请把 FFmpeg 放在 AICut 程序旁边，或加入系统 PATH。", file = file))
 }
 
 /// A Command that does not flash a console window on Windows.
@@ -102,7 +102,7 @@ pub fn background_command(program: &Path) -> Command {
 fn run_with_progress(mut c: Command, duration: f64, progress: &dyn Fn(f32)) -> Result<String> {
     use std::io::{BufRead, Read};
     c.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = c.spawn().with_context(|| format!("无法运行 {:?}", c.get_program()))?;
+    let mut child = c.spawn().with_context(|| t!("无法运行 {program}", program = format!("{:?}", c.get_program())))?;
     let mut err = child.stderr.take().context("no stderr")?;
     let log = std::thread::spawn(move || {
         let mut b = Vec::new();
@@ -120,18 +120,18 @@ fn run_with_progress(mut c: Command, duration: f64, progress: &dyn Fn(f32)) -> R
     let status = child.wait()?;
     let log = String::from_utf8_lossy(&log.join().unwrap_or_default()).into_owned();
     if !status.success() {
-        let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("未知错误");
-        bail!("FFmpeg 处理失败：{last}");
+        let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or(t!("未知错误"));
+        bail!(t!("FFmpeg 处理失败：{last}", last = last));
     }
     Ok(log)
 }
 
 fn run(mut c: Command) -> Result<Output> {
-    let out = c.output().with_context(|| format!("无法运行 {:?}", c.get_program()))?;
+    let out = c.output().with_context(|| t!("无法运行 {program}", program = format!("{:?}", c.get_program())))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("未知错误");
-        bail!("FFmpeg 处理失败：{last}");
+        let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or(t!("未知错误"));
+        bail!(t!("FFmpeg 处理失败：{last}", last = last));
     }
     Ok(out)
 }
@@ -167,7 +167,7 @@ pub fn probe(tools: &Tools, path: &Path) -> Result<ProbeInfo> {
 }
 
 fn parse_probe(json: &str) -> Result<ProbeInfo> {
-    let v: Value = serde_json::from_str(json).context("无法解析 ffprobe 输出")?;
+    let v: Value = serde_json::from_str(json).context(t!("无法解析 ffprobe 输出"))?;
     let mut info = ProbeInfo::default();
     let num = |x: &Value| x.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| x.as_f64());
     if let Some(d) = v.pointer("/format/duration").and_then(num) {
@@ -203,7 +203,7 @@ fn parse_probe(json: &str) -> Result<ProbeInfo> {
         }
     }
     if !info.has_video && !info.has_audio {
-        bail!("文件里没有可用的画面或声音");
+        bail!(t!("文件里没有可用的画面或声音"));
     }
     Ok(info)
 }
@@ -232,7 +232,7 @@ pub fn extract_frame(tools: &Tools, input: &Path, at: f64, width: u32, out: &Pat
         .arg(out);
     run(c)?;
     if !out.is_file() {
-        bail!("没有取到画面（{at:.1} 秒）");
+        bail!(t!("没有取到画面（{at} 秒）", at = format!("{at:.1}")));
     }
     Ok(())
 }
@@ -436,7 +436,7 @@ pub fn analyze(tools: &Tools, asset: Asset, cache: &Path, progress: &dyn Fn(f32)
 pub fn analyze_quick(tools: &Tools, mut asset: Asset, cache: &Path) -> Result<Asset> {
     let path = asset.path.clone();
     if !path.is_file() {
-        bail!("找不到文件：{}", path.display());
+        bail!(t!("找不到文件：{path}", path = path.display()));
     }
     asset.size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     std::fs::create_dir_all(cache)?;
@@ -454,7 +454,7 @@ pub fn analyze_quick(tools: &Tools, mut asset: Asset, cache: &Path) -> Result<As
                 asset_id: asset.id.clone(),
                 start: 0.,
                 end: info.duration,
-                label: "整段音频".into(),
+                label: t!("整段音频").into(),
                 tags: vec!["音频".into()],
                 ..Default::default()
             }];
@@ -470,7 +470,7 @@ pub fn analyze_quick(tools: &Tools, mut asset: Asset, cache: &Path) -> Result<As
                 asset_id: asset.id.clone(),
                 start: 0.,
                 end: IMAGE_SECONDS,
-                label: "图片".into(),
+                label: t!("图片").into(),
                 tags: vec!["图片".into()],
                 thumb: Some(poster),
                 ..Default::default()
@@ -478,7 +478,7 @@ pub fn analyze_quick(tools: &Tools, mut asset: Asset, cache: &Path) -> Result<As
         }
         AssetKind::Video => {
             if !info.has_video || info.duration <= 0. {
-                bail!("这个文件没有可用的画面");
+                bail!(t!("这个文件没有可用的画面"));
             }
             asset.duration = info.duration;
             let poster = cache.join("poster.jpg");
@@ -508,7 +508,7 @@ pub struct Details {
 pub fn analyze_details(tools: &Tools, asset: &Asset, cache: &Path, progress: &dyn Fn(f32)) -> Result<Details> {
     let path = asset.path.clone();
     if !path.is_file() {
-        bail!("找不到文件：{}", path.display());
+        bail!(t!("找不到文件：{path}", path = path.display()));
     }
     let d = asset.duration;
     let long = d >= KEYFRAME_ANALYSIS_FROM;
@@ -608,7 +608,7 @@ pub fn analysis_request(tools: &Tools, asset: &Asset, work: &Path, progress: &dy
             }
         }
         if frames.is_empty() {
-            bail!("取不到「{}」的画面", s.label);
+            bail!(t!("取不到「{label}」的画面", label = s.label));
         }
         segments.push(SegmentFrames { id: s.id.clone(), start: s.start, end: s.end, frames, times: Vec::new() });
         progress(0.8 * (i + 1) as f32 / total as f32);
@@ -720,7 +720,7 @@ pub fn timeline_request(tools: &Tools, asset: &Asset, cache: &Path, work: &Path,
             }
         }
         if frames.is_empty() {
-            bail!("取不到 {:.1}–{:.1} 秒的画面", a, b);
+            bail!(t!("取不到 {a}–{b} 秒的画面", a = format!("{:.1}", a), b = format!("{:.1}", b)));
         }
         // the server wants the times in order
         let mut paired: Vec<(f64, String)> = at.into_iter().zip(frames).collect();
@@ -744,7 +744,7 @@ pub fn timeline_request(tools: &Tools, asset: &Asset, cache: &Path, work: &Path,
 
 /// A fresh asset record for a file the user just imported.
 pub fn new_asset(path: &Path) -> Result<Asset> {
-    let kind = super::model::kind_for_path(path).ok_or_else(|| anyhow!("不支持这种文件：{}", path.display()))?;
+    let kind = super::model::kind_for_path(path).ok_or_else(|| anyhow!(t!("不支持这种文件：{path}", path = path.display())))?;
     Ok(Asset {
         id: new_id("a"),
         path: path.to_path_buf(),

@@ -21,8 +21,8 @@ pub enum Stop {
 impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Stop::Cancelled => write!(f, "已取消"),
-            Stop::Expired => write!(f, "下载地址过期了"),
+            Stop::Cancelled => f.write_str(t!("已取消")),
+            Stop::Expired => f.write_str(t!("下载地址过期了")),
         }
     }
 }
@@ -44,8 +44,8 @@ pub fn fetch(url: &str, headers: &BTreeMap<String, String>, out: &Path, progress
     let resp = match req.call() {
         Ok(r) => r,
         Err(ureq::Error::Status(403 | 404 | 410, _)) => return Err(Stop::Expired.into()),
-        Err(ureq::Error::Status(s, _)) => bail!("服务器返回 {s}"),
-        Err(ureq::Error::Transport(t)) => bail!("网络出错：{t}"),
+        Err(ureq::Error::Status(s, _)) => bail!(t!("服务器返回 {s}", s = s)),
+        Err(ureq::Error::Transport(t)) => bail!(t!("网络出错：{e}", e = t)),
     };
     if resp.content_type().starts_with("text/") || resp.content_type().contains("json") {
         return Err(Stop::Expired.into()); // an error page instead of the video
@@ -65,7 +65,7 @@ pub fn fetch(url: &str, headers: &BTreeMap<String, String>, out: &Path, progress
             if cancel.load(Ordering::Relaxed) {
                 return Err(Stop::Cancelled.into());
             }
-            let n = r.read(&mut buf).map_err(|e| anyhow!("网络出错：{e}"))?;
+            let n = r.read(&mut buf).map_err(|e| anyhow!(t!("网络出错：{e}", e = e)))?;
             if n == 0 {
                 break;
             }
@@ -78,10 +78,10 @@ pub fn fetch(url: &str, headers: &BTreeMap<String, String>, out: &Path, progress
         }
         f.flush()?;
         if done == 0 {
-            bail!("下载到的文件是空的");
+            bail!(t!("下载到的文件是空的"));
         }
         if total > 0 && done < total {
-            bail!("下载不完整（{done} / {total} 字节）");
+            bail!(t!("下载不完整（{done} / {total} 字节）", done = done, total = total));
         }
         progress(done, total.max(done));
         Ok(done)

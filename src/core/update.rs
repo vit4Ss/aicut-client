@@ -110,8 +110,8 @@ fn agent() -> ureq::Agent {
 
 fn net_err(e: ureq::Error) -> anyhow::Error {
     match e {
-        ureq::Error::Status(s, _) => anyhow!("更新服务器返回 {s}"),
-        ureq::Error::Transport(t) => anyhow!("连不上更新服务器：{t}"),
+        ureq::Error::Status(s, _) => anyhow!(t!("更新服务器返回 {s}", s = s)),
+        ureq::Error::Transport(t) => anyhow!(t!("连不上更新服务器：{e}", e = t)),
     }
 }
 
@@ -124,7 +124,7 @@ pub fn check(server: &str, channel: Channel) -> Result<Option<Offer>> {
         .query("version", current())
         .call()
         .map_err(net_err)?;
-    let body: CheckResp = resp.into_json().context("更新服务器的回答看不懂")?;
+    let body: CheckResp = resp.into_json().context(t!("更新服务器的回答看不懂"))?;
     let Some(mut offer) = body.latest else { return Ok(None) };
     if !newer(&offer.version, current()) {
         return Ok(None);
@@ -192,7 +192,7 @@ pub fn download(offer: &Offer, dir: &Path, progress: &dyn Fn(u64, u64), cancel: 
     let got = sha256_file(&part)?;
     if got != want {
         std::fs::remove_file(&part).ok();
-        bail!("下载的安装包校验不对，已删除，请重新检查更新");
+        bail!(t!("下载的安装包校验不对，已删除，请重新检查更新"));
     }
     std::fs::rename(&part, &out)?;
     Ok(out)
@@ -222,9 +222,9 @@ fn fetch_part(offer: &Offer, part: &Path, progress: &dyn Fn(u64, u64), cancel: &
     let mut last = Instant::now();
     loop {
         if cancel.load(Ordering::Relaxed) {
-            bail!("已取消");
+            bail!(t!("已取消"));
         }
-        let n = r.read(&mut buf).map_err(|e| anyhow!("网络出错：{e}"))?;
+        let n = r.read(&mut buf).map_err(|e| anyhow!(t!("网络出错：{e}", e = e)))?;
         if n == 0 {
             break;
         }
@@ -237,10 +237,10 @@ fn fetch_part(offer: &Offer, part: &Path, progress: &dyn Fn(u64, u64), cancel: &
     }
     f.flush()?;
     if done < total {
-        bail!("下载断了（{done} / {total} 字节）");
+        bail!(t!("下载断了（{done} / {total} 字节）", done = done, total = total));
     }
     if done > total {
-        bail!("下载到的文件比说好的大");
+        bail!(t!("下载到的文件比说好的大"));
     }
     progress(done, total);
     Ok(())
@@ -261,14 +261,14 @@ pub fn clean(dir: &Path, keep: Option<&Path>) {
 /// quits right after.
 pub fn install(installer: &Path) -> Result<()> {
     if !cfg!(windows) {
-        bail!("自动安装只支持 Windows");
+        bail!(t!("自动安装只支持 Windows"));
     }
     let mut c = std::process::Command::new(installer);
     c.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"]);
     if let Ok(log) = std::env::var("AICUT_UPDATE_LOG") {
         c.arg(format!("/LOG={log}"));
     }
-    c.spawn().with_context(|| format!("启动安装程序失败：{}", installer.display()))?;
+    c.spawn().with_context(|| t!("启动安装程序失败：{path}", path = installer.display()))?;
     Ok(())
 }
 

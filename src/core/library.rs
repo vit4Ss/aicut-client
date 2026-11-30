@@ -29,17 +29,25 @@ impl Source {
     pub const ALL: [Source; 3] = [Source::Local, Source::Douyin, Source::Stock];
     pub fn label(self) -> &'static str {
         match self {
-            Source::Local => "本地",
-            Source::Douyin => "抖音",
-            Source::Stock => "正版素材",
+            Source::Local => t!("本地"),
+            Source::Douyin => t!("抖音"),
+            Source::Stock => t!("正版素材"),
         }
     }
     /// Short corner badge on cards.
     pub fn badge(self) -> &'static str {
         match self {
+            Source::Local => t!("本地"),
+            Source::Douyin => t!("抖音"),
+            Source::Stock => t!("正版"),
+        }
+    }
+    /// Its folder in the library (a name on disk: not translated).
+    fn folder(self) -> &'static str {
+        match self {
             Source::Local => "本地",
             Source::Douyin => "抖音",
-            Source::Stock => "正版",
+            Source::Stock => "正版素材",
         }
     }
     fn key(self) -> &'static str {
@@ -78,11 +86,11 @@ pub enum License {
 impl License {
     pub fn label(&self) -> &'static str {
         match self {
-            License::Own => "自有",
-            License::Unconfirmed => "未确认授权",
-            License::MyWork => "我自己的作品",
-            License::Authorized { .. } => "已获授权",
-            License::Commercial { .. } => "可商用",
+            License::Own => t!("自有"),
+            License::Unconfirmed => t!("未确认授权"),
+            License::MyWork => t!("我自己的作品"),
+            License::Authorized { .. } => t!("已获授权"),
+            License::Commercial { .. } => t!("可商用"),
         }
     }
     /// Fine to publish without asking again.
@@ -263,8 +271,8 @@ pub struct Library {
 
 impl Library {
     pub fn open(root: &Path) -> Result<Self> {
-        fs::create_dir_all(root).with_context(|| format!("创建素材库文件夹失败：{}", root.display()))?;
-        let conn = Connection::open(root.join("library.db")).with_context(|| format!("打不开素材库：{}", root.display()))?;
+        fs::create_dir_all(root).with_context(|| t!("创建素材库文件夹失败：{path}", path = root.display()))?;
+        let conn = Connection::open(root.join("library.db")).with_context(|| t!("打不开素材库：{path}", path = root.display()))?;
         conn.execute_batch(
             "pragma journal_mode = wal;
              pragma synchronous = normal;
@@ -389,7 +397,7 @@ impl Library {
 
     pub fn create_folder(&mut self, name: &str) -> Result<String> {
         let name = name.trim();
-        let name = if name.is_empty() { "新建文件夹" } else { name };
+        let name = if name.is_empty() { t!("新建文件夹") } else { name };
         let id = new_id("f");
         let pos = self.folders.len() as i64;
         self.conn.execute("insert into folders (id, name, pos) values (?1, ?2, ?3)", params![id, name, pos])?;
@@ -466,7 +474,7 @@ impl Library {
     /// Folder for a download: `<library>/抖音/<作者>` or `<library>/正版素材/<作者>`.
     pub fn download_dir(&self, source: Source, author: &str) -> PathBuf {
         let author = safe_name(author, 40);
-        self.root.join(source.label()).join(if author.is_empty() { "未知作者".to_string() } else { author })
+        self.root.join(source.folder()).join(if author.is_empty() { "未知作者".to_string() } else { author })
     }
 
     /// Space taken by files the library downloaded (local files are only referenced).
@@ -484,7 +492,7 @@ impl Library {
 /// wherever the file lives, cheap for multi-GB videos.
 pub fn fingerprint(path: &Path) -> Result<String> {
     const CHUNK: u64 = 1 << 20;
-    let mut f = fs::File::open(path).with_context(|| format!("读不了文件：{}", path.display()))?;
+    let mut f = fs::File::open(path).with_context(|| t!("读不了文件：{path}", path = path.display()))?;
     let size = f.metadata()?.len();
     let mut h = Sha256::new();
     let mut buf = vec![0u8; CHUNK.min(size) as usize];

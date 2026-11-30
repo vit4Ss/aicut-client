@@ -294,10 +294,10 @@ impl CutBy {
 
     pub fn label(self) -> &'static str {
         match self {
-            CutBy::Whole => "整条，未切分",
-            CutBy::Scene => "按画面变化切分",
-            CutBy::Ai => "AI 切分",
-            CutBy::Hand => "手动切分",
+            CutBy::Whole => t!("整条，未切分"),
+            CutBy::Scene => t!("按画面变化切分"),
+            CutBy::Ai => t!("AI 切分"),
+            CutBy::Hand => t!("手动切分"),
         }
     }
 }
@@ -410,11 +410,11 @@ impl TextFont {
 
     pub fn label(self) -> &'static str {
         match self {
-            TextFont::YaHei => "雅黑",
-            TextFont::Hei => "黑体",
-            TextFont::Song => "宋体",
-            TextFont::Kai => "楷体",
-            TextFont::Fang => "仿宋",
+            TextFont::YaHei => t!("雅黑"),
+            TextFont::Hei => t!("黑体"),
+            TextFont::Song => t!("宋体"),
+            TextFont::Kai => t!("楷体"),
+            TextFont::Fang => t!("仿宋"),
         }
     }
 
@@ -584,10 +584,10 @@ pub enum TextStyle {
 impl TextStyle {
     pub fn label(self) -> &'static str {
         match self {
-            TextStyle::Title => "大字标题",
-            TextStyle::Price => "价格贴",
-            TextStyle::Point => "卖点条",
-            TextStyle::Plain => "普通文字",
+            TextStyle::Title => t!("大字标题"),
+            TextStyle::Price => t!("价格贴"),
+            TextStyle::Point => t!("卖点条"),
+            TextStyle::Plain => t!("普通文字"),
         }
     }
     /// Font size as a share of the frame height.
@@ -775,10 +775,10 @@ pub enum TransitionKind {
 impl TransitionKind {
     pub fn label(self) -> &'static str {
         match self {
-            TransitionKind::Dissolve => "叠化",
-            TransitionKind::FlashWhite => "闪白",
-            TransitionKind::FadeBlack => "黑场",
-            TransitionKind::Slide => "推移",
+            TransitionKind::Dissolve => t!("叠化"),
+            TransitionKind::FlashWhite => t!("闪白"),
+            TransitionKind::FadeBlack => t!("黑场"),
+            TransitionKind::Slide => t!("推移"),
         }
     }
     /// Blends that show both pictures at once and borrow a little footage past each cut.
@@ -1085,11 +1085,11 @@ pub fn friendly_time(t: &DateTime<Local>) -> String {
     let today = Local::now().date_naive();
     let d = t.date_naive();
     if d == today {
-        format!("今天 {}", t.format("%H:%M"))
+        t!("今天 {time}", time = t.format("%H:%M"))
     } else if today.pred_opt() == Some(d) {
-        format!("昨天 {}", t.format("%H:%M"))
+        t!("昨天 {time}", time = t.format("%H:%M"))
     } else {
-        format!("{}月{}日", t.format("%-m"), t.format("%-d"))
+        t!("{m}月{d}日", m = t.format("%-m"), d = t.format("%-d"))
     }
 }
 

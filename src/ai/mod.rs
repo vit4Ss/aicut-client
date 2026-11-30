@@ -32,12 +32,13 @@ pub enum AiError {
 impl fmt::Display for AiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AiError::NotConfigured => write!(f, "还没有连接 AICut 后端，请在「设置 · AI 与云端」填写后端地址"),
-            AiError::Unauthorized => write!(f, "访问令牌无效或已过期，请在「设置 · AI 与云端」重新填写"),
-            AiError::InsufficientCredits(m) => write!(f, "AI 积分不足{}", if m.is_empty() { String::new() } else { format!("：{m}") }),
-            AiError::UnreadableLink(m) if !m.trim().is_empty() => write!(f, "{}，可导入本地参考片", m.trim().trim_end_matches(['。', '.'])),
-            AiError::UnreadableLink(_) => write!(f, "暂时无法读取此链接，可导入本地参考片"),
-            AiError::Network(m) => write!(f, "连不上后端：{m}"),
+            AiError::NotConfigured => f.write_str(t!("还没有连接 AICut 后端，请在「设置 · AI 与云端」填写后端地址")),
+            AiError::Unauthorized => f.write_str(t!("访问令牌无效或已过期，请在「设置 · AI 与云端」重新填写")),
+            AiError::InsufficientCredits(m) if m.is_empty() => f.write_str(t!("AI 积分不足")),
+            AiError::InsufficientCredits(m) => f.write_str(&t!("AI 积分不足：{m}", m = m)),
+            AiError::UnreadableLink(m) if !m.trim().is_empty() => f.write_str(&t!("{reason}，可导入本地参考片", reason = m.trim().trim_end_matches(['。', '.']))),
+            AiError::UnreadableLink(_) => f.write_str(t!("暂时无法读取此链接，可导入本地参考片")),
+            AiError::Network(m) => f.write_str(&t!("连不上后端：{m}", m = m)),
             // the backend's own messages for these are written for users (docs/后端接口.md 错误)
             AiError::Server { code, message, .. }
                 if !message.trim().is_empty()
@@ -46,19 +47,19 @@ impl fmt::Display for AiError {
                 write!(f, "{}", message.trim())
             }
             AiError::Server { status, code, message } => {
-                write!(f, "后端返回错误 {status}")?;
+                f.write_str(&t!("后端返回错误 {status}", status = status))?;
                 if !code.is_empty() {
-                    write!(f, "（{code}）")?;
+                    f.write_str(&t!("（{code}）", code = code))?;
                 }
                 if !message.is_empty() {
-                    write!(f, "：{message}")?;
+                    f.write_str(&t!("：{message}", message = message))?;
                 }
                 Ok(())
             }
-            AiError::BadResponse(m) => write!(f, "后端返回的数据看不懂：{m}"),
-            AiError::Cancelled => write!(f, "已取消"),
-            AiError::TaskFailed(m) if m.trim().is_empty() => write!(f, "AI 补镜没有成功"),
-            AiError::TaskFailed(m) => write!(f, "AI 补镜没有成功：{}", m.trim()),
+            AiError::BadResponse(m) => f.write_str(&t!("后端返回的数据看不懂：{m}", m = m)),
+            AiError::Cancelled => f.write_str(t!("已取消")),
+            AiError::TaskFailed(m) if m.trim().is_empty() => f.write_str(t!("AI 补镜没有成功")),
+            AiError::TaskFailed(m) => f.write_str(&t!("AI 补镜没有成功：{m}", m = m.trim())),
         }
     }
 }
@@ -89,8 +90,8 @@ impl Ai {
 
     pub fn describe(&self) -> String {
         match self {
-            Ai::Local => "未连接后端 · 初剪用本地规则".into(),
-            Ai::Remote(r) => format!("后端：{}", r.base()),
+            Ai::Local => t!("未连接后端 · 初剪用本地规则").into(),
+            Ai::Remote(r) => t!("后端：{base}", base = r.base()),
         }
     }
 
@@ -144,7 +145,7 @@ pub fn clips_from_plan(project: &Project, resp: types::PlanCutResponse) -> Resul
             .filter(|a| a.kind != AssetKind::Audio)
             .find_map(|a| a.segments.iter().find(|s| s.id == pc.segment_id).map(|s| (a, s)))
         else {
-            return Err(AiError::BadResponse(format!("初剪里引用了不存在的片段 {}", pc.segment_id)));
+            return Err(AiError::BadResponse(t!("初剪里引用了不存在的片段 {id}", id = pc.segment_id)));
         };
         // Keep the backend inside the segment's source range.
         let src_in = pc.src_in.clamp(seg.start, seg.end);

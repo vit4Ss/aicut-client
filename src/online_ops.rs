@@ -116,10 +116,10 @@ fn resolve_one(ai: &Ai, video: &OnlineVideo, quality: &str) -> Result<(OnlineVid
     let Ai::Remote(r) = ai else { return Err(AiError::NotConfigured.into()) };
     let link = if video.link.is_empty() { format!("https://www.douyin.com/video/{}", video.id) } else { video.link.clone() };
     let resp = r.resolve_links(&LinkResolveRequest { text: String::new(), links: vec![link], quality: quality.into() })?;
-    let item = resp.items.into_iter().next().ok_or_else(|| anyhow!("后端没有返回这条作品"))?;
+    let item = resp.items.into_iter().next().ok_or_else(|| anyhow!(t!("后端没有返回这条作品")))?;
     match (item.ok, item.video) {
         (true, Some(v)) => Ok((v, item.note)),
-        _ => Err(anyhow!(item.error.map(|e| e.message).filter(|m| !m.is_empty()).unwrap_or_else(|| "暂时无法读取此链接".into()))),
+        _ => Err(anyhow!(item.error.map(|e| e.message).filter(|m| !m.is_empty()).unwrap_or_else(|| t!("暂时无法读取此链接").into()))),
     }
 }
 
@@ -137,7 +137,7 @@ fn run_download(ai: &Ai, job: &DownloadJob, dir: PathBuf, progress: &dyn Fn(u64,
     let out = crate::core::render::unique_path(&dir, &stem, "mp4");
     let mut attempt = 0;
     loop {
-        let dl = video.download.clone().ok_or_else(|| anyhow!("后端没有给下载地址"))?;
+        let dl = video.download.clone().ok_or_else(|| anyhow!(t!("后端没有给下载地址")))?;
         match download::fetch(&dl.url, &dl.headers, &out, progress, cancel) {
             Ok(_) => return Ok((out, video, note)),
             Err(e) if e.downcast_ref::<Stop>() == Some(&Stop::Cancelled) => return Err(e),
@@ -231,7 +231,7 @@ impl AicutApp {
         if links.is_empty() {
             self.online.link.rows.clear();
             self.online.link.resolved_for.clear();
-            self.online.link.error = (!text.trim().is_empty()).then(|| "没找到抖音链接。分享文本里要有 v.douyin.com 或 douyin.com 的链接".into());
+            self.online.link.error = (!text.trim().is_empty()).then(|| t!("没找到抖音链接。分享文本里要有 v.douyin.com 或 douyin.com 的链接").into());
             cx.notify();
             return;
         }
@@ -256,7 +256,7 @@ impl AicutApp {
             return;
         }
         if links.len() > 50 {
-            self.online.link.error = Some(format!("一次最多 50 条，现在有 {} 条", links.len()));
+            self.online.link.error = Some(t!("一次最多 50 条，现在有 {n} 条", n = links.len()));
             cx.notify();
             return;
         }
@@ -300,13 +300,13 @@ impl AicutApp {
     /// Why a resolved work cannot be imported (None = it can).
     pub fn link_row_block(&self, row: &ResolvedLink) -> Option<String> {
         let Some(v) = row.video.as_ref().filter(|_| row.ok) else {
-            return Some(row.error.as_ref().map(|e| e.message.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| "暂时无法读取此链接".into()));
+            return Some(row.error.as_ref().map(|e| e.message.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| t!("暂时无法读取此链接").into()));
         };
         if self.lib.lib.as_ref().is_some_and(|l| l.by_platform(Source::Douyin, &v.id).is_some()) {
-            return Some("已在素材库，不重复下载".into());
+            return Some(t!("已在素材库，不重复下载").into());
         }
         if self.online.tasks.iter().any(|t| t.state.active() && t.same_work(Source::Douyin, &v.id)) {
-            return Some("已在下载".into());
+            return Some(t!("已在下载").into());
         }
         None
     }
@@ -320,7 +320,7 @@ impl AicutApp {
         let n = self.queue_downloads(videos, license, quality, project, cx);
         self.open(Overlay::None, cx);
         if n > 0 {
-            self.notify_user(format!("已添加 {n} 个下载任务"), false, cx);
+            self.notify_user(t!("已添加 {n} 个下载任务", n = n), false, cx);
         }
     }
 
@@ -471,7 +471,7 @@ impl AicutApp {
         let n = self.queue_downloads(videos, License::Unconfirmed, "default", project, cx);
         self.open(Overlay::None, cx);
         if n > 0 {
-            self.notify_user(format!("已添加 {n} 个下载任务"), false, cx);
+            self.notify_user(t!("已添加 {n} 个下载任务", n = n), false, cx);
         }
     }
 
@@ -554,7 +554,7 @@ impl AicutApp {
         let Some(dir) = self.lib.lib.as_ref().map(|l| l.download_dir(job.source, &job.video.author.name)) else { return };
         self.edit_task(id, |t| {
             t.state = TaskState::Running(0.);
-            t.detail = "正在获取下载地址".into();
+            t.detail = t!("正在获取下载地址").into();
         });
         let cancel = Arc::new(AtomicBool::new(false));
         self.online.cancels.insert(id.to_string(), cancel.clone());
@@ -583,7 +583,7 @@ impl AicutApp {
                         if done > 0 {
                             let p = if total > 0 { done as f32 / total as f32 } else { 0. };
                             t.state = TaskState::Running(p);
-                            t.detail = if total > 0 { format!("下载中 {}% · {} / {} MB", (p * 100.) as u32, mb(done), mb(total)) } else { format!("下载中 · {} MB", mb(done)) };
+                            t.detail = if total > 0 { t!("下载中 {pct}% · {done} / {total} MB", pct = (p * 100.) as u32, done = mb(done), total = mb(total)) } else { t!("下载中 · {done} MB", done = mb(done)) };
                         }
                         cx.notify();
                     }
@@ -609,7 +609,7 @@ impl AicutApp {
             Err(e) if e.downcast_ref::<Stop>() == Some(&Stop::Cancelled) => {
                 self.edit_task(id, |t| {
                     t.finish(TaskState::Canceled);
-                    t.detail = "已取消".into();
+                    t.detail = t!("已取消").into();
                 });
                 return cx.notify();
             }
@@ -617,10 +617,10 @@ impl AicutApp {
                 let msg = friendly(&e);
                 self.edit_task(id, |t| {
                     t.finish(TaskState::Failed(msg.clone()));
-                    t.detail = format!("失败：{msg}");
+                    t.detail = t!("失败：{msg}", msg = msg);
                 });
                 let title = self.online.tasks.iter().find(|t| t.id == id).map(|t| t.title.clone()).unwrap_or_default();
-                self.notify_tasks(format!("「{title}」下载失败：{msg}"), true, cx);
+                self.notify_tasks(t!("「{title}」下载失败：{msg}", title = title, msg = msg), true, cx);
                 return;
             }
         };
@@ -630,7 +630,7 @@ impl AicutApp {
             std::fs::remove_file(&path).ok();
             self.edit_task(id, |t| {
                 t.finish(TaskState::Done);
-                t.detail = "素材库里已有同样的文件，没有重复保存".into();
+                t.detail = t!("素材库里已有同样的文件，没有重复保存").into();
                 t.item = Some(existing);
             });
             return cx.notify();
@@ -655,11 +655,11 @@ impl AicutApp {
         }
         let Some(lib) = self.lib.lib.as_mut() else { return };
         if let Err(e) = lib.put(it) {
-            let msg = format!("素材库保存失败：{e:#}");
+            let msg = t!("素材库保存失败：{e}", e = format!("{e:#}"));
             self.edit_task(id, |t| t.finish(TaskState::Failed(msg)));
             return cx.notify();
         }
-        let detail = if note.is_empty() { "已加入素材库".to_string() } else { format!("已加入素材库 · {note}") };
+        let detail = if note.is_empty() { t!("已加入素材库").to_string() } else { t!("已加入素材库 · {note}", note = note) };
         self.edit_task(id, |t| {
             t.finish(TaskState::Done);
             t.detail = detail;
@@ -677,7 +677,7 @@ impl AicutApp {
         }
         self.kick_lib_analysis(cx);
         if self.active_tasks() == 0 {
-            self.notify_tasks("下载完成，已加入素材库", false, cx);
+            self.notify_tasks(t!("下载完成，已加入素材库"), false, cx);
         }
         cx.notify();
     }
@@ -689,7 +689,7 @@ impl AicutApp {
             self.edit_task(id, |t| {
                 if t.state.active() {
                     t.finish(TaskState::Canceled);
-                    t.detail = "已取消".into();
+                    t.detail = t!("已取消").into();
                 }
             });
         }
@@ -715,7 +715,7 @@ impl AicutApp {
     pub fn show_task_item(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(item) = self.online.tasks.iter().find(|t| t.id == id).and_then(|t| t.item.clone()) else { return };
         if self.lib.get(&item).is_none() {
-            self.notify_user("这条素材已经从素材库删除了", true, cx);
+            self.notify_user(t!("这条素材已经从素材库删除了"), true, cx);
             return;
         }
         self.lib.filter = library::Filter::All;

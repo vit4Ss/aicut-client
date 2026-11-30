@@ -125,7 +125,7 @@ impl AicutApp {
     // ------------------------------------------------------------------ import
 
     pub fn ref_pick_file(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("选择参考视频".into()) });
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t!("选择参考视频").into()) });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
                 if let Some(path) = paths.into_iter().next() {
@@ -140,7 +140,7 @@ impl AicutApp {
     pub fn set_reference_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(pid) = self.project.as_ref().map(|p| p.id.clone()) else { return };
         let Some(tools) = self.tools.clone() else {
-            self.rf.error = Some("找不到 FFmpeg，无法分析参考片".into());
+            self.rf.error = Some(t!("找不到 FFmpeg，无法分析参考片").into());
             cx.notify();
             return;
         };
@@ -150,7 +150,7 @@ impl AicutApp {
         self.stop_ref_play(cx);
         let id = new_id("r");
         let cache = self.ref_cache(&id);
-        self.rf.busy = Some("正在拆解参考片：找镜头切换点、截每一镜的画面…".into());
+        self.rf.busy = Some(t!("正在拆解参考片：找镜头切换点、截每一镜的画面…").into());
         self.rf.error = None;
         cx.notify();
         let job = cx.background_executor().spawn(async move {
@@ -183,7 +183,7 @@ impl AicutApp {
         }
         let ai = self.ai();
         let crate::ai::Ai::Remote(remote) = ai.clone() else {
-            self.rf.error = Some("连接 AICut 后端后才能直接读取链接。现在可以先把视频保存到电脑，再导入本地参考片".into());
+            self.rf.error = Some(t!("连接 AICut 后端后才能直接读取链接。现在可以先把视频保存到电脑，再导入本地参考片").into());
             cx.notify();
             return;
         };
@@ -191,7 +191,7 @@ impl AicutApp {
         let id = new_id("r");
         let cache = self.ref_cache(&id);
         self.stop_ref_play(cx);
-        self.rf.busy = Some("正在读取链接：抖音作品先下载到本机再拆解，其他链接由后端拆解…".into());
+        self.rf.busy = Some(t!("正在读取链接：抖音作品先下载到本机再拆解，其他链接由后端拆解…").into());
         self.rf.error = None;
         cx.notify();
         let job = cx.background_executor().spawn(async move {
@@ -199,7 +199,7 @@ impl AicutApp {
             // like a local file. Anything else goes to the backend's 参考片拆解.
             match fetch_douyin(&remote, &link, &cache) {
                 Ok((path, v)) => {
-                    let tools = tools.ok_or_else(|| "找不到 FFmpeg，无法分析参考片".to_string())?;
+                    let tools = tools.ok_or_else(|| t!("找不到 FFmpeg，无法分析参考片").to_string())?;
                     let mut r = refops::analyze_local(&tools, &path, &cache, &|_| {}).map_err(|e| format!("{e:#}"))?;
                     r.id = id;
                     if !v.title.trim().is_empty() {
@@ -275,13 +275,13 @@ impl AicutApp {
             self.work(crate::app::Focus::Reference, cx);
         }
         self.request_ref_still(cx);
-        let msg = if filled == n { format!("参考片拆成 {n} 镜，都从你的素材里找到了对应镜头") } else { format!("参考片拆成 {n} 镜，{filled} 镜已匹配，{} 镜待补", n - filled) };
+        let msg = if filled == n { t!("参考片拆成 {n} 镜，都从你的素材里找到了对应镜头", n = n) } else { t!("参考片拆成 {n} 镜，{filled} 镜已匹配，{missing} 镜待补", n = n, filled = filled, missing = n - filled) };
         self.notify_user(msg, false, cx);
     }
 
     /// 更换: forget this reference (after a confirmation).
     pub fn ref_replace(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        let answer = window.prompt(gpui::PromptLevel::Warning, "更换参考片？", Some("现在的分镜匹配和锁定会清除，已生成的初剪不受影响。"), &["更换", "取消"], cx);
+        let answer = window.prompt(gpui::PromptLevel::Warning, t!("更换参考片？"), Some(t!("现在的分镜匹配和锁定会清除，已生成的初剪不受影响。")), &[t!("更换"), t!("取消")], cx);
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
                 this.update(cx, |app, cx| {
@@ -367,7 +367,7 @@ impl AicutApp {
                 }
             }
         });
-        let msg = if locked > 0 { format!("已重新匹配，锁定的 {locked} 镜没有改动") } else { "已重新匹配".to_string() };
+        let msg = if locked > 0 { t!("已重新匹配，锁定的 {locked} 镜没有改动", locked = locked) } else { t!("已重新匹配").to_string() };
         self.notify_user(msg, false, cx);
     }
 
@@ -380,7 +380,7 @@ impl AicutApp {
         let Some(r) = p.reference.clone() else { return };
         let built = refops::build_timeline(&p, &r);
         if built.clips.is_empty() {
-            self.notify_user("素材里还没有可用的片段：先在左边「素材」里导入并等分析完成", true, cx);
+            self.notify_user(t!("素材里还没有可用的片段：先在左边「素材」里导入并等分析完成"), true, cx);
             return;
         }
         let ai = self.ai();
@@ -396,10 +396,10 @@ impl AicutApp {
                 let (voice, voice_note) = match voice {
                     Ok(v) if remote => {
                         let n = v.len();
-                        (v, format!("，旁白 {n} 句"))
+                        (v, t!("，旁白 {n} 句", n = n))
                     }
-                    Ok(v) => (v, "（未连接后端，旁白可以在剪辑时自己写）".into()),
-                    Err(e) => (Vec::new(), format!("（旁白没写成：{e}）")),
+                    Ok(v) => (v, t!("（未连接后端，旁白可以在剪辑时自己写）").into()),
+                    Err(e) => (Vec::new(), t!("（旁白没写成：{e}）", e = e)),
                 };
                 let n = built.clips.len();
                 let secs: f64 = built.clips.iter().map(|c| c.duration()).sum();
@@ -411,12 +411,12 @@ impl AicutApp {
                 });
                 app.reset_editor(cx);
                 if !before.clips.is_empty() {
-                    app.ed.history.record(&before, "按参考片生成");
+                    app.ed.history.record(&before, t!("按参考片生成"));
                 }
                 app.refresh_projects();
-                let mut msg = format!("已按参考片结构生成初剪：{n} 个镜头，共 {secs:.1} 秒{voice_note}");
+                let mut msg = t!("已按参考片结构生成初剪：{n} 个镜头，共 {secs} 秒{voice_note}", n = n, secs = format!("{secs:.1}"), voice_note = voice_note);
                 if built.placeholders > 0 {
-                    msg.push_str(&format!("；{} 镜待补，先用相近的片段占位", built.placeholders));
+                    msg.push_str(&t!("；{n} 镜待补，先用相近的片段占位", n = built.placeholders));
                 }
                 app.notify_user(msg, false, cx);
                 app.work(crate::app::Focus::Edit, cx);
@@ -493,7 +493,7 @@ impl AicutApp {
         }
         let Some(r) = self.reference() else { return };
         let Some(p) = playable(r) else {
-            self.notify_user("没有可播放的参考视频（链接没有提供预览，或本地文件已移走）", true, cx);
+            self.notify_user(t!("没有可播放的参考视频（链接没有提供预览，或本地文件已移走）"), true, cx);
             return;
         };
         let Some(tools) = self.tools.clone() else { return };
@@ -581,9 +581,9 @@ impl AicutApp {
         }
         let answer = window.prompt(
             gpui::PromptLevel::Info,
-            "用 AI 补这一镜？",
-            Some("会按参考片这一镜的构图，用你的产品和画面风格生成一段视频，需要消耗 AI 积分。生成后由你确认采用，才会用进成片。"),
-            &["生成", "取消"],
+            t!("用 AI 补这一镜？"),
+            Some(t!("会按参考片这一镜的构图，用你的产品和画面风格生成一段视频，需要消耗 AI 积分。生成后由你确认采用，才会用进成片。")),
+            &[t!("生成"), t!("取消")],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -662,7 +662,7 @@ impl AicutApp {
                     Ok((file, used)) => match media::new_asset(&file) {
                         Ok(mut a) => {
                             a.ai = true;
-                            a.name = format!("AI 补镜 · 镜头 {}.mp4", shot + 1);
+                            a.name = t!("AI 补镜 · 镜头 {n}.mp4", n = shot + 1);
                             let id = a.id.clone();
                             app.edit_project(cx, |p| p.assets.push(a));
                             app.kick_analysis(cx);
@@ -671,11 +671,11 @@ impl AicutApp {
                                 j.progress = 1.;
                                 j.credits = used;
                             }
-                            app.notify_user(format!("AI 补镜已生成（用了 {used} 积分），确认后点「采用这一镜」"), false, cx);
+                            app.notify_user(t!("AI 补镜已生成（用了 {used} 积分），确认后点「采用这一镜」", used = used), false, cx);
                         }
                         Err(e) => {
                             app.rf.ai = None;
-                            app.notify_user(format!("生成的文件读不了：{e}"), true, cx);
+                            app.notify_user(t!("生成的文件读不了：{e}", e = e), true, cx);
                         }
                     },
                     Err(crate::ai::AiError::Cancelled) => app.rf.ai = None,
@@ -704,7 +704,7 @@ impl AicutApp {
         let (shot, Some(aid)) = (j.shot, j.asset_id.clone()) else { return };
         let Some(asset) = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.id == aid)).cloned() else { return };
         if !asset.is_ready() {
-            self.notify_user("AI 补镜还在分析，稍等几秒再采用", true, cx);
+            self.notify_user(t!("AI 补镜还在分析，稍等几秒再采用"), true, cx);
             return;
         }
         self.edit_reference(cx, |_, r| {
@@ -715,7 +715,7 @@ impl AicutApp {
         });
         self.rf.ai = None;
         self.rf.sel = shot;
-        self.notify_user("已采用 AI 补镜，导出时这一镜会标注「AI 生成」", false, cx);
+        self.notify_user(t!("已采用 AI 补镜，导出时这一镜会标注「AI 生成」"), false, cx);
     }
 }
 
@@ -733,12 +733,12 @@ fn fetch_douyin(remote: &crate::ai::client::RemoteAi, link: &str, dir: &std::pat
     let item = resp.items.into_iter().next().ok_or(None)?;
     let video = match (item.ok, item.video) {
         (true, Some(v)) => v,
-        _ => return Err(Some(item.error.map(|e| e.message).filter(|m| !m.is_empty()).unwrap_or_else(|| "暂时无法读取此链接".into()))),
+        _ => return Err(Some(item.error.map(|e| e.message).filter(|m| !m.is_empty()).unwrap_or_else(|| t!("暂时无法读取此链接").into()))),
     };
-    let dl = video.download.clone().ok_or_else(|| Some("后端没有给下载地址".to_string()))?;
+    let dl = video.download.clone().ok_or_else(|| Some(t!("后端没有给下载地址").to_string()))?;
     std::fs::create_dir_all(dir).map_err(|e| Some(e.to_string()))?;
     let out = dir.join("source.mp4");
-    crate::core::download::fetch(&dl.url, &dl.headers, &out, &|_, _| {}, &AtomicBool::new(false)).map_err(|e| Some(format!("下载失败：{e:#}")))?;
+    crate::core::download::fetch(&dl.url, &dl.headers, &out, &|_, _| {}, &AtomicBool::new(false)).map_err(|e| Some(t!("下载失败：{e}", e = format!("{e:#}"))))?;
     Ok((out, video))
 }
 

@@ -94,11 +94,20 @@ pub fn tr(src: &'static str) -> &'static str {
     }
 }
 
-/// `{name}` in `template` replaced by the values given.
+/// `{name}` in `template` replaced by the values given; `{name:one|other}` becomes the word for that number
+/// ("one" when the value is 1 — English plurals: `{n} {n:clip|clips}`).
 #[allow(dead_code)] // used through `t!` with values
 pub fn fill(template: &str, args: &[(&str, String)]) -> String {
     let mut out = template.to_string();
     for (k, v) in args {
+        let open = format!("{{{k}:");
+        while let Some(i) = out.find(&open) {
+            let Some(len) = out[i..].find('}') else { break };
+            let body = out[i + open.len()..i + len].to_string();
+            let (one, other) = body.split_once('|').unwrap_or((&body, &body));
+            let word = if v.trim() == "1" { one } else { other }.to_string();
+            out.replace_range(i..i + len + 1, &word);
+        }
         out = out.replace(&format!("{{{k}}}"), v);
     }
     out
@@ -166,13 +175,15 @@ mod tests {
         all
     }
 
+    /// The value names a text uses (`{n}`, and `{n:one|other}` counts as `n`).
     fn names(s: &str) -> BTreeSet<String> {
         let mut v = BTreeSet::new();
         let mut rest = s;
         while let Some(i) = rest.find('{') {
             rest = &rest[i + 1..];
             if let Some(j) = rest.find('}') {
-                v.insert(rest[..j].to_string());
+                let inner = &rest[..j];
+                v.insert(inner.split(':').next().unwrap_or(inner).to_string());
                 rest = &rest[j + 1..];
             }
         }
@@ -198,6 +209,8 @@ mod tests {
     fn catalogue_and_filling() {
         assert_eq!(fill("已导入 {n} 个素材", &[("n", "3".into())]), "已导入 3 个素材");
         assert_eq!(fill("{a} of {b}", &[("b", "9".into()), ("a", "2".into())]), "2 of 9");
+        assert_eq!(fill("{n} {n:clip|clips}", &[("n", "1".into())]), "1 clip");
+        assert_eq!(fill("{n} {n:clip|clips} · {m} {m:item|items}", &[("n", "3".into()), ("m", "1".into())]), "3 clips · 1 item");
         assert_eq!(catalogue(Lang::En).and_then(|c| c.get("导出")).map(String::as_str), Some("Export"));
         assert!(catalogue(Lang::Zh).is_none());
     }

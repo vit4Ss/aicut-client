@@ -114,7 +114,7 @@ pub fn cut_clip(tools: &Tools, input: &Path, start: f64, end: f64, width: u32, h
             Err(e) => last = Some(e.to_string()),
         }
     }
-    bail!("切不出这一段：{}", last.unwrap_or_else(|| "没有可用的编码器".into()))
+    bail!(t!("切不出这一段：{err}", err = last.unwrap_or_else(|| t!("没有可用的编码器").into())))
 }
 
 /// 倒放: `start..end` of a file played backwards (sound too), as its own MP4. Made in pieces of a few seconds,
@@ -160,7 +160,7 @@ pub fn reverse_range(tools: &Tools, input: &Path, start: f64, end: f64, width: u
         }
         if enc_ok.is_none() || !part.is_file() {
             std::fs::remove_dir_all(&dir).ok();
-            bail!("倒放失败：{}", last.unwrap_or_else(|| "没有可用的编码器".into()));
+            bail!(t!("倒放失败：{err}", err = last.unwrap_or_else(|| t!("没有可用的编码器").into())));
         }
         list.push_str(&format!("file '{}'\n", part.file_name().unwrap().to_string_lossy()));
         progress((k + 1) as f32 / (n + 1) as f32);
@@ -172,7 +172,7 @@ pub fn reverse_range(tools: &Tools, input: &Path, start: f64, end: f64, width: u
     let o = c.stdout(Stdio::null()).stderr(Stdio::piped()).output()?;
     std::fs::remove_dir_all(&dir).ok();
     if !o.status.success() || !out.is_file() {
-        bail!("倒放失败：{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+        bail!(t!("倒放失败：{err}", err = String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")));
     }
     progress(1.);
     Ok(())
@@ -191,7 +191,7 @@ pub fn still_frame(tools: &Tools, input: &Path, at: f64, out: &Path) -> Result<(
     c.arg("-i").arg(input).args(["-frames:v", "1", "-update", "1"]).arg(out);
     let o = c.stdout(Stdio::null()).stderr(Stdio::piped()).output()?;
     if !o.status.success() || !out.is_file() {
-        bail!("取不到这一帧：{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(""));
+        bail!(t!("取不到这一帧：{err}", err = String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")));
     }
     Ok(())
 }
@@ -610,7 +610,7 @@ fn placed_audio(k: usize, label: &str, x: &Placed, len: f64) -> String {
 pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Graph> {
     let tl = &p.timeline;
     if tl.clips.is_empty() {
-        bail!("时间线是空的，先生成初剪或加几个镜头");
+        bail!(t!("时间线是空的，先生成初剪或加几个镜头"));
     }
     let total = tl.duration();
     let (w, h, fps) = (o.w, o.h, o.fps);
@@ -628,9 +628,9 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
     let ov = overlaps(p);
     let mut seg_len = Vec::with_capacity(tl.clips.len());
     for (i, c) in tl.clips.iter().enumerate() {
-        let a = p.assets.iter().find(|a| a.id == c.asset_id).with_context(|| format!("第 {} 个镜头的素材已被移除", i + 1))?;
+        let a = p.assets.iter().find(|a| a.id == c.asset_id).with_context(|| t!("第 {n} 个镜头的素材已被移除", n = i + 1))?;
         if !a.path.is_file() {
-            bail!("找不到素材文件：{}", a.path.display());
+            bail!(t!("找不到素材文件：{path}", path = a.path.display()));
         }
         let d = c.duration();
         let look = &c.look;
@@ -782,7 +782,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
         // 文字轨 over the picture, under the subtitles
         let texts: Vec<_> = tl.texts.iter().filter(|x| !x.text.trim().is_empty() && x.start < total && !tl.track("text").hidden).collect();
         if !texts.is_empty() {
-            let font = subtitle_font().context("找不到中文字体，无法把文字画到画面上")?;
+            let font = subtitle_font().context(t!("找不到中文字体，无法把文字画到画面上"))?;
             let mut chain = format!("[{vlast}]");
             for (k, x) in texts.iter().enumerate() {
                 let base = (h as f64 * x.style.size() * x.scale.clamp(0.4, 3.)).round().max(12.);
@@ -873,7 +873,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
         }
         let cues = if o.subtitles { cues(p) } else { Vec::new() };
         if !cues.is_empty() {
-            let font = subtitle_font().context("找不到中文字体，无法把字幕烧录到画面（可以只导出 SRT）")?;
+            let font = subtitle_font().context(t!("找不到中文字体，无法把字幕烧录到画面（可以只导出 SRT）"))?;
             let st = tl.subtitle;
             let base = (h as f64 * 0.034 * st.scale.clamp(0.6, 1.8)).round().max(18.);
             let mut chain = format!("[{vlast}]");
@@ -1005,13 +1005,13 @@ fn build_args(p: &Project, opts: &ExportOptions, work: &Path) -> Result<(Vec<Str
 pub fn export(tools: &Tools, p: &Project, opts: &ExportOptions, work: &Path, progress: &dyn Fn(f32, &str), cancel: Arc<AtomicBool>) -> Result<ExportResult> {
     std::fs::create_dir_all(work)?;
     if let Some(dir) = opts.out.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("无法创建导出目录 {}", dir.display()))?;
+        std::fs::create_dir_all(dir).with_context(|| t!("无法创建导出目录 {path}", path = dir.display()))?;
     }
     let (base, total) = build_args(p, opts, work)?;
     let (w, _) = frame_size(p, opts.resolution);
     let encs = encoders(tools);
     if encs.is_empty() {
-        bail!("这份 FFmpeg 里没有可用的视频编码器");
+        bail!(t!("这份 FFmpeg 里没有可用的视频编码器"));
     }
     let tmp = opts.out.with_extension("part.mp4");
     let mut last_err = String::new();
@@ -1023,7 +1023,7 @@ pub fn export(tools: &Tools, p: &Project, opts: &ExportOptions, work: &Path, pro
         let mut args = base.clone();
         args.extend(encoder_args(enc, w));
         args.push(tmp.to_string_lossy().to_string());
-        let mut child = command(&tools.ffmpeg).args(&args).current_dir(work).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("无法启动 FFmpeg")?;
+        let mut child = command(&tools.ffmpeg).args(&args).current_dir(work).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context(t!("无法启动 FFmpeg"))?;
         let stderr = child.stderr.take().unwrap();
         let err_thread = std::thread::spawn(move || {
             let mut tail: Vec<String> = Vec::new();
@@ -1058,7 +1058,7 @@ pub fn export(tools: &Tools, p: &Project, opts: &ExportOptions, work: &Path, pro
             if opts.out.exists() {
                 std::fs::remove_file(&opts.out).ok();
             }
-            std::fs::rename(&tmp, &opts.out).context("无法写入导出文件")?;
+            std::fs::rename(&tmp, &opts.out).context(t!("无法写入导出文件"))?;
             let srt_path = if opts.write_srt && !cues(p).is_empty() {
                 let sp = opts.out.with_extension("srt");
                 std::fs::write(&sp, srt(p))?;
@@ -1086,7 +1086,7 @@ pub fn export(tools: &Tools, p: &Project, opts: &ExportOptions, work: &Path, pro
         last_err = meaningful.iter().rev().take(3).rev().map(|l| l.trim().to_string()).collect::<Vec<_>>().join(" / ");
         log::warn!("encoder {enc} failed: {last_err}");
     }
-    bail!("导出失败：{last_err}")
+    bail!(t!("导出失败：{last_err}", last_err = last_err))
 }
 
 /// 封面: a frame of the exported video (as it was exported, with its text) or a picture filled to the video's
