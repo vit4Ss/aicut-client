@@ -171,6 +171,7 @@ impl AicutApp {
             None => Store::default_locations(),
         };
         let settings = store.load_settings();
+        crate::i18n::set(settings.language);
         let mode = mode.unwrap_or(if settings.theme == "light" { ThemeMode::Light } else { ThemeMode::Dark });
         let tools = Tools::locate();
         if let Ok(t) = &tools {

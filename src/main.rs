@@ -1,6 +1,9 @@
 //! AICut — Windows desktop AI video editor (front end, mock data).
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
+// first: `t!` (interface language) is used by every module below
+#[macro_use]
+mod i18n;
 mod ai;
 mod app;
 mod assets;

@@ -61,6 +61,9 @@ impl Location {
 pub struct Settings {
     /// "dark" | "light"
     pub theme: String,
+    /// 界面语言 (设置 · 常规).
+    #[serde(default)]
+    pub language: crate::i18n::Lang,
     pub export_dir: Option<PathBuf>,
     /// None until the user answers the first-export question.
     pub backup_to_cloud: Option<bool>,
@@ -149,7 +152,7 @@ pub struct ApiSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: "dark".into(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default(), library: LibrarySettings::default(), export: ExportDefaults::default(), update: UpdateSettings::default(), ui: UiSettings::default() }
+        Self { theme: "dark".into(), language: Default::default(), export_dir: None, backup_to_cloud: None, api: ApiSettings::default(), library: LibrarySettings::default(), export: ExportDefaults::default(), update: UpdateSettings::default(), ui: UiSettings::default() }
     }
 }
 

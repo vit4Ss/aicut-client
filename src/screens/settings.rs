@@ -164,11 +164,24 @@ fn general(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         };
         pick = pick.child(card);
     }
+    // 界面语言: each in its own name; switching applies at once (everything is looked up while drawing)
+    let mut langs = div().flex().gap(px(8.));
+    for (i, l) in crate::i18n::Lang::ALL.into_iter().enumerate() {
+        let on = app.settings.language == l;
+        langs = langs.child(
+            button(("lang", i), l.name(), on.then_some("check"), if on { BtnKind::Outline } else { BtnKind::Secondary }, BtnSize::Sm, t).on_click(cx.listener(move |this, _, _, cx| {
+                crate::i18n::set(l);
+                log::info!("language: {l:?}");
+                this.update_settings(|s| s.language = l, cx);
+            })),
+        );
+    }
     div()
         .flex()
         .flex_col()
         .gap(px(22.))
-        .child(div().flex().flex_col().gap(px(12.)).child(crate::ui::label("外观", t)).child(pick))
+        .child(div().flex().flex_col().gap(px(12.)).child(crate::ui::label(t!("外观"), t)).child(pick))
+        .child(div().flex().flex_col().child(row(t!("界面语言"), None, langs, true, t)))
         .child(
             div()
                 .flex()

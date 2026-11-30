@@ -610,7 +610,8 @@ impl AicutApp {
     /// or onto a 画中画 / 音频 track (a new one when dropped on the empty row).
     pub fn drop_segment(&mut self, d: SegDrag, on: DropOn, t: f64, cx: &mut Context<Self>) {
         let Some(a) = self.project.as_ref().and_then(|p| p.assets.iter().find(|a| a.id == d.asset_id)).cloned() else { return };
-        let end = d.end.min(d.start + 30.).max(d.start + tlops::MIN_CLIP);
+        // the whole segment, like 剪映 (a 2-hour file stays 2 hours; it is cut on the timeline)
+        let end = d.end.max(d.start + tlops::MIN_CLIP);
         log::info!("dropped {} on {on:?} at {t:.2}", a.name);
         match on {
             DropOn::Main => {
@@ -1908,11 +1909,11 @@ impl AicutApp {
         self.select_after_edit(i, cx);
     }
 
-    /// Add a segment after the selected clip (or at the end of the timeline): the whole segment — the user
-    /// or the AI cut it — up to 30 s from its start.
+    /// Add a segment after the selected clip (or at the end of the timeline): the whole segment, as the user
+    /// or the AI cut it (user: a long file must not come in as 30 s).
     pub fn add_segment(&mut self, asset_id: String, start: f64, end: f64, cx: &mut Context<Self>) {
         let after = self.ed.sel_clip.filter(|i| self.timeline().is_some_and(|tl| *i < tl.clips.len()));
-        let b = end.min(start + 30.);
+        let b = end.max(start + tlops::MIN_CLIP);
         let mut idx = 0;
         self.edit_timeline("添加片段", cx, |tl| idx = tlops::insert(tl, after, &asset_id, start, b));
         self.select_clip(idx, cx);
