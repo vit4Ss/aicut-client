@@ -87,8 +87,10 @@ pub enum Overlay {
     PromptCut,
     /// 新建宣传片: name and place of the project folder.
     NewProject,
-    /// The project menu under the project name in the title bar.
+    /// 菜单 in the project's title bar (file, edit, settings), like 剪映's.
     ProjectMenu,
+    /// 布局 in the project's title bar: show / hide the panels, put them back.
+    LayoutMenu,
     /// 导出 (settings, progress, result) over the workspace.
     Export,
     /// Right-click menu of a file in the 素材 tab (`asset_menu` says which file and where).
@@ -353,12 +355,32 @@ impl AicutApp {
     }
 
     fn titlebar(&self, window: &Window, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let left = div()
+        // the project's page is laid out like 剪映's: logo and 菜单 on the left, the project's name in the middle,
+        // 布局 / 快捷键 / 导出 on the right
+        let editing = self.page == Page::Workspace && self.project.is_some();
+        // a small button in the title bar: a click here, not a title bar drag (Windows)
+        let tb_button = |id: &'static str, on: bool| {
+            div()
+                .id(id)
+                .h(px(28.))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(7.))
+                .text_size(px(13.))
+                .text_color(t.text2)
+                .cursor_pointer()
+                .occlude()
+                .when(on, |d| d.bg(t.raised))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
+        let mut left = div()
             .w(px(420.))
             .h_full()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(6.))
             .pl(px(16.))
             // the logo is the way home (from any page)
             .child(
@@ -384,79 +406,100 @@ impl AicutApp {
                         log::info!("home from the title bar");
                         this.go(Page::Home(HomeTab::Home), cx)
                     })),
-            )
-            .when_some(self.project.as_ref().filter(|_| self.page == Page::Workspace), |d, p| {
-                let open = self.overlay == Overlay::ProjectMenu;
-                let name: gpui::AnyElement = if self.renaming.as_deref() == Some(p.id.as_str()) {
-                    // 重命名 from the menu: the name becomes an input right here (Enter saves, Esc cancels)
-                    div().w(px(240.)).occlude().child(crate::screens::assets_real::input_box(&self.inputs().rename, 30., window, cx, t)).into_any_element()
-                } else {
-                    div()
-                        .id("tb-project")
-                        .h(px(30.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(7.))
-                        .cursor_pointer()
-                        // a click here, not a title bar drag (Windows)
-                        .occlude()
-                        .when(open, |d| d.bg(t.raised))
-                        .hover_anim(|d, k| {
-                            d.hover_overlay(7., t.hover_tint, k)
-                                .child(div().max_w(px(240.)).truncate().font_weight(FontWeight::MEDIUM).text_size(px(13.)).child(p.name.clone()))
-                                .child(icon(if open { "chev_up" } else { "chev_down" }, 14., crate::ui::mix(t.text3, t.text, k)))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let next = if this.overlay == Overlay::ProjectMenu { Overlay::None } else { Overlay::ProjectMenu };
-                            if next == Overlay::ProjectMenu {
-                                log::info!("project menu");
-                                this.refresh_projects();
-                            }
-                            this.open(next, cx)
-                        }))
-                        .into_any_element()
-                };
-                d.child(div().text_color(t.text3).child("/")).child(name)
-            });
+            );
+        if editing {
+            let open = self.overlay == Overlay::ProjectMenu;
+            left = left.child(
+                tb_button("tb-menu", open)
+                    .hover_anim(move |d, k| {
+                        let c = crate::ui::mix(t.text2, t.text, k.max(open as u8 as f32));
+                        d.hover_overlay(7., t.hover_tint, k).text_color(c).child("菜单").child(icon(if open { "chev_up" } else { "chev_down" }, 13., c))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let next = if this.overlay == Overlay::ProjectMenu { Overlay::None } else { Overlay::ProjectMenu };
+                        if next == Overlay::ProjectMenu {
+                            log::info!("project menu");
+                            this.refresh_projects();
+                        }
+                        this.open(next, cx)
+                    })),
+            );
+        }
 
         let mid = div().flex_1().h_full();
 
-        let mut right = div().w(px(480.)).h_full().flex().items_center().justify_end().gap(px(12.));
-        if self.page == Page::Workspace {
-            // the panels were moved or resized: one click puts them back
-            let pk = crate::dock::PageKind::Workspace;
-            if self.project.is_some() && self.layout_changed(pk) {
-                right = right.child(
-                    div()
-                        .id("reset-layout")
-                        .h(px(28.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .rounded(px(6.))
-                        .text_size(px(12.))
-                        .text_color(t.text2)
-                        .cursor_pointer()
-                        .occlude()
-                        .hover_fx(6., t.hover_tint)
-                        .on_click(cx.listener(move |this, _, _, cx| this.reset_layout(pk, cx)))
-                        .child(icon("layout", 14., t.text2))
-                        .child("恢复默认布局"),
-                );
-            }
-            right = right.child(div().text_size(px(12.)).text_color(t.text3).child("已自动保存"));
-        }
-        right = right.child(crate::screens::online::titlebar_items(self, t, cx));
-        if self.page == Page::Workspace && self.project.is_some() {
-            right = right.child(
-                crate::ui::button("tb-export", "导出", Some("download"), crate::ui::BtnKind::Primary, crate::ui::BtnSize::Sm, t)
+        // the project's name in the middle of the window: a click renames it right there (Enter saves, Esc
+        // cancels)
+        let centre = self.project.as_ref().filter(|_| editing).map(|p| {
+            let name: gpui::AnyElement = if self.renaming.as_deref() == Some(p.id.as_str()) {
+                div().w(px(240.)).occlude().child(crate::screens::assets_real::input_box(&self.inputs().rename, 30., window, cx, t)).into_any_element()
+            } else {
+                let pid = p.id.clone();
+                div()
+                    .id("tb-project")
+                    .h(px(28.))
+                    .pl(px(10.))
+                    .pr(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
                     .occlude()
+                    .tooltip(crate::ui::tip("点击重命名"))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _, _, cx| this.open_export(cx))),
-            );
+                    .hover_anim(|d, k| {
+                        d.hover_overlay(7., t.hover_tint, k)
+                            .child(div().max_w(px(220.)).truncate().font_weight(FontWeight::MEDIUM).text_size(px(13.)).child(p.name.clone()))
+                            .child(div().opacity(k).child(icon("pencil", 13., t.text3)))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        log::info!("rename from the title bar");
+                        this.overlay = Overlay::None;
+                        this.start_rename(&pid, window, cx);
+                    }))
+                    .into_any_element()
+            };
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().relative().flex().items_center().child(name).child(div().absolute().left_full().ml(px(4.)).whitespace_nowrap().text_size(px(11.)).text_color(t.text3).child("已自动保存")))
+        });
+
+        let mut right = div().w(px(480.)).h_full().flex().items_center().justify_end().gap(px(8.));
+        right = right.child(crate::screens::online::titlebar_items(self, t, cx));
+        if editing {
+            let layout_open = self.overlay == Overlay::LayoutMenu;
+            right = right
+                .child(
+                    tb_button("tb-layout", layout_open)
+                        .tooltip(crate::ui::tip("布局"))
+                        .hover_anim(move |d, k| {
+                            let c = crate::ui::mix(t.text2, t.text, k.max(layout_open as u8 as f32));
+                            d.hover_overlay(7., t.hover_tint, k).child(icon("layout", 16., c)).child(icon("chev_down", 12., c))
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let next = if this.overlay == Overlay::LayoutMenu { Overlay::None } else { Overlay::LayoutMenu };
+                            this.open(next, cx)
+                        })),
+                )
+                .child(
+                    tb_button("tb-keys", false)
+                        .tooltip(crate::ui::tip("快捷键"))
+                        .hover_anim(move |d, k| d.hover_overlay(7., t.hover_tint, k).child(icon("keyboard", 17., crate::ui::mix(t.text2, t.text, k))))
+                        .on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::Keys), cx))),
+                )
+                .child(div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(t.line))
+                .child(
+                    crate::ui::button("tb-export", "导出", Some("download"), crate::ui::BtnKind::Primary, crate::ui::BtnSize::Sm, t)
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, _, cx| this.open_export(cx))),
+                )
+                .child(div().w(px(4.)));
         }
         right = right.child(window_controls(t));
 
@@ -466,6 +509,7 @@ impl AicutApp {
             .h(px(44.))
             .w_full()
             .flex_none()
+            .relative()
             .flex()
             .bg(t.chrome)
             .border_b_1()
@@ -482,6 +526,7 @@ impl AicutApp {
             .child(left)
             .child(mid)
             .child(right)
+            .children(centre)
     }
 }
 
@@ -543,6 +588,7 @@ impl Render for AicutApp {
             Overlay::None => None,
             Overlay::AvatarMenu => Some(home::avatar_menu(self, &t, cx).into_any_element()),
             Overlay::ProjectMenu => Some(home::project_menu(self, &t, cx).into_any_element()),
+            Overlay::LayoutMenu => Some(home::layout_menu(self, &t, cx).into_any_element()),
             Overlay::Settings(cat) => Some(settings::render(self, cat, window, &t, cx).into_any_element()),
             Overlay::Tasks => Some(crate::screens::online::tasks_drawer(self, &t, cx).into_any_element()),
             Overlay::LinkImport => Some(crate::screens::online::link_dialog(self, window, &t, cx).into_any_element()),

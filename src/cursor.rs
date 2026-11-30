@@ -17,15 +17,16 @@ pub fn split_cursor(size: u32, vertical: bool) -> Vec<u8> {
     let snap = |d: f32| c + d.signum() * (d.abs() * s).round();
     let pt = |x: f32, y: f32| if vertical { (snap(y), snap(x)) } else { (snap(x), snap(y)) };
     let rect = |x0: f32, y0: f32, x1: f32, y1: f32| vec![pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)];
+    // compact like the Office / browser one: about 20 × 18 px of the 32, short arrows
     let shapes = [
         // the bars
-        rect(-3., -9., -1., 9.),
-        rect(1., -9., 3., 9.),
-        // the arrows: shaft and head on each side
-        rect(-9., -1., -3., 1.),
-        rect(3., -1., 9., 1.),
-        vec![pt(-13., 0.), pt(-8., -5.), pt(-8., 5.)],
-        vec![pt(13., 0.), pt(8., -5.), pt(8., 5.)],
+        rect(-3., -8., -1., 8.),
+        rect(1., -8., 3., 8.),
+        // the arrows: a short shaft and a small head on each side
+        rect(-6., -1., -3., 1.),
+        rect(3., -1., 6., 1.),
+        vec![pt(-9., 0.), pt(-6., -3.), pt(-6., 3.)],
+        vec![pt(9., 0.), pt(6., -3.), pt(6., 3.)],
     ];
     let outline = (1.25 * s).max(1.);
     const N: u32 = 4; // samples per pixel side
@@ -215,11 +216,16 @@ mod tests {
         assert_eq!(px(&img, size, 14, 10), [0, 0, 0, 255]);
         assert_eq!(px(&img, size, 17, 20), [0, 0, 0, 255]);
         assert_eq!(px(&img, size, 16, 10), [255, 255, 255, 255]);
-        // the arrows reach out to both sides, the corners are empty
-        assert_eq!(px(&img, size, 5, 16)[3], 255);
-        assert_eq!(px(&img, size, 26, 16)[3], 255);
+        // the arrows reach out to both sides; compact: nothing beyond about 10 px from the middle
+        assert_eq!(px(&img, size, 8, 16)[3], 255);
+        assert_eq!(px(&img, size, 23, 16)[3], 255);
         assert_eq!(px(&img, size, 1, 1)[3], 0);
-        assert_eq!(px(&img, size, 16, 1)[3], 0);
+        assert_eq!(px(&img, size, 16, 4)[3], 0);
+        for y in 0..size {
+            for x in (0..5).chain(27..size) {
+                assert_eq!(px(&img, size, x, y)[3], 0, "({x}, {y})");
+            }
+        }
         // mirror images left to right
         for y in 0..size {
             for x in 0..size {

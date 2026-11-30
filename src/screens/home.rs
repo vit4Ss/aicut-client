@@ -702,44 +702,73 @@ pub fn render(app: &AicutApp, tab: HomeTab, window: &Window, t: &Theme, cx: &mut
         })
 }
 
-/// The menu under the project name in the title bar: rename, its folder, other recent projects, new / open.
+/// One row of a title bar menu: icon, label, and the shortcut on the right; greyed out when `enabled` is false.
+fn menu_item(id: impl Into<gpui::ElementId>, ic: &'static str, label: SharedString, keys: Option<&'static str>, enabled: bool, t: &Theme) -> gpui::Stateful<Div> {
+    let d = div()
+        .id(id)
+        .h(px(32.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(7.))
+        .text_size(px(13.))
+        .whitespace_nowrap();
+    if !enabled {
+        return d
+            .text_color(t.text3)
+            .child(icon(ic, 15., t.text3))
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .children(keys.map(|k| div().text_size(px(12.)).child(k)));
+    }
+    d.cursor_pointer().hover_anim(move |d, p| {
+        d.hover_overlay(7., t.hover_tint, p)
+            .child(icon(ic, 15., crate::ui::mix(t.text2, t.text, p)).with_transformation(gpui::Transformation::scale(gpui::size(1. + 0.12 * p, 1. + 0.12 * p))))
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .children(keys.map(|k| div().text_size(px(12.)).text_color(t.text3).child(k)))
+    })
+}
+
+/// A title bar menu: the popover at `left` / `right` with a cover under it that closes it on a click outside
+/// (the title bar's own button toggles it).
+fn title_menu(id: &'static str, menu: gpui::Stateful<Div>, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    div()
+        .absolute()
+        .top(px(44.))
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .child(div().id(id).absolute().inset_0().on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
+        .child(
+            menu.occlude()
+                .absolute()
+                .top(px(4.))
+                .p(px(6.))
+                .flex()
+                .flex_col()
+                .bg(t.pop_bg)
+                .border_1()
+                .border_color(t.pop_line)
+                .rounded(px(12.))
+                .shadow_lg(),
+        )
+}
+
+/// 菜单 in the project's title bar (like 剪映's): the project, files in and out, undo, settings.
 pub fn project_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
-    let item = |id: SharedString, ic: &'static str, label: SharedString| {
-        div()
-            .id(id)
-            .h(px(36.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .rounded(px(7.))
-            .text_size(px(13.))
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover_anim(move |d, p| {
-                d.hover_overlay(7., t.hover_tint, p)
-                    .child(icon(ic, 15., crate::ui::mix(t.text2, t.text, p)).with_transformation(gpui::Transformation::scale(gpui::size(1. + 0.12 * p, 1. + 0.12 * p))))
-                    .child(div().min_w_0().truncate().child(label))
-            })
-    };
-    let sep = || div().h(px(1.)).my(px(6.)).bg(t.pop_line);
+    let sep = || div().h(px(1.)).my(px(5.)).mx(px(4.)).bg(t.pop_line);
     let Some(p) = app.project.as_ref() else { return div() };
     let (pid, dir) = (p.id.clone(), app.store.project_dir(&p.id));
+    let close = |this: &mut AicutApp| this.overlay = Overlay::None;
+    let history = &app.ed.history;
+    let undo = match history.undo_label() {
+        Some(l) => SharedString::from(format!("撤销「{l}」")),
+        None => "撤销".into(),
+    };
     let mut menu = div()
         .id("project-menu")
-        .occlude()
-        .absolute()
-        .left(px(70.))
-        .top(px(6.))
-        .w(px(320.))
-        .p(px(8.))
-        .flex()
-        .flex_col()
-        .bg(t.pop_bg)
-        .border_1()
-        .border_color(t.pop_line)
-        .rounded(px(12.))
-        .shadow_lg()
+        .left(px(104.))
+        .w(px(300.))
         .child(
             div()
                 .px(px(10.))
@@ -751,42 +780,97 @@ pub fn project_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Di
                 .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).truncate().child(p.name.clone()))
                 .child(hint(dir.display().to_string(), t).truncate()),
         )
-        .child(item("pm-rename".into(), "type", "重命名".into()).on_click(cx.listener(move |this, _, window, cx| {
-            this.overlay = Overlay::None;
-            this.start_rename(&pid, window, cx);
-        })))
-        .child(item("pm-folder".into(), "folder_open", "打开项目文件夹".into()).on_click(cx.listener(move |this, _, _, cx| {
-            this.open(Overlay::None, cx);
-            cx.open_with_system(&dir);
+        .child(menu_item("pm-home", "grid", "回到首页".into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Home), cx))))
+        .child(sep())
+        .child(menu_item("pm-new", "plus", "新建宣传片…".into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.new_project(cx))))
+        .child(menu_item("pm-open", "folder_plus", "打开项目…".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+            close(this);
+            this.open_project_dialog(cx);
         })));
-    let others: Vec<&ProjectSummary> = app.projects.iter().filter(|s| s.id != p.id && !s.missing).take(5).collect();
-    if !others.is_empty() {
-        menu = menu.child(sep()).child(div().px(px(10.)).pb(px(4.)).child(hint("最近项目", t)));
-        for s in others {
-            let id = s.id.clone();
-            menu = menu.child(item(format!("pm-open-{}", s.id).into(), "film", s.name.clone().into()).on_click(cx.listener(move |this, _, window, cx| {
-                this.overlay = Overlay::None;
-                this.open_or_find(&id, window, cx);
-            })));
-        }
+    for s in app.projects.iter().filter(|s| s.id != p.id && !s.missing).take(3) {
+        let id = s.id.clone();
+        menu = menu.child(menu_item(SharedString::from(format!("pm-open-{}", s.id)), "film", s.name.clone().into(), None, true, t).on_click(cx.listener(move |this, _, window, cx| {
+            close(this);
+            this.open_or_find(&id, window, cx);
+        })));
     }
     menu = menu
         .child(sep())
-        .child(item("pm-new".into(), "plus", "新建宣传片…".into()).on_click(cx.listener(|this, _, _, cx| this.new_project(cx))))
-        .child(item("pm-open".into(), "folder_plus", "打开项目…".into()).on_click(cx.listener(|this, _, _, cx| {
-            this.open(Overlay::None, cx);
-            this.open_project_dialog(cx);
+        .child(menu_item("pm-import", "upload", "导入素材…".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+            close(this);
+            this.pick_files(cx);
         })))
-        .child(item("pm-home".into(), "grid", "回到首页".into()).on_click(cx.listener(|this, _, _, cx| this.go(Page::Home(HomeTab::Home), cx))));
-    // closes when anything outside it is clicked (the title bar's own button toggles it)
-    div()
-        .absolute()
-        .top(px(44.))
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .child(div().id("project-menu-backdrop").absolute().inset_0().on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
-        .child(menu)
+        .child(menu_item("pm-srt", "captions", "导入字幕（SRT）…".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+            close(this);
+            this.import_srt(cx);
+        })))
+        .child(menu_item("pm-export", "download", "导出…".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+            close(this);
+            this.open_export(cx);
+        })))
+        .child(sep())
+        .child(menu_item("pm-undo", "undo", undo, Some("Ctrl+Z"), history.can_undo(), t).on_click(cx.listener(move |this, _, _, cx| {
+            close(this);
+            this.undo(cx);
+        })))
+        .child(menu_item("pm-redo", "redo", "重做".into(), Some("Ctrl+Y"), history.can_redo(), t).on_click(cx.listener(move |this, _, _, cx| {
+            close(this);
+            this.redo(cx);
+        })))
+        .child(sep())
+        .child(menu_item("pm-rename", "pencil", "重命名项目".into(), None, true, t).on_click(cx.listener(move |this, _, window, cx| {
+            close(this);
+            this.start_rename(&pid, window, cx);
+        })))
+        .child(menu_item("pm-folder", "folder_open", "打开项目文件夹".into(), None, true, t).on_click(cx.listener(move |this, _, _, cx| {
+            this.open(Overlay::None, cx);
+            cx.open_with_system(&dir);
+        })))
+        .child(sep())
+        .child(menu_item("pm-keys", "keyboard", "快捷键".into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::Keys), cx))))
+        .child(menu_item("pm-settings", "cpu", "设置".into(), None, true, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::Settings(SettingsCat::General), cx))));
+    title_menu("project-menu-backdrop", menu, t, cx)
+}
+
+/// 布局 in the project's title bar: show or hide the side panels and the timeline (a hidden one folds to a strip
+/// that opens again with a click), and put the panels back where they started.
+pub fn layout_menu(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
+    use crate::core::layout::Slot;
+    use crate::dock::PageKind;
+    let pk = PageKind::Workspace;
+    let l = app.layout(pk);
+    let mut menu = div().id("layout-menu").right(px(284.)).w(px(220.)).child(div().px(px(10.)).pt(px(4.)).pb(px(4.)).child(hint("面板", t)));
+    for (key, label) in [("side", "素材面板"), ("inspect", "属性面板"), ("timeline", "时间线")] {
+        // the panel in the middle cannot fold (the player usually is there)
+        let slot = l.slot_of(key).filter(|s| *s != Slot::Center);
+        let shown = slot.is_none_or(|s| !l.is_folded(s));
+        let row = div()
+            .id(SharedString::from(format!("lm-{key}")))
+            .h(px(32.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(px(7.))
+            .text_size(px(13.))
+            .child(div().w(px(15.)).child(if shown { icon("check", 15., t.accent).into_any_element() } else { div().into_any_element() }))
+            .child(label);
+        menu = menu.child(match slot {
+            Some(s) => row.cursor_pointer().hover_fx(7., t.hover_tint).on_click(cx.listener(move |this, _, _, cx| {
+                log::info!("layout menu: {key} {}", if shown { "hidden" } else { "shown" });
+                this.fold_panel(pk, s, cx);
+            })),
+            None => row.text_color(t.text3),
+        });
+    }
+    let changed = app.layout_changed(pk);
+    menu = menu.child(div().h(px(1.)).my(px(5.)).mx(px(4.)).bg(t.pop_line)).child(
+        menu_item("lm-reset", "refresh", "恢复默认布局".into(), None, changed, t).on_click(cx.listener(move |this, _, _, cx| {
+            this.overlay = Overlay::None;
+            this.reset_layout(pk, cx);
+        })),
+    );
+    title_menu("layout-menu-backdrop", menu, t, cx)
 }
 
 /// The account popover opened from the avatar (design: 06 首页 · 头像菜单).

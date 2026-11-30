@@ -163,11 +163,11 @@ try {
   MouseDrag @{ X = [int]($c.X + 463 * $c.S); Y = [int]($c.Y + 300 * $c.S) } @{ X = [int]($c.X + 563 * $c.S); Y = [int]($c.Y + 300 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'dock-resized'
-  # the project name in the title bar opens the project menu (it sits in the title bar's drag area)
-  MouseClick @{ X = [int]($c.X + 160 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
+  # 菜单 in the title bar (right of the logo, in the title bar's drag area) opens the project menu
+  MouseClick @{ X = [int]($c.X + 128 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
   Start-Sleep -Seconds 2
   Grab 'project-menu'
-  MouseClick @{ X = [int]($c.X + 420 * $c.S); Y = [int]($c.Y + 400 * $c.S) }   # closes the menu: right of it (x 70–390), on the player (now on the left, 0–563)
+  MouseClick @{ X = [int]($c.X + 420 * $c.S); Y = [int]($c.Y + 400 * $c.S) }   # closes the menu: right of it (x 104–404), on the player (now on the left, 0–563)
   Start-Sleep -Seconds 1
   # 原片时间线 at the bottom (38 %; tracks x 132–1424; segment row ~y 694, picture row ~y 750): middle of the file = 12 s
   MouseClick @{ X = [int]($c.X + 778 * $c.S); Y = [int]($c.Y + 750 * $c.S) }
@@ -192,6 +192,14 @@ try {
   Start-Sleep -Seconds 1
   Grab 'asset-menu'
   MouseClick @{ X = [int]($c.X + 420 * $c.S); Y = [int]($c.Y + 400 * $c.S) }   # outside the menu: closes it
+  Start-Sleep -Seconds 1
+  # 布局 in the title bar (right, beside 任务中心): hide the timeline, then close the menu
+  MouseClick @{ X = [int]($c.X + 1132 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
+  Start-Sleep -Seconds 1
+  MouseClick @{ X = [int]($c.X + 1000 * $c.S); Y = [int]($c.Y + 162 * $c.S) }
+  Start-Sleep -Seconds 1
+  Grab 'layout-menu'
+  MouseClick @{ X = [int]($c.X + 420 * $c.S); Y = [int]($c.Y + 400 * $c.S) }
   Start-Sleep -Seconds 1
   # the AICut logo in the title bar goes back to 首页 (it sits in the title bar's drag area)
   MouseClick @{ X = [int]($c.X + 45 * $c.S); Y = [int]($c.Y + 22 * $c.S) }
@@ -224,6 +232,7 @@ if (-not ($log | Select-String -SimpleMatch 'workspace: Edit')) { $failures += '
 if (-not ($log | Select-String -Pattern 'sidebar: width 3[01]\d folded false')) { $failures += 'dragging the side bar''s edge did not widen it' } else { Write-Host 'side bar edge drag: ok' }
 if (-not ($log | Select-String -Pattern 'split cursor shown \(\d+ px\)')) { $failures += 'the side bar''s edge did not show the split cursor' } else { Write-Host 'split cursor: ok' }
 if (-not ($log | Select-String -Pattern 'sidebar: width \d+ folded true')) { $failures += 'dragging the side bar''s edge far left did not fold it' } else { Write-Host 'side bar edge fold: ok' }
+if (-not ($log | Select-String -SimpleMatch 'layout menu: timeline hidden')) { $failures += 'the 布局 menu did not hide the timeline' } else { Write-Host '布局 menu: ok' }
 if (-not ($log | Select-String -SimpleMatch 'home from the title bar')) { $failures += 'clicking the AICut logo did not go back to 首页' } else { Write-Host 'logo → 首页: ok' }
 
 if ($failures.Count -gt 0) { throw ('window test: ' + ($failures -join '; ')) }
