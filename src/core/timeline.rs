@@ -1,7 +1,7 @@
 //! Editing operations on the main video track, plus undo/redo. Clips play back to back, so a clip's
 //! position on the timeline is the sum of the durations before it.
 
-use super::model::{new_id, Clip, Project, Timeline};
+use super::model::{audio_key, new_id, pip_key, Anim, Clip, ClipLook, Project, TextAnim, Timeline};
 
 /// Shortest clip the editor allows (seconds).
 pub const MIN_CLIP: f64 = 0.2;
@@ -43,14 +43,144 @@ pub fn source_time_at(tl: &Timeline, t: f64) -> Option<(usize, f64)> {
 pub fn split(tl: &mut Timeline, t: f64) -> Option<usize> {
     let (i, off) = clip_at(tl, t)?;
     let c = tl.clips[i].clone();
-    if off < MIN_CLIP || c.duration() - off < MIN_CLIP {
+    if !can_split(0., off, c.duration()) {
         return None;
     }
     let cut = c.src_in + off * c.look.speed();
     tl.clips[i].src_out = cut;
-    let right = Clip { id: new_id("c"), src_in: cut, ..c };
+    tl.clips[i].by_ai = false;
+    let mut right = Clip { id: new_id("c"), src_in: cut, transition: None, by_ai: false, ..c };
+    split_edge_effects(&mut tl.clips[i].look, &mut right.look);
     tl.clips.insert(i + 1, right);
     Some(i + 1)
+}
+
+fn can_split(start: f64, at: f64, end: f64) -> bool {
+    at - start >= MIN_CLIP - 1e-9 && end - at >= MIN_CLIP - 1e-9
+}
+
+/// Keep entrance/exit effects on the outside edges of the original item.
+fn split_edge_effects(left: &mut ClipLook, right: &mut ClipLook) {
+    left.fade_out = 0.;
+    left.anim_out = Anim::None;
+    right.fade_in = 0.;
+    right.anim_in = Anim::None;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitTarget {
+    Main,
+    Overlay(usize),
+    Sound(usize),
+    Text(usize),
+    Caption(usize),
+}
+
+/// Split only the chosen item. The right half is selected afterwards. On auxiliary tracks it keeps
+/// the item's identity so its inspector follows it through undo and redo.
+pub fn split_item(tl: &mut Timeline, target: SplitTarget, at: f64) -> Result<usize, &'static str> {
+    let outside = t!("把播放头移到所选片段内，切点两侧各需至少 0.2 秒");
+    let locked = t!("这条轨道已锁定，点轨道左边的锁解开");
+    match target {
+        SplitTarget::Main => {
+            if tl.track("main").locked {
+                return Err(locked);
+            }
+            if let Some((i, _)) = clip_at(tl, at) {
+                if tl.clips[i].locked {
+                    return Err(t!("这个镜头已锁定，先解锁才能分割"));
+                }
+            }
+            split(tl, at).ok_or(outside)
+        }
+        SplitTarget::Overlay(i) | SplitTarget::Sound(i) => {
+            let overlay = matches!(target, SplitTarget::Overlay(_));
+            let items = if overlay { &mut tl.overlays } else { &mut tl.sounds };
+            let left = items.get_mut(i).ok_or(outside)?;
+            let key = if overlay { pip_key(left.track) } else { audio_key(left.track) };
+            if tl.tracks.get(&key).is_some_and(|state| state.locked) {
+                return Err(locked);
+            }
+            if !can_split(left.start, at, left.end()) {
+                return Err(outside);
+            }
+            let source_cut = left.src_in + (at - left.start) * left.look.speed();
+            let mut right = left.clone();
+            left.id = new_id("p");
+            right.start = at;
+            right.src_in = source_cut;
+            left.src_out = source_cut;
+            split_edge_effects(&mut left.look, &mut right.look);
+            items.insert(i + 1, right);
+            Ok(i + 1)
+        }
+        SplitTarget::Text(i) => {
+            if tl.track("text").locked {
+                return Err(locked);
+            }
+            let left = tl.texts.get_mut(i).ok_or(outside)?;
+            if !can_split(left.start, at, left.end()) {
+                return Err(outside);
+            }
+            let mut right = left.clone();
+            left.id = new_id("t");
+            right.duration = left.end() - at;
+            right.start = at;
+            right.anim_in = TextAnim::None;
+            left.duration = at - left.start;
+            left.anim_out = TextAnim::None;
+            left.by_ai = false;
+            right.by_ai = false;
+            tl.texts.insert(i + 1, right);
+            Ok(i + 1)
+        }
+        SplitTarget::Caption(i) => {
+            let left = tl.captions.get_mut(i).ok_or(outside)?;
+            if !can_split(left.start, at, left.end) {
+                return Err(outside);
+            }
+            let mut right = left.clone();
+            left.id = new_id("cap");
+            right.start = at;
+            left.end = at;
+            tl.captions.insert(i + 1, right);
+            Ok(i + 1)
+        }
+    }
+}
+
+/// Remove a through edit without discarding a transition, an effect, or a shot's AI provenance.
+pub fn join_at_cut(tl: &mut Timeline, right_index: usize) -> Result<usize, &'static str> {
+    let incompatible = t!("只能合并同一素材中首尾相接、画面和声音设置一致的镜头");
+    let left_index = right_index.checked_sub(1).ok_or(incompatible)?;
+    let right = tl.clips.get(right_index).ok_or(incompatible)?;
+    let left = &tl.clips[left_index];
+    if tl.track("main").locked || left.locked || right.locked {
+        return Err(t!("请先解锁主轨和切点两侧的镜头"));
+    }
+    if right.transition.is_some() || left.look.anim_out != Anim::None || right.look.anim_in != Anim::None
+        || left.look.fade_out > 0. || right.look.fade_in > 0.
+    {
+        return Err(t!("切点处有转场、动画或声音淡化，移除后可以合并"));
+    }
+    let mut look = left.look.clone();
+    // The two outer edges may have different effects. Everything else must match.
+    look.fade_in = right.look.fade_in;
+    look.fade_out = right.look.fade_out;
+    look.anim_in = right.look.anim_in;
+    look.anim_out = right.look.anim_out;
+    if left.asset_id != right.asset_id || (left.src_out - right.src_in).abs() > 1e-6
+        || look != right.look || left.ai != right.ai || left.reversed_from != right.reversed_from
+    {
+        return Err(incompatible);
+    }
+    let right = tl.clips.remove(right_index);
+    let left = &mut tl.clips[left_index];
+    left.src_out = right.src_out;
+    left.look.fade_out = right.look.fade_out;
+    left.look.anim_out = right.look.anim_out;
+    left.by_ai = false;
+    Ok(left_index)
 }
 
 /// Move the in point by `delta` timeline seconds (the source moves `delta × speed`), staying inside the source
@@ -230,7 +360,7 @@ impl History {
 
 // ---------------------------------------------------------------- other tracks
 
-/// What an item on another track (画中画, sound, text, narration) sits over: the main clip under its start and
+/// What an item on another track sits over: the main clip under its start and
 /// how far into it, so 联动 can move it with that clip.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Anchor {
@@ -247,6 +377,7 @@ fn items(tl: &Timeline) -> Vec<(u8, String, f64)> {
     v.extend(tl.sounds.iter().map(|o| (1, o.id.clone(), o.start)));
     v.extend(tl.texts.iter().map(|o| (2, o.id.clone(), o.start)));
     v.extend(tl.voice.iter().map(|o| (3, o.id.clone(), o.start)));
+    v.extend(tl.captions.iter().map(|o| (4, o.id.clone(), o.start)));
     v
 }
 
@@ -256,44 +387,43 @@ pub fn anchors(tl: &Timeline) -> Vec<Anchor> {
     items(tl)
         .into_iter()
         .filter_map(|(kind, id, start)| {
-            let (i, _) = clip_at(tl, start.max(0.))?;
-            // past the last clip's end there is nothing to follow
-            (start < st[st.len() - 1]).then(|| Anchor { kind, id, start, clip: tl.clips[i].id.clone(), offset: start - st[i] })
+            let time = start.max(0.);
+            if time >= st[st.len() - 1] {
+                return None;
+            }
+            let i = st.partition_point(|&s| s <= time) - 1;
+            Some(Anchor { kind, id, start, clip: tl.clips[i].id.clone(), offset: start - st[i] })
         })
         .collect()
 }
 
 /// 联动: after an edit of the main track, items the edit itself did not move follow the clip they were over
 /// (by its id). Items whose clip is gone stay where they were.
-pub fn relink(tl: &mut Timeline, before: &[Anchor]) {
-    let st = starts(tl);
-    let pos: std::collections::HashMap<&str, f64> = tl.clips.iter().enumerate().map(|(i, c)| (c.id.as_str(), st[i])).collect();
-    let target = |a: &Anchor, now: f64| -> Option<f64> {
-        if (now - a.start).abs() > 1e-9 {
-            return None; // the edit moved it on purpose
-        }
-        pos.get(a.clip.as_str()).map(|s| (s + a.offset).max(0.))
-    };
-    let pos_of = |kind: u8, id: &str| before.iter().find(|a| a.kind == kind && a.id == id);
-    for o in tl.overlays.iter_mut() {
-        if let Some(t) = pos_of(0, &o.id).and_then(|a| target(a, o.start)) {
-            o.start = t;
-        }
+pub fn relink(tl: &mut Timeline, anchors: &mut [Anchor]) {
+    if tl.unlinked || anchors.is_empty() {
+        return;
     }
-    for o in tl.sounds.iter_mut() {
-        if let Some(t) = pos_of(1, &o.id).and_then(|a| target(a, o.start)) {
-            o.start = t;
+    let starts = starts(tl);
+    let clips: std::collections::HashMap<_, _> = tl.clips.iter().map(|c| c.id.as_str()).zip(starts).collect();
+    let mut times = std::collections::HashMap::new();
+    times.extend(tl.overlays.iter_mut().map(|o| ((0, o.id.as_str()), (&mut o.start, None))));
+    times.extend(tl.sounds.iter_mut().map(|o| ((1, o.id.as_str()), (&mut o.start, None))));
+    times.extend(tl.texts.iter_mut().map(|o| ((2, o.id.as_str()), (&mut o.start, None))));
+    times.extend(tl.voice.iter_mut().map(|o| ((3, o.id.as_str()), (&mut o.start, None))));
+    times.extend(tl.captions.iter_mut().map(|c| ((4, c.id.as_str()), (&mut c.start, Some(&mut c.end)))));
+    for a in anchors {
+        let Some(clip_start) = clips.get(a.clip.as_str()) else { continue };
+        let Some((start, end)) = times.remove(&(a.kind, a.id.as_str())) else { continue };
+        if (*start - a.start).abs() > 1e-9 {
+            continue; // the edit moved the item explicitly
         }
-    }
-    for o in tl.texts.iter_mut() {
-        if let Some(t) = pos_of(2, &o.id).and_then(|a| target(a, o.start)) {
-            o.start = t;
+        let next = (clip_start + a.offset).max(0.);
+        if let Some(end) = end {
+            *end += next - *start;
         }
-    }
-    for o in tl.voice.iter_mut() {
-        if let Some(t) = pos_of(3, &o.id).and_then(|a| target(a, o.start)) {
-            o.start = t;
-        }
+        *start = next;
+        // A trim drag can revisit the same cut repeatedly; keep the anchor on its original clip.
+        a.start = next;
     }
 }
 
@@ -321,18 +451,18 @@ mod tests {
         // a picture-in-picture 1 s into the second clip (starts at 4 s), a text on the third (7.5 s)
         tl.overlays.push(Placed::new("b", 1, 4.0, 0., 1.));
         tl.texts.push(TextItem::new(crate::core::model::TextStyle::Title, 7.5, "x"));
-        let before = anchors(&tl);
+        let mut before = anchors(&tl);
         // the first clip goes: everything after moves 3 s left, and so do the items over it
         tl.clips.remove(0);
-        relink(&mut tl, &before);
+        relink(&mut tl, &mut before);
         assert!((tl.overlays[0].start - 1.0).abs() < 1e-9, "{}", tl.overlays[0].start);
         assert!((tl.texts[0].start - 4.5).abs() < 1e-9);
         // an item the edit moved itself is left alone
-        let before = anchors(&tl);
+        let mut before = anchors(&tl);
         tl.overlays[0].start = 2.5;
         let moved = tl.clips.remove(0);
         tl.clips.push(moved);
-        relink(&mut tl, &before);
+        relink(&mut tl, &mut before);
         assert!((tl.overlays[0].start - 2.5).abs() < 1e-9);
     }
 
@@ -378,6 +508,148 @@ mod tests {
         assert_eq!((t.clips[2].src_in, t.clips[2].src_out), (11., 12.5));
         assert!((t.duration() - 4.5).abs() < 1e-9);
         assert_eq!(split(&mut t, 2.05), None, "0.05 s piece is too short");
+    }
+
+    #[test]
+    fn split_and_join_a_through_edit_preserve_source_and_outer_effects() {
+        use crate::core::model::{Transition, TransitionKind};
+        let mut t = tl(&[(0., 1.), (2., 8.)]);
+        let c = &mut t.clips[1];
+        c.ai = true;
+        c.by_ai = true;
+        c.look.speed = 2.;
+        c.look.fade_in = 0.3;
+        c.look.fade_out = 0.4;
+        c.look.anim_in = Anim::Left;
+        c.look.anim_out = Anim::Fade;
+        c.transition = Some(Transition { kind: TransitionKind::Dissolve, dur: 0.5 });
+        let before = c.clone();
+        let right = split_item(&mut t, SplitTarget::Main, 2.).unwrap();
+        assert_eq!(right, 2);
+        assert_eq!((t.clips[1].src_out, t.clips[2].src_in, t.duration()), (4., 4., 4.));
+        assert_ne!(t.clips[1].id, t.clips[2].id);
+        assert_eq!(t.clips[1].transition, before.transition);
+        assert_eq!(t.clips[2].transition, None);
+        assert_eq!((t.clips[1].look.fade_out, t.clips[2].look.fade_in), (0., 0.));
+        assert_eq!((t.clips[1].look.anim_out, t.clips[2].look.anim_in), (Anim::None, Anim::None));
+        assert!(t.clips[1].ai && t.clips[2].ai);
+        assert_eq!(join_at_cut(&mut t, right), Ok(1));
+        let joined = &t.clips[1];
+        assert_eq!((&joined.id, joined.src_in, joined.src_out), (&before.id, 2., 8.));
+        assert_eq!(joined.look, before.look);
+        assert_eq!(joined.transition, before.transition);
+        assert!(joined.ai && !joined.by_ai);
+    }
+
+    #[test]
+    fn joining_refuses_a_real_edit_or_a_lock_without_changing_it() {
+        let mut original = tl(&[(0., 3.)]);
+        split_item(&mut original, SplitTarget::Main, 1.).unwrap();
+        let changes: &[fn(&mut Timeline)] = &[
+            |t| t.clips[1].asset_id.push('x'),
+            |t| t.clips[1].src_in += 0.01,
+            |t| t.clips[1].look.speed = 2.,
+            |t| t.clips[1].ai = true,
+            |t| t.clips[1].reversed_from = Some(("orig".into(), 0., 3.)),
+            |t| t.clips[0].look.fade_out = 0.2,
+            |t| t.clips[1].look.anim_in = Anim::Fade,
+            |t| t.clips[1].transition = Some(crate::core::model::Transition { kind: crate::core::model::TransitionKind::Slide, dur: 0.5 }),
+            |t| t.clips[0].locked = true,
+            |t| t.clips[1].locked = true,
+            |t| t.tracks.entry("main".into()).or_default().locked = true,
+        ];
+        for change in changes {
+            let mut t = original.clone();
+            change(&mut t);
+            let before = serde_json::to_value(&t).unwrap();
+            assert!(join_at_cut(&mut t, 1).is_err());
+            assert_eq!(serde_json::to_value(&t).unwrap(), before);
+        }
+        assert!(join_at_cut(&mut original, 0).is_err());
+        assert!(join_at_cut(&mut original, 2).is_err());
+    }
+
+    #[test]
+    fn cutting_auxiliary_tracks_never_cuts_the_main_track() {
+        use crate::core::model::{Caption, Placed, TextItem, TextStyle};
+        let mut t = tl(&[(0., 10.)]);
+        let mut item = Placed::new("source", 2, 3., 8., 14.);
+        item.look.speed = 2.;
+        item.look.fade_in = 0.4;
+        item.look.fade_out = 0.3;
+        item.x = 0.25;
+        item.scale = 0.75;
+        t.overlays.push(item.clone());
+        t.sounds.push(item.clone());
+        let mut title = TextItem::new(TextStyle::Price, 3., "限时优惠");
+        title.anim_in = TextAnim::Type;
+        title.anim_out = TextAnim::Fade;
+        t.texts.push(title);
+        t.captions.push(Caption { id: "sub".into(), start: 3., end: 6., text: "第二件半价".into() });
+
+        for (target, key) in [(SplitTarget::Overlay(0), "pip2"), (SplitTarget::Sound(0), "audio2"), (SplitTarget::Text(0), "text"), (SplitTarget::Main, "main")] {
+            t.tracks.entry(key.into()).or_default().locked = true;
+            assert!(split_item(&mut t, target, 4.).is_err());
+            t.tracks.get_mut(key).unwrap().locked = false;
+        }
+        for target in [SplitTarget::Overlay(0), SplitTarget::Sound(0), SplitTarget::Text(0), SplitTarget::Caption(0)] {
+            for at in [2., 3.1, 5.9, 8.] {
+                assert!(split_item(&mut t, target, at).is_err());
+            }
+            assert_eq!(split_item(&mut t, target, 4.), Ok(1));
+        }
+        for pair in [&t.overlays, &t.sounds] {
+            let (left, right) = (&pair[0], &pair[1]);
+            assert_ne!(left.id, right.id);
+            assert_eq!((left.start, left.src_in, left.src_out), (3., 8., 10.));
+            assert_eq!((right.start, right.src_in, right.src_out, right.end()), (4., 10., 14., 6.));
+            assert_eq!((left.look.fade_out, right.look.fade_in), (0., 0.));
+            assert_eq!((left.look.fade_in, right.look.fade_out), (0.4, 0.3));
+            assert_eq!((right.track, right.scale, right.x), (2, 0.75, 0.25));
+        }
+        assert_eq!((t.texts[0].end(), t.texts[1].start, t.texts[1].end()), (4., 4., 5.5));
+        assert_eq!((t.texts[0].anim_out, t.texts[1].anim_in), (TextAnim::None, TextAnim::None));
+        assert_eq!((t.captions[0].end, t.captions[1].start, t.captions[1].end), (4., 4., 6.));
+        t.captions[1].text = "现在下单".into();
+        assert_eq!(t.captions[0].text, "第二件半价");
+        assert_eq!(t.clips.len(), 1);
+        assert_eq!(t.duration(), 10.);
+    }
+
+    #[test]
+    fn source_captions_follow_the_clip_at_their_start_only_while_linked() {
+        use crate::core::model::Caption;
+        let mut t = tl(&[(0., 1.), (4., 7.)]);
+        t.captions = vec![
+            Caption { id: "first".into(), start: 0.2, end: 0.8, text: "一".into() },
+            Caption { id: "second".into(), start: 1., end: 2.5, text: "二".into() },
+        ];
+        let mut before = anchors(&t);
+        move_clip(&mut t, 1, 0);
+        t.unlinked = true;
+        relink(&mut t, &mut before);
+        assert_eq!((t.captions[1].start, t.captions[1].end), (1., 2.5));
+        t.unlinked = false;
+        relink(&mut t, &mut before);
+        assert_eq!((t.captions[1].start, t.captions[1].end), (0., 1.5));
+        assert_eq!((t.captions[0].start, t.captions[0].end), (3.2, 3.8));
+    }
+
+    #[test]
+    fn dragging_a_cut_back_and_forth_keeps_the_original_caption_anchors() {
+        use crate::core::model::Caption;
+        let mut t = tl(&[(0., 2.), (0., 3.)]);
+        t.captions = vec![
+            Caption { id: "first".into(), start: 1.5, end: 1.75, text: "一".into() },
+            Caption { id: "second".into(), start: 2.5, end: 3., text: "二".into() },
+        ];
+        let mut linked = anchors(&t);
+        for edge in [1., 0.5, 2.25, 2.] {
+            t.clips[0].src_out = edge;
+            relink(&mut t, &mut linked);
+            assert_eq!((t.captions[0].start, t.captions[0].end), (1.5, 1.75));
+            assert_eq!((t.captions[1].start, t.captions[1].end), (edge + 0.5, edge + 1.));
+        }
     }
 
     #[test]

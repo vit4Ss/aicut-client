@@ -14,7 +14,7 @@ use crate::theme::Theme;
 use crate::ui::HoverFx as _;
 use crate::ui::{badge, button, hint, icon, label, BtnKind, BtnSize};
 
-actions!(editor, [DeleteClip, Undo, Redo, Split, PrevFrame, NextFrame, PrevClip, NextClip, PlayPause, CopyClips, PasteClips, DuplicateClips, SelectAllClips, ClearSelection, TrimLeft, TrimRight]);
+actions!(editor, [DeleteClip, Undo, Redo, Split, JoinCut, PrevFrame, NextFrame, PrevClip, NextClip, PlayPause, CopyClips, PasteClips, DuplicateClips, SelectAllClips, ClearSelection, TrimLeft, TrimRight]);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys(bindings());
@@ -28,6 +28,9 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-shift-z", Redo, Some("Editor")),
         KeyBinding::new("secondary-y", Redo, Some("Editor")),
         KeyBinding::new("secondary-b", Split, Some("Editor")),
+        KeyBinding::new("secondary-shift-b", JoinCut, Some("Editor")),
+        KeyBinding::new("secondary-b", gpui::NoAction, Some("TextInput")),
+        KeyBinding::new("secondary-shift-b", gpui::NoAction, Some("TextInput")),
         KeyBinding::new("left", PrevFrame, Some("Editor")),
         KeyBinding::new("right", NextFrame, Some("Editor")),
         KeyBinding::new("up", PrevClip, Some("Editor")),
@@ -292,7 +295,7 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
     // 文字轨 at the playhead (playback frames already have them burnt in)
     if app.ed.play_frame.is_none() {
         let (fw, fh) = (w as f32 * k, h as f32 * k);
-        for item in tl.texts.iter().filter(|x| !tl.track("text").hidden && app.ed.playhead >= x.start && app.ed.playhead <= x.end() && !x.text.trim().is_empty()) {
+        for item in tl.texts.iter().filter(|x| !tl.track("text").hidden && app.ed.playhead >= x.start && app.ed.playhead < x.end() && !x.text.trim().is_empty()) {
             frame = frame.child(text_overlay(item, (fw, fh), app.ed.sel_text.is_some_and(|s| tl.texts.get(s).is_some_and(|x| x.id == item.id)), t));
         }
     }
@@ -304,7 +307,7 @@ pub fn player_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rect,
     {
         let ph_now = app.ed.playhead;
         let spoken = tl.voice.iter().find(|v| ph_now >= v.start && ph_now <= v.start + v.duration.max(0.5)).map(|v| v.text.clone()).filter(|s| !s.is_empty());
-        let said = tl.captions.iter().find(|c| ph_now >= c.start && ph_now <= c.end).map(|c| c.text.clone());
+        let said = tl.captions.iter().find(|c| ph_now >= c.start && ph_now < c.end).map(|c| c.text.clone());
         if let Some(text) = spoken.or(said) {
             if !text.is_empty() {
                 let st = tl.subtitle;
@@ -460,9 +463,6 @@ fn step_clip(app: &mut AicutApp, dir: i32, cx: &mut Context<AicutApp>) {
 pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
     let tl = &p.timeline;
     let base = div().size_full().flex().flex_col().child(clip_tabs(app, t, cx));
-    if app.ed.prop_tab == 3 && app.ed.sel_text.is_none() && app.ed.sel_transition.is_none() {
-        return base.child(subtitle_pane(app, tl.subtitle, t, cx));
-    }
     if app.ed.sel_music {
         if let Some(m) = tl.music.as_ref() {
             return div().size_full().flex().flex_col().child(music_pane(m, t, cx));
@@ -477,6 +477,9 @@ pub fn props_pane(app: &AicutApp, p: &Project, window: &Window, t: &Theme, cx: &
         if let Some(o) = if pip { tl.overlays.get(k) } else { tl.sounds.get(k) } {
             return div().size_full().flex().flex_col().child(placed_pane(p, pip, o, t, cx));
         }
+    }
+    if app.ed.prop_tab == 3 && app.ed.sel_text.is_none() && app.ed.sel_transition.is_none() {
+        return base.child(subtitle_pane(app, tl.subtitle, t, cx));
     }
     let Some(i) = app.ed.sel_clip.filter(|i| *i < tl.clips.len()) else {
         return base.child(div().p(px(18.)).child(hint(t!("在时间线上选一个镜头"), t)));
@@ -835,11 +838,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
             .h(px(end - RULER))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 let at = x_to_time(this, f32::from(e.position.x));
-                this.ed.sel_placed = None;
-                this.ed.sel_text = None;
-                this.ed.sel_caption = None;
-                this.ed.sel_music = false;
-                this.ed.sel_transition = None;
+                this.ed.clear_item_selection();
                 this.start_drag(Drag::Playhead, cx);
                 this.set_playhead(at, cx);
             })),
@@ -962,6 +961,8 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         let start = this.project.as_ref().and_then(|p| p.timeline.voice.get(li)).map(|v| v.start).unwrap_or(0.);
+                        this.ed.clear_item_selection();
+                        this.ed.voice_picked = true;
                         this.set_playhead(start + 0.05, cx);
                         this.ed.sel_line = Some(li);
                         this.sync_line_input(cx);
@@ -1129,7 +1130,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .tooltip(crate::ui::tip(t!("转场")))
+                .tooltip(crate::ui::tip(t!("转场与合并切点")))
                 .border_1()
                 .border_color(if on { sel_ring } else { gpui::rgba(0xffffff55) })
                 .bg(if tr.is_some() { t.accent } else { gpui::rgba(0x000000aa) })
@@ -1449,7 +1450,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 )
                 .child(tb("tb-redo", "redo", t!("重做（Ctrl+Y）"), t).when(!can_redo, |d| d.opacity(0.4)).on_click(cx.listener(|this, _, _, cx| this.redo(cx))))
                 .child(sep())
-                .child(tb("tb-split", "scissors", t!("分割（Ctrl+B）"), t).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
+                .child(tb("tb-split", "scissors", t!("分割所选片段（Ctrl+B）"), t).on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))))
                 .child(tb("tb-trim-l", "trim_left", t!("向左裁剪：去掉播放头左边（Q）"), t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(true, cx))))
                 .child(tb("tb-trim-r", "trim_right", t!("向右裁剪：去掉播放头右边（W）"), t).on_click(cx.listener(|this, _, _, cx| this.trim_to_playhead(false, cx))))
                 .child(tb("tb-del", "trash", t!("删除（Delete）"), t).on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))))
@@ -1495,7 +1496,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
                 .items_center()
                 .gap(px(2.))
                 .child(switch("tb-snap", "magnet", app.ed.snap_on, if app.ed.snap_on { t!("自动吸附：开（拖动时贴到切点、节拍和播放头）") } else { t!("自动吸附：关") }).on_click(cx.listener(|this, _, _, cx| this.toggle_snap(cx))))
-                .child(switch("tb-link", "link2", !tl.unlinked, if !tl.unlinked { t!("联动：开（画中画、文字、声音跟着主轨的镜头走）") } else { t!("联动：关") }).on_click(cx.listener(|this, _, _, cx| this.toggle_linked(cx))))
+                .child(switch("tb-link", "link2", !tl.unlinked, if !tl.unlinked { t!("联动：开（字幕、文字、画中画和声音跟随镜头）") } else { t!("联动：关") }).on_click(cx.listener(|this, _, _, cx| this.toggle_linked(cx))))
                 .child(sep())
                 .child(tb("zoom-out", "zoom_out", t!("缩小（Ctrl + 滚轮）"), t).on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))))
                 .child(ed_zoom_slider(app, t, cx))
@@ -1731,16 +1732,11 @@ pub fn empty_timeline(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> 
 
 /// The editor's keys (in the "Editor" key context) and its timeline drags, on the workspace page.
 pub fn wire(el: gpui::Stateful<Div>, cx: &mut Context<AicutApp>) -> gpui::Stateful<Div> {
-    el.on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
-        if this.ed.sel_text.is_some() {
-            this.delete_text(cx)
-        } else {
-            this.delete_selected(cx)
-        }
-    }))
+    el.on_action(cx.listener(|this, _: &DeleteClip, _, cx| this.delete_selected(cx)))
     .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
     .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
     .on_action(cx.listener(|this, _: &Split, _, cx| this.split_at_playhead(cx)))
+    .on_action(cx.listener(|this, _: &JoinCut, _, cx| this.join_selected_cut(cx)))
     .on_action(cx.listener(|this, _: &TrimLeft, _, cx| this.trim_to_playhead(true, cx)))
     .on_action(cx.listener(|this, _: &TrimRight, _, cx| this.trim_to_playhead(false, cx)))
     .on_action(cx.listener(|this, _: &PrevFrame, _, cx| {
@@ -1759,6 +1755,7 @@ pub fn wire(el: gpui::Stateful<Div>, cx: &mut Context<AicutApp>) -> gpui::Statef
     .on_action(cx.listener(|this, _: &DuplicateClips, _, cx| this.duplicate(cx)))
     .on_action(cx.listener(|this, _: &SelectAllClips, _, cx| this.select_all(cx)))
     .on_action(cx.listener(|this, _: &ClearSelection, _, cx| {
+        this.ed.clear_item_selection();
         this.ed.sel_more.clear();
         cx.notify();
     }))
@@ -1789,6 +1786,20 @@ mod tests {
         let in_input = [KeyContext::parse("Editor").unwrap(), KeyContext::parse("TextInput").unwrap()];
         let (b, _) = km.bindings_for_input(&space, &in_input);
         assert!(b.is_empty(), "space goes to the text input");
+    }
+
+    #[test]
+    fn split_and_join_shortcuts_only_edit_with_timeline_focus() {
+        let km = Keymap::new(bindings());
+        let editor = [KeyContext::parse("Editor").unwrap()];
+        let typing = [KeyContext::parse("Editor").unwrap(), KeyContext::parse("TextInput").unwrap()];
+        for (keys, join) in [("secondary-b", false), ("secondary-shift-b", true)] {
+            let keys = [Keystroke::parse(keys).unwrap()];
+            let (bindings, _) = km.bindings_for_input(&keys, &editor);
+            assert_eq!(bindings.len(), 1);
+            assert!(if join { bindings[0].action().partial_eq(&JoinCut) } else { bindings[0].action().partial_eq(&Split) });
+            assert!(km.bindings_for_input(&keys, &typing).0.is_empty());
+        }
     }
 }
 
@@ -2195,6 +2206,8 @@ fn transition_pane(p: &Project, i: usize, t: &Theme, cx: &mut Context<AicutApp>)
         .px(px(18.))
         .py(px(12.))
         .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t!("镜头 {a} → {b} 的转场", a = i, b = i + 1)))
+        .child(div().child(button("tr-join", t!("合并连续镜头"), None, BtnKind::Secondary, BtnSize::Sm, t)
+            .on_click(cx.listener(move |this, _, _, cx| this.join_at_cut(i, cx)))))
         .child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(t!("样式"))).child(kinds))
         .child(div().flex().flex_col().gap(px(6.)).child(div().text_size(px(12.)).text_color(t.text3).child(t!("时长"))).child(durs))
         .child(hint(note, t));

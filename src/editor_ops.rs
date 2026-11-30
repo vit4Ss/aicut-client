@@ -169,6 +169,8 @@ pub struct EditState {
     pub zoom: f32,
     pub history: tlops::History,
     pub drag: Option<Drag>,
+    /// Keep the original clip for each linked item throughout a main-track edge drag.
+    trim_anchors: Vec<tlops::Anchor>,
     pub scroll: ScrollHandle,
     /// Frame shown in the player, and the frame we want next.
     pub preview: Option<PathBuf>,
@@ -176,6 +178,8 @@ pub struct EditState {
     pub preview_busy: bool,
     /// Voice line whose text is in the narration input.
     pub sel_line: Option<usize>,
+    /// A click on the narration lane, as opposed to a main clip with a narration line in its inspector.
+    pub voice_picked: bool,
     /// Running preview playback, the frame it shows, and a counter that retires old timer loops.
     pub playing: Option<Playback>,
     pub play_frame: Option<Arc<RenderImage>>,
@@ -274,11 +278,13 @@ impl Default for EditState {
             zoom: 80.,
             history: Default::default(),
             drag: None,
+            trim_anchors: Vec::new(),
             scroll: ScrollHandle::new(),
             preview: None,
             preview_want: None,
             preview_busy: false,
             sel_line: None,
+            voice_picked: false,
             playing: None,
             play_frame: None,
             play_gen: 0,
@@ -300,6 +306,89 @@ impl Default for EditState {
     }
 }
 
+impl EditState {
+    pub fn clear_item_selection(&mut self) {
+        self.sel_transition = None;
+        self.sel_text = None;
+        self.sel_placed = None;
+        self.sel_caption = None;
+        self.sel_music = false;
+        self.voice_picked = false;
+    }
+
+    fn split_target(&self) -> Option<tlops::SplitTarget> {
+        use tlops::SplitTarget::*;
+        if self.sel_music || self.voice_picked || self.sel_transition.is_some() {
+            None
+        } else if let Some(i) = self.sel_caption {
+            Some(Caption(i))
+        } else if let Some(i) = self.sel_text {
+            Some(Text(i))
+        } else {
+            Some(match self.sel_placed {
+                Some((true, i)) => Overlay(i),
+                Some((false, i)) => Sound(i),
+                None => Main,
+            })
+        }
+    }
+
+    /// History restores entire lists. An inspector must stay with its item, even when its index changes.
+    fn restore_selection(&mut self, old: &Timeline, new: &Timeline) {
+        fn locate<T>(old: &[T], new: &[T], index: usize, id: fn(&T) -> &str) -> Option<usize> {
+            let name = id(old.get(index)?);
+            new.iter().position(|item| id(item) == name)
+        }
+        let clip = |i| locate(&old.clips, &new.clips, i, |c| &c.id);
+        let under_head = |tl: &Timeline| tlops::clip_at(tl, self.playhead).map(|(i, _)| i);
+        self.sel_clip = if self.sel_clip == under_head(old) { under_head(new) } else { self.sel_clip.and_then(clip) };
+        self.sel_more = self.sel_more.iter().copied().filter_map(clip).filter(|i| Some(*i) != self.sel_clip).collect();
+        self.sel_transition = self.sel_transition.and_then(clip).filter(|&i| i > 0);
+        self.sel_caption = self.sel_caption.and_then(|i| locate(&old.captions, &new.captions, i, |x| &x.id));
+        self.sel_text = self.sel_text.and_then(|i| locate(&old.texts, &new.texts, i, |x| &x.id));
+        self.sel_placed = self.sel_placed.and_then(|(pip, i)| {
+            let (from, to) = if pip { (&old.overlays, &new.overlays) } else { (&old.sounds, &new.sounds) };
+            locate(from, to, i, |x| &x.id).map(|index| (pip, index))
+        });
+        self.sel_line = self.sel_line.and_then(|i| locate(&old.voice, &new.voice, i, |x| &x.id));
+        self.voice_picked &= self.sel_line.is_some();
+        self.sel_music &= new.music.is_some();
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use crate::core::model::Caption;
+    use tlops::SplitTarget;
+
+    #[test]
+    fn splitting_and_restoring_a_caption_keeps_the_inspector_on_that_caption() {
+        let mut old = Timeline::default();
+        old.captions = vec![
+            Caption { id: "opening".into(), start: 0., end: 2., text: "开场".into() },
+            Caption { id: "next".into(), start: 2., end: 3., text: "下一句".into() },
+        ];
+        let mut ed = EditState::default();
+        ed.sel_caption = Some(0);
+        let mut split = old.clone();
+        let right = tlops::split_item(&mut split, ed.split_target().unwrap(), 1.).unwrap();
+        ed.sel_caption = Some(right);
+        ed.restore_selection(&split, &old);
+        assert_eq!(ed.split_target(), Some(SplitTarget::Caption(0)));
+        ed.restore_selection(&old, &split);
+        assert_eq!(ed.split_target(), Some(SplitTarget::Caption(right)));
+        assert_eq!(split.captions[right].id, "opening");
+        ed.clear_item_selection();
+        assert_eq!(ed.split_target(), Some(SplitTarget::Main));
+        ed.voice_picked = true;
+        assert!(ed.split_target().is_none());
+        ed.clear_item_selection();
+        ed.sel_music = true;
+        assert!(ed.split_target().is_none());
+    }
+}
+
 /// Wrap a BGRA frame from the preview decoder as an image GPUI can draw.
 pub(crate) fn render_image(size: (u32, u32), bgra: Vec<u8>) -> Option<Arc<RenderImage>> {
     let buf = image::RgbaImage::from_raw(size.0, size.1, bgra)?;
@@ -313,18 +402,28 @@ impl AicutApp {
 
     /// Change the timeline as one undo step named `label`, then save.
     pub fn edit_timeline(&mut self, label: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Timeline)) {
-        self.stop_play(cx);
-        let Some(before) = self.timeline().cloned() else { return };
-        self.ed.history.record(&before, label);
-        // 联动: what sits over a main clip moves with it
-        let anchors = if before.unlinked { Vec::new() } else { tlops::anchors(&before) };
-        self.edit_project(cx, |p| {
-            f(&mut p.timeline);
-            if !p.timeline.unlinked {
-                tlops::relink(&mut p.timeline, &anchors);
+        self.try_edit_timeline(label, cx, |tl| Ok(f(tl)));
+    }
+
+    /// A refused edit must leave the saved project and both sides of the undo history alone.
+    fn try_edit_timeline<T>(&mut self, label: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Timeline) -> Result<T, &'static str>) -> Option<T> {
+        let before = &self.project.as_ref()?.timeline;
+        let mut next = before.clone();
+        let result = match f(&mut next) {
+            Ok(result) => result,
+            Err(message) => {
+                self.notify_user(message, true, cx);
+                return None;
             }
-        });
+        };
+        if !before.unlinked && !next.unlinked {
+            tlops::relink(&mut next, &mut tlops::anchors(before));
+        }
+        self.ed.history.record(before, label);
+        self.stop_play(cx);
+        self.edit_project(cx, |p| p.timeline = next);
         self.clamp_editor(cx);
+        Some(result)
     }
 
     /// Keep selection and playhead valid after the timeline changed.
@@ -345,6 +444,9 @@ impl AicutApp {
     pub fn reset_editor(&mut self, cx: &mut Context<Self>) {
         self.stop_play(cx);
         self.ed.history.clear();
+        self.ed.clear_item_selection();
+        self.ed.drag = None;
+        self.ed.trim_anchors.clear();
         self.ed.playhead = 0.;
         self.ed.sel_clip = self.timeline().filter(|t| !t.clips.is_empty()).map(|_| 0);
         self.ed.sel_more.clear();
@@ -364,7 +466,9 @@ impl AicutApp {
         if let Some((i, _)) = self.timeline().and_then(|tl| tlops::clip_at(tl, self.ed.playhead)) {
             if self.ed.sel_clip != Some(i) && self.ed.sel_more.is_empty() {
                 self.ed.sel_clip = Some(i);
-                self.pick_line_for_clip(cx);
+                if !self.ed.voice_picked {
+                    self.pick_line_for_clip(cx);
+                }
             }
         }
         self.request_preview(cx);
@@ -388,11 +492,7 @@ impl AicutApp {
         if i >= tl.clips.len() {
             return;
         }
-        self.ed.sel_transition = None;
-        self.ed.sel_text = None;
-        self.ed.sel_placed = None;
-        self.ed.sel_caption = None;
-        self.ed.sel_music = false;
+        self.ed.clear_item_selection();
         match how {
             Pick::One => self.ed.sel_more.clear(),
             Pick::Toggle => {
@@ -432,11 +532,10 @@ impl AicutApp {
 
     /// Select clip `i` without moving the playhead (a click on its picture in the player).
     pub fn select_clip_here(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.ed.clear_item_selection();
         self.ed.sel_clip = Some(i);
         self.ed.sel_more.clear();
-        self.ed.sel_placed = None;
-        self.ed.sel_text = None;
-        self.ed.sel_transition = None;
+        self.pick_line_for_clip(cx);
         cx.notify();
     }
 
@@ -445,6 +544,7 @@ impl AicutApp {
         if n == 0 {
             return;
         }
+        self.ed.clear_item_selection();
         self.ed.sel_more = (0..n).collect();
         let keep = self.ed.sel_clip.unwrap_or(0);
         self.ed.sel_clip = Some(keep);
@@ -461,34 +561,70 @@ impl AicutApp {
     }
 
     pub fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
-        let t = self.ed.playhead;
-        let Some(tl) = self.timeline() else { return };
-        let Some((i, _)) = tlops::clip_at(tl, t) else { return };
-        if tl.clips[i].locked {
-            self.notify_user(t!("这个镜头已锁定，先解锁才能分割"), true, cx);
-            return;
+        use tlops::SplitTarget::*;
+        let at = self.ed.playhead;
+        let Some(target) = self.ed.split_target() else {
+            return self.notify_user(t!("请选择要分割的镜头、画中画、音频片段、文字或原声字幕"), true, cx);
+        };
+        let Some(right) = self.try_edit_timeline(t!("分割"), cx, |tl| tlops::split_item(tl, target, at)) else { return };
+        match target {
+            Main => self.select_clip_here(right, cx),
+            Overlay(_) => self.pick_placed(true, right, cx),
+            Sound(_) => self.pick_placed(false, right, cx),
+            Text(_) => self.pick_text(right, cx),
+            Caption(_) => self.pick_caption(right, cx),
         }
-        let mut copy = tl.clone();
-        if tlops::split(&mut copy, t).is_none() {
-            self.notify_user(t!("离镜头边缘太近，不能在这里分割"), true, cx);
-            return;
+    }
+
+    pub fn join_at_cut(&mut self, right: usize, cx: &mut Context<Self>) {
+        let Some(left) = self.try_edit_timeline(t!("合并连续镜头"), cx, |tl| tlops::join_at_cut(tl, right)) else { return };
+        self.select_clip_here(left, cx);
+    }
+
+    pub fn join_selected_cut(&mut self, cx: &mut Context<Self>) {
+        let right = if self.ed.split_target() == Some(tlops::SplitTarget::Main) && self.ed.sel_more.is_empty() {
+            self.ed.sel_clip
+        } else {
+            self.ed.sel_transition
+        };
+        match right {
+            Some(i) if i > 0 => self.join_at_cut(i, cx),
+            _ => self.notify_user(t!("请选择主轨上的切点，或切点右侧的镜头"), true, cx),
         }
-        let mut new_index = None;
-        self.edit_timeline(t!("分割"), cx, |tl| new_index = tlops::split(tl, t));
-        self.ed.sel_clip = new_index;
-        self.ed.sel_more.clear();
-        cx.notify();
     }
 
     /// Delete every selected clip (locked ones stay); the rest close up.
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        if self.ed.sel_text.is_some() {
+            return self.delete_text(cx);
+        }
         if self.ed.sel_caption.is_some() {
             return self.delete_caption(cx);
         }
         if let Some((pip, k)) = self.ed.sel_placed {
             return self.delete_placed(pip, k, cx);
         }
+        if self.ed.sel_music {
+            if !self.track_locked("music", cx) {
+                self.ed.sel_music = false;
+                self.remove_music(cx);
+            }
+            return;
+        }
+        if self.ed.voice_picked {
+            if !self.track_locked("voice", cx) {
+                self.ed.voice_picked = false;
+                self.delete_line(cx);
+            }
+            return;
+        }
         if self.track_locked("main", cx) {
+            return;
+        }
+        if let Some(i) = self.ed.sel_transition {
+            if self.timeline().and_then(|t| t.clips.get(i)).is_some_and(|c| !c.locked && c.transition.is_some()) {
+                self.set_transition(i, None, false, cx);
+            }
             return;
         }
         let sel = self.selected();
@@ -889,7 +1025,7 @@ impl AicutApp {
     pub fn toggle_linked(&mut self, cx: &mut Context<Self>) {
         let on = self.timeline().is_some_and(|tl| tl.unlinked);
         self.edit_timeline(if on { t!("打开联动") } else { t!("关闭联动") }, cx, |tl| tl.unlinked = !tl.unlinked);
-        self.notify_user(if on { t!("联动已打开：上面的画中画、文字、声音跟着主轨的镜头走") } else { t!("联动已关闭：移动主轨的镜头时，其他轨道不动") }, false, cx);
+        self.notify_user(if on { t!("联动已打开：字幕、文字、画中画和声音跟随镜头") } else { t!("联动已关闭：移动主轨的镜头时，其他轨道不动") }, false, cx);
     }
 
     /// Put a piece of an asset on a 画中画 (`pip`) or 音频 track at `at` seconds: on `track` if it fits there,
@@ -925,11 +1061,8 @@ impl AicutApp {
     }
 
     pub fn pick_placed(&mut self, pip: bool, idx: usize, cx: &mut Context<Self>) {
+        self.ed.clear_item_selection();
         self.ed.sel_placed = Some((pip, idx));
-        self.ed.sel_caption = None;
-        self.ed.sel_music = false;
-        self.ed.sel_text = None;
-        self.ed.sel_transition = None;
         self.ed.sel_more.clear();
         cx.notify();
     }
@@ -1367,11 +1500,9 @@ impl AicutApp {
 
     pub fn pick_caption(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(c) = self.timeline().and_then(|t| t.captions.get(i)).cloned() else { return };
+        self.ed.clear_item_selection();
+        self.ed.sel_more.clear();
         self.ed.sel_caption = Some(i);
-        self.ed.sel_text = None;
-        self.ed.sel_music = false;
-        self.ed.sel_placed = None;
-        self.ed.sel_transition = None;
         let input = self.inputs().caption.clone();
         input.update(cx, |inp, cx| inp.set_text(c.text.clone(), cx));
         if self.ed.playhead < c.start || self.ed.playhead > c.end {
@@ -1430,11 +1561,9 @@ impl AicutApp {
 
     pub fn pick_text(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(item) = self.timeline().and_then(|t| t.texts.get(i)).cloned() else { return };
+        self.ed.clear_item_selection();
+        self.ed.sel_more.clear();
         self.ed.sel_text = Some(i);
-        self.ed.sel_transition = None;
-        self.ed.sel_placed = None;
-        self.ed.sel_caption = None;
-        self.ed.sel_music = false;
         let input = self.inputs().text_item.clone();
         input.update(cx, |inp, cx| inp.set_text(item.text.clone(), cx));
         if self.ed.playhead < item.start || self.ed.playhead > item.end() {
@@ -1479,6 +1608,9 @@ impl AicutApp {
     }
 
     pub fn delete_text(&mut self, cx: &mut Context<Self>) {
+        if self.track_locked("text", cx) {
+            return;
+        }
         let Some(i) = self.ed.sel_text.take() else { return };
         self.edit_timeline(t!("删除文字"), cx, |tl| {
             if i < tl.texts.len() {
@@ -1489,8 +1621,9 @@ impl AicutApp {
 
     /// Show the 转场 at the cut before clip `i` in the properties pane.
     pub fn pick_transition(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.ed.clear_item_selection();
+        self.ed.sel_more.clear();
         self.ed.sel_transition = Some(i);
-        self.ed.sel_text = None;
         if let Some(s) = self.timeline().map(|tl| tlops::starts(tl)[i]) {
             self.stop_play(cx);
             self.ed.playhead = (s - 0.4).max(0.);
@@ -1611,6 +1744,7 @@ impl AicutApp {
                     }
                 }
                 // History was recorded when the drag started; edit without recording again.
+                let mut anchors = std::mem::take(&mut self.ed.trim_anchors);
                 self.edit_project(cx, |p| {
                     let tl = &mut p.timeline;
                     tl.clips[clip].src_in = orig.0;
@@ -1622,7 +1756,9 @@ impl AicutApp {
                         tlops::trim_out(tl, clip, delta, len);
                     }
                     tl.clips[clip].by_ai = false;
+                    tlops::relink(tl, &mut anchors);
                 });
+                self.ed.trim_anchors = anchors;
                 // show the edge being trimmed
                 let (s, d) = self.timeline().map(|tl| (tlops::starts(tl)[clip], tl.clips[clip].duration())).unwrap_or((0., 0.));
                 self.ed.playhead = if is_in { s } else { s + (d - 1. / 30.).max(0.) };
@@ -1809,6 +1945,9 @@ impl AicutApp {
 
     pub fn start_drag(&mut self, d: Drag, cx: &mut Context<Self>) {
         self.stop_play(cx);
+        if matches!(d, Drag::TrimIn { .. } | Drag::TrimOut { .. }) {
+            self.ed.trim_anchors = self.timeline().filter(|tl| !tl.unlinked).map(tlops::anchors).unwrap_or_default();
+        }
         if matches!(d, Drag::TrimIn { .. } | Drag::TrimOut { .. } | Drag::PlacedIn { .. } | Drag::PlacedOut { .. }) {
             if let Some(tl) = self.timeline().cloned() {
                 self.ed.history.record(&tl, t!("裁剪"));
@@ -1823,6 +1962,7 @@ impl AicutApp {
         self.ed.snap_at = None;
         // a trim handle pressed and let go without moving: no undo step
         if let Drag::TrimIn { clip, orig, .. } | Drag::TrimOut { clip, orig, .. } = d {
+            self.ed.trim_anchors.clear();
             if self.timeline().and_then(|t| t.clips.get(clip)).is_some_and(|c| c.src_in == orig.0 && c.src_out == orig.1) {
                 self.ed.history.pop_last();
             }
@@ -1949,9 +2089,7 @@ impl AicutApp {
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         let Some(cur) = self.timeline().cloned() else { return };
         if let Some((prev, label)) = self.ed.history.undo(&cur) {
-            self.edit_project(cx, |p| p.timeline = prev);
-            self.clamp_editor(cx);
-            self.sync_line_input(cx);
+            self.restore_timeline(&cur, prev, cx);
             self.notify_user(t!("已撤销：{label}", label = label), false, cx);
         }
     }
@@ -1959,11 +2097,27 @@ impl AicutApp {
     pub fn redo(&mut self, cx: &mut Context<Self>) {
         let Some(cur) = self.timeline().cloned() else { return };
         if let Some((next, label)) = self.ed.history.redo(&cur) {
-            self.edit_project(cx, |p| p.timeline = next);
-            self.clamp_editor(cx);
-            self.sync_line_input(cx);
+            self.restore_timeline(&cur, next, cx);
             self.notify_user(t!("已重做：{label}", label = label), false, cx);
         }
+    }
+
+    fn restore_timeline(&mut self, current: &Timeline, restored: Timeline, cx: &mut Context<Self>) {
+        self.ed.restore_selection(current, &restored);
+        if let Some(inputs) = &self.inputs {
+            if let Some(c) = self.ed.sel_caption.and_then(|i| restored.captions.get(i)) {
+                inputs.caption.update(cx, |input, cx| input.set_text(c.text.clone(), cx));
+            }
+            if let Some(t) = self.ed.sel_text.and_then(|i| restored.texts.get(i)) {
+                inputs.text_item.update(cx, |input, cx| input.set_text(t.text.clone(), cx));
+            }
+        }
+        self.edit_project(cx, |p| p.timeline = restored);
+        self.clamp_editor(cx);
+        if !self.ed.voice_picked {
+            self.pick_line_for_clip(cx);
+        }
+        self.sync_line_input(cx);
     }
 
     /// How far the timeline zooms: out to the whole of it in view (a 2-hour cut too), in to `ZOOM_MAX`.
@@ -2023,11 +2177,9 @@ impl AicutApp {
 
     /// The 配乐 picked on the timeline.
     pub fn select_music(&mut self, cx: &mut Context<Self>) {
+        self.ed.clear_item_selection();
+        self.ed.sel_more.clear();
         self.ed.sel_music = true;
-        self.ed.sel_text = None;
-        self.ed.sel_placed = None;
-        self.ed.sel_caption = None;
-        self.ed.sel_transition = None;
         cx.notify();
     }
 
@@ -2071,6 +2223,7 @@ impl AicutApp {
 
     pub fn delete_line(&mut self, cx: &mut Context<Self>) {
         let Some(i) = self.ed.sel_line else { return };
+        self.ed.voice_picked = false;
         self.edit_timeline(t!("删除旁白"), cx, |tl| {
             if i < tl.voice.len() {
                 tl.voice.remove(i);

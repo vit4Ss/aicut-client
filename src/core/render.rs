@@ -776,7 +776,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
         // 画中画 over the main track, lower tracks first
         for (k, (label, a, b, ex, ey)) in pip_layers.iter().enumerate() {
             let next = format!("vp{k}");
-            graph.push_str(&format!("[{vlast}][{label}]overlay=x='{ex}':y='{ey}':eof_action=pass:enable='between(t,{a:.3},{b:.3})'[{next}];"));
+            graph.push_str(&format!("[{vlast}][{label}]overlay=x='{ex}':y='{ey}':eof_action=pass:enable='gte(t,{a})*lt(t,{b})'[{next}];"));
             vlast = next;
         }
         // 文字轨 over the picture, under the subtitles
@@ -828,7 +828,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
                 let ye = format!("h*{:.4}-text_h/2{}", x.y.clamp(0., 1.), dy.iter().map(|d| format!("+{d}")).collect::<String>());
                 let draw = |file: &Path, from: f64, to: f64| {
                     format!(
-                        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:fontcolor=0x{:06x}{deco}:line_spacing={}:x='{xe}':y='{ye}'{alpha_opt}:enable='between(t,{from:.3},{to:.3})',",
+                        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:fontcolor=0x{:06x}{deco}:line_spacing={}:x='{xe}':y='{ye}'{alpha_opt}:enable='gte(t,{from})*lt(t,{to})',",
                         filter_escape(&ffile.to_string_lossy()),
                         filter_escape(&file.to_string_lossy()),
                         size as u32,
@@ -891,7 +891,7 @@ pub(crate) fn build_graph(p: &Project, o: &GraphOpts, work: &Path) -> Result<Gra
                     };
                     chain.push_str(&format!(
                         // expansion=none: text like 「100%」 must not be read as drawtext's %{{…}} expressions
-                        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:{deco}:x=(w-text_w)/2:y={y:.0}:enable='between(t,{a:.3},{b:.3})',",
+                        "drawtext=fontfile='{}':textfile='{}':expansion=none:fontsize={}:{deco}:x=(w-text_w)/2:y={y:.0}:enable='gte(t,{a})*lt(t,{b})',",
                         filter_escape(&font.to_string_lossy()),
                         filter_escape(&tf.to_string_lossy()),
                         size.round() as u32,
@@ -1526,15 +1526,56 @@ mod tests {
         x.duration = 3.;
         p.timeline.texts = vec![x];
         p.timeline.captions = vec![Caption { id: "c".into(), start: 3.6, end: 4.6, text: "水温九十二度".into() }];
+        let right = crate::core::timeline::split_item(&mut p.timeline, crate::core::timeline::SplitTarget::Caption(0), 4.).unwrap();
+        p.timeline.captions[right].text = "开始冲泡".into();
         let opts = ExportOptions { out: dir.path().join("t.mp4"), resolution: Resolution::P720, fps: 30, burn_subtitles: true, write_srt: true, loudnorm: false };
         let r = export(&tools, &p, &opts, &dir.path().join("w"), &|_, _| {}, Arc::new(AtomicBool::new(false))).unwrap();
         let srt = std::fs::read_to_string(r.srt.unwrap()).unwrap();
-        assert!(srt.contains("00:00:03,600 --> 00:00:04,600") && srt.contains("水温九十二度"), "{srt}");
+        assert_eq!(parse_srt(&srt), vec![(3.6, 4., "水温九十二度".into()), (4., 4.6, "开始冲泡".into())]);
         // the typewriter has drawn fewer letters early on than at the end of its entrance
         let gray = |at: f64| command(&tools.ffmpeg).args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{at}")]).arg("-i").arg(&r.path).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).output().unwrap().stdout;
         let band = |f: &[u8]| (720 * 180..720 * 340).filter(|&i| f[i] < 20).count();
         let (early, later) = (band(&gray(0.62)), band(&gray(1.8)));
         assert!(later > early + 500, "more of the plate later: {early} → {later}");
+    }
+
+    #[test]
+    fn only_the_right_title_and_caption_are_visible_on_the_cut_frame() {
+        use crate::core::timeline::{split_item, SplitTarget};
+        let Ok(tools) = Tools::locate() else { return };
+        if subtitle_font().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = make_project(dir.path(), &tools);
+        p.timeline.clips = vec![p.timeline.clips[1].clone()]; // static background
+        p.timeline.voice.clear();
+        p.timeline.texts.push(TextItem::new(TextStyle::Price, 0., "原价"));
+        p.timeline.captions.push(Caption { id: "s".into(), start: 0., end: 1.5, text: "第一句字幕".into() });
+        split_item(&mut p.timeline, SplitTarget::Text(0), 1.).unwrap();
+        split_item(&mut p.timeline, SplitTarget::Caption(0), 1.).unwrap();
+        p.timeline.texts[1].x = 0.8;
+        p.timeline.texts[1].text = "折扣".into();
+        p.timeline.captions[1].text = "买".into();
+
+        let frames = |p: &Project| {
+            let opts = GraphOpts { w: 192, h: 128, fps: 10, video: true, audio: false, subtitles: true, loudnorm: false, music_offset: 0., ai_label: false };
+            let g = build_graph(p, &opts, dir.path()).unwrap();
+            let output = command(&tools.ffmpeg).args(["-loglevel", "error"]).args(g.inputs)
+                .args(["-filter_complex", &g.graph, "-map", &g.video_out.unwrap(), "-ss", "0.9", "-frames:v", "2", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+                .output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout.len(), 2 * 192 * 128 * 3);
+            output.stdout
+        };
+        let both = frames(&p);
+        p.timeline.texts.remove(0);
+        p.timeline.captions.remove(0);
+        let right_only = frames(&p);
+        let one_frame = 192 * 128 * 3;
+        assert!(both[..one_frame] != right_only[..one_frame], "the left text is visible before the cut");
+        assert!(both[one_frame..] == right_only[one_frame..], "the left text must be gone on the cut frame");
+        assert!(right_only[..one_frame] != right_only[one_frame..], "the right text is visible at the cut");
     }
 
     #[test]
