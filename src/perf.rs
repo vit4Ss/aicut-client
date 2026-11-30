@@ -76,6 +76,42 @@ pub fn render(build: Duration, playing: bool) {
     }
 }
 
+/// A thread that logs every second the process works hard while nothing is drawn for playback (a cut, a seek,
+/// analysis): what spikes when the user is not playing.
+pub fn start_sampler() {
+    if !on() {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("perf".into())
+        .spawn(|| {
+            let mut last = cpu_times();
+            let mut at = Instant::now();
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let now = cpu_times();
+                let secs = at.elapsed().as_secs_f64();
+                at = Instant::now();
+                if let (Some((p0, _)), Some((p1, _))) = (last, now) {
+                    let pct = (p1 - p0) as f64 / secs / 1e5;
+                    let playing = S.lock().map(|s| s.sec.is_some()).unwrap_or(false);
+                    if pct > 60. && !playing {
+                        log::info!("perf: busy, cpu {pct:.0}% (not playing)");
+                    }
+                }
+                last = now;
+            }
+        })
+        .ok();
+}
+
+/// Log how long `what` took (when measuring).
+pub fn took(what: std::fmt::Arguments, since: Instant) {
+    if on() {
+        log::info!("perf: {what} took {:.0} ms", since.elapsed().as_secs_f64() * 1e3);
+    }
+}
+
 /// CPU time used so far by the process and by the calling thread (100 ns units).
 #[cfg(windows)]
 fn cpu_times() -> Option<(u64, u64)> {

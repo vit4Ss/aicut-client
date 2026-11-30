@@ -634,6 +634,7 @@ impl AicutApp {
     /// Save new segments for `a` (a project asset): on its 素材库 item when it has one (the project follows),
     /// else in the project. 必用镜头 and 参考片 fills move to the segment holding their picture now.
     pub fn apply_segments(&mut self, a: &Asset, segs: Vec<Segment>, how: CutBy, cx: &mut Context<Self>) {
+        let t0 = std::time::Instant::now();
         log::info!("segments of {}: {} -> {} ({how:?}) {:?}", a.name, a.segments.len(), segs.len(), segs.iter().map(|s| (s.start * 100.).round() / 100.).collect::<Vec<_>>());
         let map = segops::remap(&a.segments, &segs);
         match a.lib.clone() {
@@ -664,6 +665,7 @@ impl AicutApp {
             self.sel_segment = Some(segs[i].id.clone());
         }
         self.src_fill_thumbs(cx);
+        crate::perf::took(format_args!("applying {} segments", segs.len()), t0);
         cx.notify();
     }
 

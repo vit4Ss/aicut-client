@@ -57,6 +57,7 @@ fn parse_args() -> (Option<ThemeMode>, Page, Overlay) {
 
 fn main() {
     env_logger::init();
+    perf::start_sampler();
     let (mode, page, overlay) = parse_args();
     let screen = std::env::args().skip_while(|a| a != "--screen").nth(1).unwrap_or_default();
     // `--import a.mp4 b.jpg …` creates a project with these files (used by CI to exercise the real pipeline).
@@ -78,6 +79,8 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
         cx.open_window(
             WindowOptions {
+                // `--perf-play` runs while someone may be typing elsewhere: it must not take their keys
+                focus: !std::env::args().any(|a| a == "--perf-play"),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions { title: Some("AICut".into()), appears_transparent: true, traffic_light_position: None }),
                 window_decorations: Some(WindowDecorations::Client),
@@ -171,15 +174,16 @@ fn main() {
                     }
                     // `--open-latest [--generate]`: reopen the most recent project (and plan a first cut) — used by CI.
                     let flags: Vec<String> = std::env::args().collect();
-                    // `--perf-play` (with --open-latest and AICUT_PERF=1): play the first video's 原片 twice (12 s, a
-                    // pause, 12 s), make a first cut if there is none, play the 成片 twice, then quit — playback
-                    // cost measured on a real machine with nobody at the keyboard.
+                    // `--perf-play` (AICUT_PERF=1, with --import or --open-latest): what people do, timed on a real
+                    // machine with nobody at the keyboard (the window does not take the focus) — once the video is
+                    // analysed: play the 原片, stop, cut three times while stopped, play and cut twice while playing,
+                    // then make a first cut if there is none, play the 成片, split a clip, play again, quit.
                     if flags.iter().any(|f| f == "--perf-play") {
                         cx.spawn(async move |this, cx| {
-                            let secs = |s: u64| std::time::Duration::from_secs(s);
-                            // a video with its segments (an import is analysed first)
+                            let ms = |n: u64| std::time::Duration::from_millis(n);
+                            let step = |what: &str| log::info!("perf-play: {what}");
                             for _ in 0..600 {
-                                cx.background_executor().timer(secs(1)).await;
+                                cx.background_executor().timer(ms(1000)).await;
                                 let ready = this.update(cx, |app, _| {
                                     app.project.as_ref().is_some_and(|p| p.assets.iter().any(|a| a.kind == crate::core::model::AssetKind::Video && a.is_ready() && !a.segments.is_empty()))
                                 });
@@ -187,63 +191,100 @@ fn main() {
                                     break;
                                 }
                             }
-                            cx.background_executor().timer(secs(3)).await;
-                            for round in ["first", "second", "after a cut"] {
-                                if round == "after a cut" {
-                                    this.update(cx, |app, cx| {
-                                        app.src_seek(5., cx);
-                                        app.src_split(cx);
-                                    })
-                                    .ok();
-                                    cx.background_executor().timer(secs(2)).await;
+                            cx.background_executor().timer(ms(3000)).await;
+                            this.update(cx, |app, cx| {
+                                let seg = app.project.as_ref().and_then(|p| {
+                                    p.assets.iter().find(|a| a.kind == crate::core::model::AssetKind::Video && !a.segments.is_empty()).map(|a| a.segments[0].id.clone())
+                                });
+                                if let Some(id) = seg {
+                                    app.work(Focus::Source, cx);
+                                    app.src_select(&id, cx);
                                 }
+                                step(&format!("原片 play ({} segments)", app.src_asset().map_or(0, |a| a.segments.len())));
+                                app.src_play(cx);
+                            })
+                            .ok();
+                            cx.background_executor().timer(ms(8000)).await;
+                            this.update(cx, |app, cx| {
+                                step("原片 stop");
+                                app.src_toggle_play(cx);
+                            })
+                            .ok();
+                            cx.background_executor().timer(ms(3000)).await;
+                            for t in [3.3, 9.7, 15.1] {
                                 this.update(cx, |app, cx| {
-                                    let seg = app.project.as_ref().and_then(|p| {
-                                        p.assets.iter().find(|a| a.kind == crate::core::model::AssetKind::Video && !a.segments.is_empty()).map(|a| a.segments[0].id.clone())
-                                    });
-                                    if let Some(id) = seg {
-                                        app.work(Focus::Source, cx);
-                                        app.src_select(&id, cx);
-                                    }
-                                    log::info!("perf-play: 原片 {round} play");
-                                    app.src_play(cx);
+                                    step(&format!("cut at {t} (stopped)"));
+                                    app.src_seek(t, cx);
+                                    app.src_split(cx);
                                 })
                                 .ok();
-                                cx.background_executor().timer(secs(12)).await;
-                                this.update(cx, |app, cx| app.src_stop(cx)).ok();
-                                cx.background_executor().timer(secs(4)).await;
+                                cx.background_executor().timer(ms(2500)).await;
                             }
+                            this.update(cx, |app, cx| {
+                                step("原片 play again");
+                                app.src_play(cx);
+                            })
+                            .ok();
+                            for _ in 0..2 {
+                                cx.background_executor().timer(ms(3000)).await;
+                                this.update(cx, |app, cx| {
+                                    step(&format!("cut at {:.1} (playing)", app.src.playhead));
+                                    app.src_split(cx);
+                                })
+                                .ok();
+                            }
+                            cx.background_executor().timer(ms(3000)).await;
+                            this.update(cx, |app, cx| {
+                                step("原片 stop");
+                                app.src_toggle_play(cx);
+                            })
+                            .ok();
+                            cx.background_executor().timer(ms(3000)).await;
                             let empty = this.update(cx, |app, _| app.project.as_ref().is_none_or(|p| p.timeline.clips.is_empty())).unwrap_or(true);
                             if empty {
-                                this.update(cx, |app, cx| app.generate_cut(cx)).ok();
+                                this.update(cx, |app, cx| {
+                                    step("first cut");
+                                    app.generate_cut(cx)
+                                })
+                                .ok();
                                 for _ in 0..40 {
-                                    cx.background_executor().timer(secs(1)).await;
+                                    cx.background_executor().timer(ms(1000)).await;
                                     if this.update(cx, |app, _| app.project.as_ref().is_some_and(|p| !p.timeline.clips.is_empty())).unwrap_or(false) {
                                         break;
                                     }
                                 }
-                                cx.background_executor().timer(secs(3)).await;
+                                cx.background_executor().timer(ms(3000)).await;
                             }
-                            for round in ["first", "second"] {
+                            for round in ["first", "after a split"] {
+                                if round == "after a split" {
+                                    this.update(cx, |app, cx| {
+                                        app.set_playhead(1.5, cx);
+                                        step("成片 split at 1.5");
+                                        app.split_at_playhead(cx);
+                                    })
+                                    .ok();
+                                    cx.background_executor().timer(ms(3000)).await;
+                                }
                                 this.update(cx, |app, cx| {
                                     app.work(Focus::Edit, cx);
                                     app.set_playhead(0., cx);
-                                    log::info!("perf-play: 成片 {round} play ({} clips)", app.project.as_ref().map_or(0, |p| p.timeline.clips.len()));
+                                    step(&format!("成片 play, {round} ({} clips)", app.project.as_ref().map_or(0, |p| p.timeline.clips.len())));
                                     if !app.is_playing() {
                                         app.toggle_play(cx);
                                     }
                                 })
                                 .ok();
-                                cx.background_executor().timer(secs(12)).await;
+                                cx.background_executor().timer(ms(8000)).await;
                                 this.update(cx, |app, cx| {
+                                    step("成片 stop");
                                     if app.is_playing() {
                                         app.toggle_play(cx);
                                     }
                                 })
                                 .ok();
-                                cx.background_executor().timer(secs(4)).await;
+                                cx.background_executor().timer(ms(3000)).await;
                             }
-                            log::info!("perf-play: done");
+                            step("done");
                             cx.update(|cx| cx.quit()).ok();
                         })
                         .detach();

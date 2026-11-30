@@ -393,11 +393,13 @@ impl Default for Pool {
 
 impl Pool {
     pub fn frame_at(&mut self, path: &Path, t: f64, long_side: u32) -> Result<Frame> {
-        let mut d = match self.open.iter().position(|d| d.path() == path) {
-            Some(i) => self.open.remove(i).unwrap(),
-            None => Decoder::open(path)?,
+        let t0 = std::time::Instant::now();
+        let (mut d, opened) = match self.open.iter().position(|d| d.path() == path) {
+            Some(i) => (self.open.remove(i).unwrap(), ""),
+            None => (Decoder::open(path)?, ", opened"),
         };
         let r = d.frame_at(t, long_side);
+        crate::perf::took(format_args!("still {} at {t:.2}s ({long_side}px{opened})", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()), t0);
         self.open.push_front(d);
         self.open.truncate(self.cap);
         r
