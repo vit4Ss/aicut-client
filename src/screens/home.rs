@@ -216,7 +216,7 @@ fn sidebar(app: &AicutApp, tab: HomeTab, t: &Theme, cx: &mut Context<AicutApp>) 
         .flex()
         .justify_center()
         .cursor(CursorStyle::ResizeLeftRight)
-        .tooltip(crate::ui::tip("拖动调整宽度，双击恢复"))
+        .tooltip(crate::ui::tip("拖动调整宽度，双击恢复默认"))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -254,7 +254,7 @@ fn account_line(app: &AicutApp) -> String {
         (Some(a), _) if a.plan.is_empty() => format!("积分 {}", a.credits),
         (Some(a), _) => format!("{} · 积分 {}", a.plan, a.credits),
         (None, true) => "正在读取账户…".into(),
-        (None, false) => "AI 功能要先连接后端".into(),
+        (None, false) => "连接后端以启用 AI 功能".into(),
     }
 }
 
@@ -394,7 +394,7 @@ fn no_projects(id: &'static str, t: &Theme, cx: &mut Context<AicutApp>) -> gpui:
     let (accent, soft) = (t.accent, t.accent_soft);
     let step = |n: &'static str, title: &'static str, sub: &'static str| {
         div()
-            .w(px(188.))
+            .w(px(200.))
             .flex()
             .items_start()
             .gap(px(10.))
@@ -434,11 +434,11 @@ fn no_projects(id: &'static str, t: &Theme, cx: &mut Context<AicutApp>) -> gpui:
         .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(soft))
         .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.new_project_with_files(paths.paths().to_vec(), cx)))
         .child(div().size(px(52.)).rounded_full().bg(t.raised).flex().items_center().justify_center().child(icon("upload", 24., t.text2)))
-        .child(div().mt(px(14.)).text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("还没有项目，把素材拖到这里开始"))
-        .child(div().mt(px(6.)).child(hint("视频、图片、声音或整个文件夹都可以：新建一条宣传片，素材直接导入进去", t)))
+        .child(div().mt(px(14.)).text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("暂无项目"))
+        .child(div().mt(px(6.)).child(hint("将视频、图片、音频或文件夹拖到此处，新建项目并导入", t)))
         .child(
             div().mt(px(18.)).child(
-                button(SharedString::from(format!("{id}-pick")), "选择素材…", Some("folder_plus"), BtnKind::Outline, BtnSize::Md, t)
+                button(SharedString::from(format!("{id}-pick")), "导入素材", Some("folder_plus"), BtnKind::Outline, BtnSize::Md, t)
                     .on_click(cx.listener(|this, _, _, cx| this.pick_files_for_new_project(cx))),
             ),
         )
@@ -451,11 +451,11 @@ fn no_projects(id: &'static str, t: &Theme, cx: &mut Context<AicutApp>) -> gpui:
                 .flex()
                 .items_start()
                 .gap(px(14.))
-                .child(step("1", "导入素材", "拍的视频、产品图、录音"))
+                .child(step("1", "导入素材", "视频、图片、音频"))
                 .child(arrow())
-                .child(step("2", "写下卖点，生成初剪", "AI 挑镜头，配上文案和音乐"))
+                .child(step("2", "填写卖点，生成初剪", "AI 匹配镜头、文案与配乐"))
                 .child(arrow())
-                .child(step("3", "细调后导出", "在时间线上改，导出成片")),
+                .child(step("3", "精剪并导出", "在时间线上调整后导出")),
         )
 }
 
@@ -481,11 +481,11 @@ fn home_main(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<AicutA
                 .flex()
                 .gap(px(16.))
                 .child(
-                    start_card("start-new", "plus", "新建宣传片", "导入素材、写下卖点，剪出一版可以修改的初剪", true, t)
+                    start_card("start-new", "plus", "新建宣传片", "导入素材并填写卖点，生成可编辑的初剪", true, t)
                         .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
                 )
                 .child(
-                    start_card("start-remix", "film", "复刻热门视频", "粘贴抖音 / TikTok 链接，照它的节奏用你的素材重做", false, t)
+                    start_card("start-remix", "film", "复刻热门视频", "粘贴抖音 / TikTok 链接，按原视频节奏复刻", false, t)
                         .on_click(cx.listener(|this, _, _, cx| this.new_project_at(crate::app::Focus::Reference, cx))),
                 ),
         )

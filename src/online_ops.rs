@@ -320,7 +320,7 @@ impl AicutApp {
         let n = self.queue_downloads(videos, license, quality, project, cx);
         self.open(Overlay::None, cx);
         if n > 0 {
-            self.notify_user(format!("{n} 条已加入任务中心，下载完自动读取信息"), false, cx);
+            self.notify_user(format!("已添加 {n} 个下载任务"), false, cx);
         }
     }
 
@@ -471,7 +471,7 @@ impl AicutApp {
         let n = self.queue_downloads(videos, License::Unconfirmed, "default", project, cx);
         self.open(Overlay::None, cx);
         if n > 0 {
-            self.notify_user(format!("{n} 条已加入任务中心，下载完自动读取信息"), false, cx);
+            self.notify_user(format!("已添加 {n} 个下载任务"), false, cx);
         }
     }
 

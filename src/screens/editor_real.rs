@@ -1289,11 +1289,11 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     if dragging {
         for (l, ly) in rows.clone() {
             let (on, label) = match l {
-                Lane::NewPip => (crate::editor_ops::DropOn::Pip(tl.pip_tracks() + 1), Some("放到这里：新的画中画轨道")),
+                Lane::NewPip => (crate::editor_ops::DropOn::Pip(tl.pip_tracks() + 1), Some("新建画中画轨道")),
                 Lane::Pip(tr) => (crate::editor_ops::DropOn::Pip(tr), None),
                 Lane::Main => (crate::editor_ops::DropOn::Main, None),
                 Lane::Audio(tr) => (crate::editor_ops::DropOn::Sound(tr), None),
-                Lane::NewAudio => (crate::editor_ops::DropOn::Sound(tl.audio_tracks() + 1), Some("放到这里：新的音频轨道（只用声音）")),
+                Lane::NewAudio => (crate::editor_ops::DropOn::Sound(tl.audio_tracks() + 1), Some("新建音频轨道（仅音频）")),
                 _ => continue,
             };
             let accent = t.accent;
@@ -1320,7 +1320,7 @@ pub fn timeline_pane(app: &AicutApp, p: &Project, area: crate::core::layout::Rec
     if moving_video {
         if let Some((_, ny)) = rows.iter().find(|(l, _)| *l == Lane::NewPip) {
             content = content.child(
-                div().absolute().left_0().top(px(*ny)).w(px(width)).h(px(lane_h(Lane::NewPip))).rounded(px(4.)).border_1().border_dashed().border_color(t.line).flex().items_center().pl(px(10.)).text_size(px(11.)).text_color(t.text3).child("拖到这里：新的画中画轨道"),
+                div().absolute().left_0().top(px(*ny)).w(px(width)).h(px(lane_h(Lane::NewPip))).rounded(px(4.)).border_1().border_dashed().border_color(t.line).flex().items_center().pl(px(10.)).text_size(px(11.)).text_color(t.text3).child("新建画中画轨道"),
             );
         }
         if let (Some(Drag::Move { clip, grab, moving: true, .. }), Some(tr)) = (app.ed.drag, app.ed.drop_track) {

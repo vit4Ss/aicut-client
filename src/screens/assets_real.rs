@@ -67,8 +67,8 @@ fn status_line(a: &Asset, preparing: Option<f32>, t: &Theme) -> Div {
             };
             let row = row.child(div().size(px(6.)).rounded_full().bg(t.green)).child(what);
             match preparing {
-                Some(p) => row.child(format!("· 缩略图准备中 {}%", (p * 100.) as u32)),
-                None if a.details_pending => row.child("· 缩略图待准备"),
+                Some(p) => row.child(format!("· 生成缩略图 {}%", (p * 100.) as u32)),
+                None if a.details_pending => row.child("· 等待生成缩略图"),
                 None => row,
             }
         }
@@ -227,8 +227,8 @@ fn empty_state(app: &AicutApp, t: &Theme, cx: &mut Context<AicutApp>) -> Div {
         .justify_center()
         .gap(px(12.))
         .child(icon("upload", 32., t.text3))
-        .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("把视频、图片拖进窗口"))
-        .child(hint("支持 MP4、MOV、MKV、JPG、PNG、MP3 等。导入后读取信息、生成缩略图；切分用「AI 切分」，或在播放器下方的片段条上自己切", t))
+        .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("将视频、图片拖到此处导入"))
+        .child(hint("支持 MP4、MOV、MKV、JPG、PNG、MP3 等格式", t))
         .child(button("import-big", "选择文件导入", Some("folder_plus"), BtnKind::Primary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
         .when_some(tools_msg, |d, m| d.child(div().max_w(px(420.)).text_center().text_size(px(12.)).text_color(t.amber).child(m)))
 }
@@ -969,18 +969,18 @@ pub fn segment_bar(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect
     let remote = app.ai().is_remote();
     let lib_id = a.lib.clone();
     let mut bar = div().h(px(32.)).flex_none().px(px(PAD - 6.)).flex().items_center().gap(px(2.)).overflow_hidden();
-    let auto_tip: gpui::SharedString = format!("按画面变化自动切：在导入时找到的 {} 个画面变化处切开", a.cuts.len()).into();
+    let auto_tip: gpui::SharedString = format!("按镜头自动分割（{} 处画面变化）", a.cuts.len()).into();
     let video = a.kind == AssetKind::Video;
     bar = bar
         .child(tool("src-split", "scissors", String::new(), "在播放头处切开（S）".into(), cut_ok).when(cut_ok, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_split(cx)))))
-        .child(tool("src-merge", "minus", String::new(), "和下一段合并：选中的片段和后面一段合成一段".into(), can_merge).when(can_merge, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_merge_next(cx)))))
+        .child(tool("src-merge", "minus", String::new(), "与下一片段合并".into(), can_merge).when(can_merge, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_merge_next(cx)))))
         .child(tool("src-auto", "wand", String::new(), auto_tip, video).when(video, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_auto_split(cx)))))
-        .child(tool("src-whole", "refresh", String::new(), "恢复整条：去掉所有切分".into(), a.segments.len() > 1).when(a.segments.len() > 1, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_reset_whole(cx)))))
+        .child(tool("src-whole", "refresh", String::new(), "恢复整条（清除全部分割）".into(), a.segments.len() > 1).when(a.segments.len() > 1, |d| d.on_click(cx.listener(|this, _, _, cx| this.src_reset_whole(cx)))))
         .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(t.line));
     let (sel_aid, sel_s, sel_e) = (a.id.clone(), sel.start, sel.end);
     bar = bar
         .child(
-            tool("src-to-edit", "plus", "加入剪辑".into(), "把选中的片段放到时间线的最后".into(), true)
+            tool("src-to-edit", "plus", "加入剪辑".into(), "将选中片段添加到时间线末尾".into(), true)
                 .text_color(t.accent)
                 .on_click(cx.listener(move |this, _, _, cx| this.send_to_edit(sel_aid.clone(), sel_s, sel_e, cx))),
         )
@@ -996,7 +996,7 @@ pub fn segment_bar(app: &AicutApp, p: &Project, panel: crate::core::layout::Rect
         .child(tool("src-zoom-out", "zoom_out", String::new(), "缩小（- 或 Ctrl + 滚轮）".into(), true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(0.5, None, cx))))
         .when(panel.w > 560., |d| d.child(zoom_slider(app, t, cx)))
         .child(tool("src-zoom-in", "zoom_in", String::new(), "放大（= 或 Ctrl + 滚轮）".into(), true).on_click(cx.listener(|this, _, _, cx| this.src_zoom(2., None, cx))))
-        .child(tool("src-fit", "fullscreen", String::new(), "整条：整条原片放进片段条".into(), app.src.zoom > 0.).on_click(cx.listener(|this, _, _, cx| {
+        .child(tool("src-fit", "fullscreen", String::new(), "适应宽度".into(), app.src.zoom > 0.).on_click(cx.listener(|this, _, _, cx| {
             this.src.zoom = 0.;
             let y = this.src.scroll.offset().y;
             this.src.scroll.set_offset(gpui::point(px(0.), y));
@@ -1238,7 +1238,7 @@ pub fn segment_pane(app: &AicutApp, p: &Project, t: &Theme, cx: &mut Context<Aic
         }
     }
     if s.description.is_empty() && a.kind == AssetKind::Video {
-        col = col.child(hint("还没有 AI 描述。播放器下方的「AI 切分」会看完整条素材，切好片段并写上每段是什么", t));
+        col = col.child(hint("暂无 AI 描述。使用播放器下方的「AI 切分」可自动分割片段并生成描述", t));
     }
     let (aid, st, en, sid) = (a.id.clone(), s.start, s.end, s.id.clone());
     let pinned = p.pinned.contains(&s.id);

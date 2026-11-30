@@ -318,7 +318,7 @@ impl AicutApp {
                 }
                 let mut msg = Vec::new();
                 if new > 0 {
-                    msg.push(format!("已导入 {new} 个文件，读完基本信息就能用；缩略图和声音波形在后台准备"));
+                    msg.push(format!("已导入 {new} 个素材"));
                 }
                 if existing > 0 {
                     msg.push(format!("{existing} 个已在素材库，没有重复导入"));

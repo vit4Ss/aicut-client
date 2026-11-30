@@ -317,7 +317,7 @@ impl AicutApp {
     pub fn new_project_with_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_dir() || crate::core::model::kind_for_path(p).is_some()).collect();
         if paths.is_empty() {
-            self.notify_user("拖进来的不是视频、图片或声音".to_string(), true, cx);
+            self.notify_user("不支持的文件类型".to_string(), true, cx);
             return;
         }
         self.ask_new_project(AfterCreate::Import(paths), cx);

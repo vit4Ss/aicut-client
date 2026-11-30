@@ -1322,7 +1322,7 @@ impl AicutApp {
             }
         }
         if caps.is_empty() {
-            return self.notify_user("没有找到原声里的话：素材要先做过「AI 切分」（需要连接后端），才知道里面说了什么", true, cx);
+            return self.notify_user("未识别到原声，请先对素材执行「AI 切分」（需连接后端）", true, cx);
         }
         let n = caps.len();
         self.edit_timeline("识别原声字幕", cx, |tl| tl.captions = caps);
@@ -1862,7 +1862,7 @@ impl AicutApp {
         let Some(tl) = self.timeline() else { return };
         let Some(c) = tl.clips.get(clip).cloned() else { return };
         if tl.clips.len() < 2 || c.locked || tl.track("main").locked {
-            return self.notify_user("主轨至少要留一个镜头", true, cx);
+            return self.notify_user("主轨道需至少保留一个片段", true, cx);
         }
         let len = c.duration();
         // the same picture as on the main track: filling the frame (cut off at the sides) or all of it
@@ -1925,7 +1925,7 @@ impl AicutApp {
         self.ed.sel_clip = n.checked_sub(1);
         self.add_segment(asset_id, start, end, cx);
         let n = self.timeline().map(|tl| tl.clips.len()).unwrap_or(0);
-        self.notify_user(format!("已加入时间线（共 {n} 个镜头）"), false, cx);
+        self.notify_user(format!("已添加到时间线（共 {n} 个片段）"), false, cx);
     }
 
     pub fn replace_selected(&mut self, asset_id: String, start: f64, end: f64, cx: &mut Context<Self>) {

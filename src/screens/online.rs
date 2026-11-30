@@ -204,7 +204,7 @@ pub fn link_dialog(app: &AicutApp, window: &Window, t: &Theme, cx: &mut Context<
         .flex()
         .items_center()
         .gap(px(10.))
-        .child(div().flex_1().child(hint("视频直接从抖音下载到这台电脑，在任务中心排队；下完自动读信息", t)))
+        .child(div().flex_1().child(hint("视频下载到本地，进度见任务中心", t)))
         .child(button("link-cancel", "取消", None, BtnKind::Secondary, BtnSize::Md, t).on_click(cx.listener(|this, _, _, cx| this.open(Overlay::None, cx))))
         .child(
             button("link-import", if ok > 0 { format!("导入 {ok} 条") } else { "导入".into() }, None, BtnKind::Primary, BtnSize::Md, t)
